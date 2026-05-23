@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/agentcarousel",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.95"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
