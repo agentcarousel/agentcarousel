@@ -1,0 +1,9 @@
+[
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "github-actions-generator/positive-push-pr-workflow"
+    },
+    "response": "name: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: '20'\n          cache: 'npm'\n      - run: npm ci\n      - run: npm test\n"
+  }
+]
