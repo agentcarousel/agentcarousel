@@ -1,0 +1,185 @@
+name: smoke
+
+# Test what was actually released: download the published archives and the installer,
+# verify their checksums, and run them on real platforms. No API keys, no building.
+#
+# Manual only for now (`version` empty means the latest release): the release-published
+# and weekly triggers, and the dispatch from releasing.yml, are turned off until nightly
+# and scheduled jobs are back on (internal review). Run it by hand after a release:
+#   gh workflow run smoke.yml -f version=vX.Y.Z
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (e.g. v0.10.0); empty for the latest release"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.event.release.tag_name || inputs.version || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    name: Resolve release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          TAG="${RELEASE_TAG:-${INPUT_VERSION}}"
+          if [ -z "${TAG}" ]; then
+            TAG="$(gh release view --json tagName --jq .tagName)"
+          fi
+          case "${TAG}" in v*) ;; *) TAG="v${TAG}" ;; esac
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'${TAG}' is not a release tag"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${TAG#v}" >> "${GITHUB_OUTPUT}"
+          echo "Smoke-testing ${TAG}"
+
+  binary:
+    name: Binary (${{ matrix.name }})
+    needs: resolve
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64-gnu,   os: ubuntu-latest,    triple: x86_64-unknown-linux-gnu,    ext: tar.gz, exe: "" }
+          - { name: linux-aarch64-gnu,  os: ubuntu-24.04-arm, triple: aarch64-unknown-linux-gnu,   ext: tar.gz, exe: "" }
+          # The musl build runs inside an Alpine container on an ubuntu host.
+          - { name: alpine-x86_64-musl, os: ubuntu-latest,    triple: x86_64-unknown-linux-musl,   ext: tar.gz, exe: "", container: "alpine:3.22" }
+          - { name: macos-arm64,        os: macos-15,         triple: aarch64-apple-darwin,        ext: tar.gz, exe: "" }
+          - { name: macos-x86_64,       os: macos-15-intel,   triple: x86_64-apple-darwin,         ext: tar.gz, exe: "" }
+          - { name: windows-x86_64,     os: windows-latest,   triple: x86_64-pc-windows-gnu,       ext: zip,    exe: ".exe" }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      TRIPLE: ${{ matrix.triple }}
+      EXT: ${{ matrix.ext }}
+      EXE: ${{ matrix.exe }}
+      CONTAINER: ${{ matrix.container }}
+    steps:
+      # Fixtures at the released tag, so they match the binary.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: Download and verify the release archive
+        run: |
+          ASSET="agentcarousel-${TAG}-${TRIPLE}.${EXT}"
+          mkdir -p dl bin
+          gh release download "${TAG}" --dir dl --pattern "${ASSET}" --pattern SHA256SUMS
+          # macOS runners have shasum, not GNU sha256sum.
+          if command -v sha256sum >/dev/null 2>&1; then SUMCHECK=(sha256sum -c -); else SUMCHECK=(shasum -a 256 -c -); fi
+          (cd dl && grep -F " ${ASSET}" SHA256SUMS | "${SUMCHECK[@]}")
+          if [ "${EXT}" = "zip" ]; then
+            powershell -NoProfile -Command "Expand-Archive -Path 'dl/${ASSET}' -DestinationPath bin"
+          else
+            tar -xzf "dl/${ASSET}" -C bin
+          fi
+          ls -l bin
+          [ -f "bin/agentcarousel${EXE}" ]
+
+      - name: Run the binary
+        run: |
+          RUN=""
+          if [ -n "${CONTAINER}" ]; then
+            RUN="docker run --rm -v ${PWD}:/w -w /w ${CONTAINER}"
+          fi
+          AGC="./bin/agentcarousel${EXE}"
+
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} --version | tee version.txt
+          grep -F "${VERSION}" version.txt
+
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} validate fixtures/prompt-injection-detector/cases.yaml
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} bundle verify fixtures/prompt-injection-detector
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} test fixtures/prompt-injection-detector/ --filter-tags smoke --offline true
+          # The dashboard is part of the one release binary.
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} dashboard --help > /dev/null
+
+          # A bad fixture must fail validation.
+          set +e
+          # shellcheck disable=SC2086
+          ${RUN} ${AGC} validate .github/test-fixtures/invalid-skill.yaml
+          code=$?
+          set -e
+          if [ "${code}" -eq 0 ]; then
+            echo "::error::validate accepted the invalid fixture"
+            exit 1
+          fi
+
+  installer:
+    name: Installer (${{ matrix.name }})
+    needs: resolve
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu,  os: ubuntu-latest }
+          - { name: alpine,  os: ubuntu-latest, container: "alpine:3.22" }
+          - { name: macos,   os: macos-15 }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      CONTAINER: ${{ matrix.container }}
+    steps:
+      - name: Download the release's install.sh
+        run: |
+          mkdir -p inst
+          gh release download "${TAG}" --dir inst --pattern install.sh
+
+      - name: Install the pinned version and run it
+        run: |
+          cat > inst/run.sh <<'EOS'
+          set -eu
+          export AGENTCAROUSEL_VERSION="$1" AGENTCAROUSEL_INSTALL_DIR="$2/out"
+          sh "$2/inst/install.sh" </dev/null
+          "$2/out/agentcarousel" --version
+          EOS
+          if [ -n "${CONTAINER}" ]; then
+            docker run --rm -v "${PWD}:/w" "${CONTAINER}" \
+              sh -c "apk add --no-cache curl >/dev/null && sh /w/inst/run.sh '${VERSION}' /w" | tee version.txt
+          else
+            sh inst/run.sh "${VERSION}" "${PWD}" | tee version.txt
+          fi
+          grep -F "${VERSION}" version.txt
+
+      - name: The latest-release path resolves without the API
+        if: ${{ !matrix.container }}
+        run: |
+          # No version pin: exercises the /releases/latest redirect. Only meaningful when the
+          # tag under test is the latest release, so just check it resolves to some release.
+          AGENTCAROUSEL_INSTALL_DIR="${PWD}/out-latest" sh inst/install.sh </dev/null
+          "${PWD}/out-latest/agentcarousel" --version
