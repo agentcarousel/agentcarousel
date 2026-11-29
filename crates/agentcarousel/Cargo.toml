@@ -1,0 +1,76 @@
+[package]
+name = "agentcarousel"
+version = "0.13.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Unit tests for AI agents. Run behavioral tests in CI, score with an LLM judge, and export signed evidence your auditors accept."
+readme = "../../README.md"
+license = "MIT"
+repository = "https://github.com/agentcarousel/agentcarousel"
+documentation = "https://docs.rs/agentcarousel"
+homepage = "https://agentcarousel.com"
+keywords = ["agents", "skills", "testing", "cli", "eval"]
+categories = ["command-line-utilities", "development-tools"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "agc"
+path = "src/bin/agc.rs"
+
+[features]
+default = []
+dashboard = ["dep:axum", "dep:tokio-stream", "tokio/net"]
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+oscal = "0.1.2"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
+console = "0.16.3"
+flate2 = "1"
+globset = "0.4"
+indicatif = "0.18.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
+rusqlite = "0.43"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shlex = "1"
+serde_yaml = "0.9"
+sha2 = "0.11"
+similar = "3"
+tar = "0.4"
+tempfile = "3"
+thiserror = "2.0.18"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
+tokio-stream = { version = "0.1", features = ["sync"], optional = true }
+axum = { version = "0.8", optional = true }
+toml = "1.1.2"
+ulid = "1"
+uuid = "1"
+walkdir = "2"
+jsonschema = { version = "0.61.2", default-features = false }
+
+# Bundled SQLite on Linux and Windows so CI/release binaries link without host libsqlite
+# (cross-compile to aarch64-gnu has no arm64 libsqlite; musl already needed bundled).
+# macOS uses the default (system SQLite).
+[target.'cfg(target_os = "linux")'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+# killpg for the agent adapter's process group (src/runner/agent_adapter.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[[test]]
+name = "agent_adapter"
+harness = false
+
+[dev-dependencies]
+assert_cmd = "2"
+mockito = "1"

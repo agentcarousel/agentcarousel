@@ -1,0 +1,601 @@
+# PR and main-branch CI for the Rust workspace, plus the KPI pipeline (eval-nightly).
+# Enable secret scanning and dependency review in the repository Settings.
+#
+# The nightly schedule (cron "0 3 * * *") is off until there are judge keys for it (internal review);
+# eval-nightly still runs on workflow_dispatch, with the CI jobs. The hosted registry it used to
+# publish to was retired on 2026-11-28, so results stay in the run's artifacts.
+name: agentcarousel
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on PRs only; never cancel a main-branch or scheduled run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    # `bash` (not the default `bash -e`) runs with pipefail, so `cmd | tee file`
+    # fails the step when `cmd` fails.
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format check
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-machete
+      - name: Unused dependencies
+        run: cargo machete
+      - name: Shellcheck
+        run: shellcheck --severity=warning packaging/*.sh scripts/*.sh
+      - name: Workflow audit (zizmor)
+        run: pipx run zizmor==1.32.0 --offline --min-severity medium .github/workflows
+
+  msrv:
+    name: MSRV (1.95)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust 1.95
+        run: rustup toolchain install 1.95 --profile minimal
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check against the declared MSRV
+        run: cargo +1.95 check --locked --all-features --lib --bins
+
+  test:
+    name: Test and fixture checks
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test
+        run: cargo test --locked --all-features
+      # Everything below runs on the debug binary that `cargo test` already built
+      # dependencies for, so there is no release build and no artifact hand-off.
+      - name: Build binary
+        run: cargo build --locked -p agentcarousel --all-features
+      - name: Validate fixtures
+        run: ./target/debug/agc validate fixtures/ --json | tee validate-report.json
+      - name: Check the ATF summary in the validate report
+        run: jq -e '.data.atf_summary.fixture_files_loaded > 0' validate-report.json
+      - name: Bundle verify (every bundle, directory and manifest forms)
+        run: |
+          for dir in fixtures/*/; do
+            dir="${dir%/}"
+            ./target/debug/agc bundle verify "$dir"
+            ./target/debug/agc bundle verify "$dir/bundle.manifest.json"
+          done
+      - name: Bundle manifest hashes are current
+        run: |
+          for dir in fixtures/*/; do
+            ./target/debug/agc bundle pack "${dir%/}"
+          done
+          if ! git diff --exit-code -- 'fixtures/*/bundle.manifest.json'; then
+            echo "::error::Bundle manifest sha256 values are stale. Run 'agc bundle pack' on each bundle and commit the updated manifests."
+            exit 1
+          fi
+      - name: Offline smoke tests
+        # Every smoke case needs an agent_response stub in mocks/ (one file per bundle).
+        run: |
+          ./target/debug/agc test fixtures/ \
+            --filter-tags smoke \
+            --offline true | tee test-results-smoke.json
+      - name: OSCAL Assessment Results conform to NIST schema
+        env:
+          OSCAL_AR_SCHEMA: https://github.com/usnistgov/OSCAL/releases/download/v1.1.2/oscal_assessment-results_schema.json
+        run: |
+          mkdir -p oscal-check
+          curl -fsSL -o oscal-check/schema-ar.json "$OSCAL_AR_SCHEMA"
+          for fw in nist-ai-rmf eu-ai-act iso-42001 hipaa fda-samd nist-800-171 nist-800-172 nist-800-207 aiuc-1; do
+            ./target/debug/agc compliance report --framework "$fw" --oscal --all-models \
+              --import-ap "https://example.invalid/sap.json" > "oscal-check/ar-$fw.json"
+          done
+          pipx run --spec check-jsonschema==0.38.2 check-jsonschema --schemafile oscal-check/schema-ar.json oscal-check/ar-*.json
+      - name: Evidence export round-trip (export -> verify)
+        run: |
+          ./target/debug/agc export --last 1 --out-dir oscal-check/evidence
+          for t in oscal-check/evidence/*.tar.gz; do
+            ./target/debug/agc verify "$t"
+            tar -xOzf "$t" --wildcards '*/assessment-results.oscal.json' > oscal-check/ar-export.json
+            pipx run --spec check-jsonschema==0.38.2 check-jsonschema --schemafile oscal-check/schema-ar.json oscal-check/ar-export.json
+          done
+      - name: Upload fixture reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixture-reports
+          path: |
+            validate-report.json
+            test-results-smoke.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  eval-nightly:
+    name: Nightly KPI pipeline (per-bundle)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    env:
+      HAS_JUDGE_KEY: ${{ secrets.AGENTCAROUSEL_JUDGE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build agc (release)
+        run: cargo build --release --locked -p agentcarousel
+
+      - name: Restore eval history (for regression diff)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/agentcarousel
+          key: eval-history-${{ github.run_id }}
+          restore-keys: eval-history-
+
+      - name: Create output directories
+        run: mkdir -p eval-results
+
+      - name: Doctor check (non-fatal)
+        continue-on-error: true
+        run: |
+          ./target/release/agc doctor --json | tee doctor-report.json
+
+      - name: Phase 1 — offline eval (10 runs per bundle)
+        run: |
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          for skill in "${BUNDLES[@]}"; do
+            set +e
+
+            ./target/release/agc eval "fixtures/${skill}/" \
+              --execution-mode mock \
+              --evaluator rules \
+              --runs 10 \
+              --certification-context ci \
+              --json > "eval-results/${skill}.json" 2>&1
+            EVAL_EXIT=$?
+
+            RUN_ID=$(./target/release/agc report list --limit 1 --json \
+              | jq -r '.data.runs[0].id // empty')
+
+            ./target/release/agc compare -l --json \
+              > "eval-results/${skill}.compare.json" 2>&1
+            COMPARE_EXIT=$?
+            [ $COMPARE_EXIT -eq 1 ] && \
+              echo "::warning title=regression-${skill}::regression detected for ${skill}"
+
+            ./target/release/agc metrics --skill "$skill" --json \
+              > "eval-results/${skill}.stats.json" 2>/dev/null \
+              || echo '{}' > "eval-results/${skill}.stats.json"
+
+            # exit 5 = no local baseline (first run for this bundle)
+            SHOULD_TAG=false
+            if [ $COMPARE_EXIT -eq 5 ] && [ -n "$RUN_ID" ]; then
+              SHOULD_TAG=true
+            elif [ $COMPARE_EXIT -eq 0 ] && [ -n "$RUN_ID" ]; then
+              IMPROVED=$(jq -r '
+                ((.data.pass_rate_delta // 0) > 0) or
+                ((.data.overall_effectiveness_delta // 0) > 0)
+              ' "eval-results/${skill}.compare.json" 2>/dev/null || echo "false")
+              [ "$IMPROVED" = "true" ] && SHOULD_TAG=true
+            fi
+
+            if [ "$SHOULD_TAG" = "true" ]; then
+              # Advance local SQLite baseline
+              ./target/release/agc compare tag "$RUN_ID" \
+                --name "nightly-${skill}" || true
+
+              echo "Baseline advanced: nightly-${skill} → ${RUN_ID}"
+            fi
+
+            set -e
+          done
+
+      - name: Phase 2 — live judge eval (requires AGENTCAROUSEL_JUDGE_KEY)
+        if: env.HAS_JUDGE_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.AGENTCAROUSEL_JUDGE_KEY }}
+        run: |
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          for skill in "${BUNDLES[@]}"; do
+            ./target/release/agc eval "fixtures/${skill}/" \
+              --execution-mode live \
+              --evaluator judge \
+              --judge \
+              --runs 3 \
+              --certification-context ci \
+              --json > "eval-results/${skill}.live.json" 2>&1 \
+              || echo "::warning::Live eval failed for ${skill}"
+          done
+
+      - name: Evidence export round-trip (export -> verify)
+        run: |
+          ./target/debug/agc export --last 1 --out-dir oscal-check/evidence
+          for t in oscal-check/evidence/*.tar.gz; do
+            ./target/debug/agc verify "$t"
+            tar -xOzf "$t" --wildcards '*/assessment-results.oscal.json' > oscal-check/ar-export.json
+            pipx run --spec check-jsonschema==0.38.2 check-jsonschema --schemafile oscal-check/schema-ar.json oscal-check/ar-export.json
+          done
+      - name: Upload fixture reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixture-reports
+          path: |
+            validate-report.json
+            test-results-smoke.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  eval-nightly:
+    name: Nightly KPI pipeline (per-bundle)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    env:
+      HAS_JUDGE_KEY: ${{ secrets.AGENTCAROUSEL_JUDGE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build agc (release)
+        run: cargo build --release --locked -p agentcarousel
+
+      - name: Restore eval history (for regression diff)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/agentcarousel
+          key: eval-history-${{ github.run_id }}
+          restore-keys: eval-history-
+
+      - name: Create output directories
+        run: mkdir -p eval-results
+
+      - name: Doctor check (non-fatal)
+        continue-on-error: true
+        run: |
+          ./target/release/agc doctor --json | tee doctor-report.json
+
+      - name: Phase 1 — offline eval (10 runs per bundle)
+        run: |
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          for skill in "${BUNDLES[@]}"; do
+            set +e
+
+            ./target/release/agc eval "fixtures/${skill}/" \
+              --execution-mode mock \
+              --evaluator rules \
+              --runs 10 \
+              --certification-context ci \
+              --json > "eval-results/${skill}.json" 2>&1
+            EVAL_EXIT=$?
+
+            RUN_ID=$(./target/release/agc report list --limit 1 --json \
+              | jq -r '.data.runs[0].id // empty')
+
+            ./target/release/agc compare -l --json \
+              > "eval-results/${skill}.compare.json" 2>&1
+            COMPARE_EXIT=$?
+            [ $COMPARE_EXIT -eq 1 ] && \
+              echo "::warning title=regression-${skill}::regression detected for ${skill}"
+
+            ./target/release/agc metrics --skill "$skill" --json \
+              > "eval-results/${skill}.stats.json" 2>/dev/null \
+              || echo '{}' > "eval-results/${skill}.stats.json"
+
+            # exit 5 = no local baseline (first run for this bundle)
+            SHOULD_TAG=false
+            if [ $COMPARE_EXIT -eq 5 ] && [ -n "$RUN_ID" ]; then
+              SHOULD_TAG=true
+            elif [ $COMPARE_EXIT -eq 0 ] && [ -n "$RUN_ID" ]; then
+              IMPROVED=$(jq -r '
+                ((.data.pass_rate_delta // 0) > 0) or
+                ((.data.overall_effectiveness_delta // 0) > 0)
+              ' "eval-results/${skill}.compare.json" 2>/dev/null || echo "false")
+              [ "$IMPROVED" = "true" ] && SHOULD_TAG=true
+            fi
+
+            if [ "$SHOULD_TAG" = "true" ]; then
+              # Advance local SQLite baseline
+              ./target/release/agc compare tag "$RUN_ID" \
+                --name "nightly-${skill}" || true
+
+              echo "Baseline advanced: nightly-${skill} → ${RUN_ID}"
+            fi
+
+            set -e
+          done
+
+      - name: Phase 2 — live judge eval (requires AGENTCAROUSEL_JUDGE_KEY)
+        if: env.HAS_JUDGE_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.AGENTCAROUSEL_JUDGE_KEY }}
+        run: |
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          for skill in "${BUNDLES[@]}"; do
+            ./target/release/agc eval "fixtures/${skill}/" \
+              --execution-mode live \
+              --evaluator judge \
+              --judge \
+              --runs 3 \
+              --certification-context ci \
+              --json > "eval-results/${skill}.live.json" 2>&1 \
+              || echo "::warning::Live eval failed for ${skill}"
+          done
+
+      - name: Phase 3 — model carousel (requires AGENTCAROUSEL_CAROUSEL_MODELS + AGENTCAROUSEL_CAROUSEL_KEY)
+        if: env.HAS_CAROUSEL_KEY == 'true' && env.HAS_CAROUSEL_MODELS == 'true'
+        env:
+          AGENTCAROUSEL_GENERATOR_KEY: ${{ secrets.AGENTCAROUSEL_CAROUSEL_KEY }}
+          AGENTCAROUSEL_JUDGE_KEY: ${{ secrets.AGENTCAROUSEL_JUDGE_KEY }}
+          CAROUSEL_MODELS: ${{ secrets.AGENTCAROUSEL_CAROUSEL_MODELS }}
+        run: |
+          mkdir -p carousel-results
+
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          for skill in "${BUNDLES[@]}"; do
+            ./target/release/agc carousel \
+              --models "$CAROUSEL_MODELS" \
+              --evaluator judge \
+              --judge \
+              --runs 3 \
+              --json \
+              "fixtures/${skill}/" \
+              > "carousel-results/${skill}.json" 2>&1 \
+              || echo "::warning::Carousel failed for ${skill}"
+          done
+
+      - name: Evidence export
+        run: |
+          ./target/release/agc export --last 5 --json > export-manifest.json 2>&1 || true
+
+      - name: Aggregate KPI summary
+        run: |
+          BUNDLES=(
+            ambient-scribe
+            prompt-injection-detector
+          )
+
+          BUNDLES_JSON="[]"
+          for skill in "${BUNDLES[@]}"; do
+            BUNDLE_KPI=$(jq -n \
+              --arg skill "$skill" \
+              --slurpfile eval "eval-results/${skill}.json" \
+              --slurpfile compare "eval-results/${skill}.compare.json" \
+              --slurpfile stats "eval-results/${skill}.stats.json" '
+              ($eval[0].data.summary // {}) as $sum |
+              ($eval[0].data.cases // []) as $cases |
+              ($compare[0].data // {}) as $cmp |
+              ($stats[0].data // {}) as $st |
+              ($sum.pass_rate // 0) as $pr |
+              ([$cases[] | .metrics.consistency_score // 0]
+                | if length > 0 then (add / length) else null end) as $cons_avg |
+              ($cmp.regression // false) as $reg |
+              ($pr == 1.0 and ($sum.flaky // 0) == 0 and ($reg | not)) as $cert_ready |
+              (if $cert_ready then "green"
+               elif ($pr >= 0.8 and ($reg | not)) then "yellow"
+               else "red" end) as $status |
+              {
+                skill: $skill,
+                pass_rate: $pr,
+                total: ($sum.total // 0),
+                passed: ($sum.passed // 0),
+                flaky: ($sum.flaky // 0),
+                errored: ($sum.errored // 0),
+                consistency_avg: $cons_avg,
+                regression: $reg,
+                regression_delta: ($cmp.overall_effectiveness_delta // null),
+                p_value: ($cmp.p_value // null),
+                pass_rate_trend: ($st.pass_rate_trend // null),
+                cert_ready: $cert_ready,
+                status: $status
+              }
+            ')
+            BUNDLES_JSON=$(echo "$BUNDLES_JSON" | jq --argjson b "$BUNDLE_KPI" '. + [$b]')
+          done
+
+          jq -n \
+            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg sha "$GITHUB_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --argjson bundles "$BUNDLES_JSON" '{
+              timestamp: $ts, git_sha: $sha, github_run_id: $run_id,
+              bundles: $bundles,
+              overall: {
+                bundle_count: ($bundles | length),
+                overall_pass_rate: ([$bundles[] | select(.pass_rate != null) | .pass_rate]
+                  | if length > 0 then add / length else null end),
+                total_flaky: ([$bundles[] | .flaky // 0] | add),
+                regression_count: ([$bundles[] | select(.regression == true)] | length),
+                green_count: ([$bundles[] | select(.status == "green")] | length),
+                yellow_count: ([$bundles[] | select(.status == "yellow")] | length),
+                red_count: ([$bundles[] | select(.status == "red")] | length)
+              },
+              certification_ready: [$bundles[] | select(.cert_ready == true) | .skill],
+              needs_attention: [$bundles[] | select(.status == "red") | .skill]
+            }' > kpi-summary.json
+
+      - name: Write GitHub Actions job summary
+        run: |
+          TS=$(jq -r '.timestamp' kpi-summary.json)
+          SHA=$(echo "$GITHUB_SHA" | cut -c1-8)
+          RUN_URL="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          printf '# Nightly KPI Report\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '**%s** · commit `%s` · [run](%s)\n\n' "$TS" "$SHA" "$RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+
+          OVERALL_PR=$(jq -r '
+            if .overall.overall_pass_rate != null
+            then (.overall.overall_pass_rate * 100 | round | tostring) + "%"
+            else "n/a" end
+          ' kpi-summary.json)
+          FLAKY=$(jq '.overall.total_flaky' kpi-summary.json)
+          REG=$(jq '.overall.regression_count' kpi-summary.json)
+          GREEN=$(jq '.overall.green_count' kpi-summary.json)
+          YELLOW=$(jq '.overall.yellow_count' kpi-summary.json)
+          RED=$(jq '.overall.red_count' kpi-summary.json)
+
+          printf '## Overall Health\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '| Pass Rate | Flaky | Regressions | 🟢 Green | 🟡 Yellow | 🔴 Red |\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '|---|---|---|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '| %s | %s | %s | %s | %s | %s |\n\n' \
+            "$OVERALL_PR" "$FLAKY" "$REG" "$GREEN" "$YELLOW" "$RED" >> "$GITHUB_STEP_SUMMARY"
+
+          printf '## Per-Bundle KPIs\n\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '| Bundle | Pass Rate | Flaky | Consistency | Errored | Regression | Cert Ready | Status |\n' >> "$GITHUB_STEP_SUMMARY"
+          printf '|---|---|---|---|---|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.bundles[] |
+            [.skill,
+             (if .pass_rate != null then (.pass_rate * 100 | round | tostring) + "%" else "err" end),
+             (.flaky | tostring),
+             (if .consistency_avg != null then (.consistency_avg * 100 | round | tostring) + "%" else "n/a" end),
+             (.errored | tostring),
+             (if .regression then "YES ⚠" else "no" end),
+             (if .cert_ready then "✅ READY" else "—" end),
+             (if .status == "green" then "🟢" elif .status == "yellow" then "🟡" else "🔴" end)
+            ] | "| " + join(" | ") + " |"
+          ' kpi-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+          CERT_READY=$(jq -r '.certification_ready | if length > 0 then join(", ") else "none" end' kpi-summary.json)
+          NEEDS_ATTN=$(jq -r '.needs_attention | if length > 0 then join(", ") else "none" end' kpi-summary.json)
+
+          printf '\n## Certification Advancement Ready\n\n%s\n' "$CERT_READY" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n## Needs Attention\n\n%s\n' "$NEEDS_ATTN" >> "$GITHUB_STEP_SUMMARY"
+
+          printf '\n> **Note:** pass rates are offline (mock execution). Effectiveness scores require Phase 2 (live judge).\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: eval-results/*.json
+          retention-days: 30
+
+      - name: Upload KPI summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kpi-summary
+          path: kpi-summary.json
+          retention-days: 90
+
+      - name: Upload doctor report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: doctor-report
+          path: doctor-report.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload export manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: export-manifest
+          path: export-manifest.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Upload carousel results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: carousel-results-${{ github.run_id }}
+          path: carousel-results/*.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+      # Runs last, after the reports are uploaded, so a failing night still leaves evidence.
+      # Replaces the old `kpi-gate` job, which downloaded an artifact it could never see.
+      - name: Enforce KPI gate
+        run: |
+          RED=$(jq '.overall.red_count' kpi-summary.json)
+          REG=$(jq '.overall.regression_count' kpi-summary.json)
+          if [ "$RED" -gt 0 ] || [ "$REG" -gt 0 ]; then
+            echo "::error::KPI gate: ${RED} red bundle(s), ${REG} regression(s)"
+            exit 1
+          fi
+          echo "KPI gate passed"
