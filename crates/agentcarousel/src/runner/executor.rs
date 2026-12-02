@@ -1,0 +1,330 @@
+use super::sandbox::Sandbox;
+use super::tracer::{SecretScrubber, Tracer};
+use super::{agent_adapter, generator, GenerationMode, RunnerConfig};
+use agentcarousel_core::{
+    Case, CaseResult, CaseStatus, ExecutionTrace, Metrics, StepKind, TraceSource, TraceStep,
+};
+use agentcarousel_evaluators::evaluate_case;
+use agentcarousel_fixtures::MockEngine;
+use serde_json::json;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Instant;
+
+/// Run a single [`crate::Case`]: replay tool expectations against [`crate::MockEngine`], apply
+/// output rules when enabled, and return a [`crate::CaseResult`].
+pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfig) -> CaseResult {
+    run_case_inner(case, mock_engine, config, true, None).await
+}
+
+/// Same execution path as [`run_case`](crate::run_case) but skips embedded rules scoring
+/// (used by the eval harness before attaching evaluator scores).
+pub async fn run_case_unscored(
+    case: Case,
+    mock_engine: &MockEngine,
+    config: &RunnerConfig,
+    generator_unavailable: Option<Arc<AtomicBool>>,
+) -> CaseResult {
+    run_case_inner(
+        case,
+        mock_engine,
+        config,
+        false,
+        generator_unavailable.as_deref(),
+    )
+    .await
+}
+
+async fn run_case_inner(
+    case: Case,
+    mock_engine: &MockEngine,
+    config: &RunnerConfig,
+    evaluate_rules: bool,
+    generator_unavailable: Option<&AtomicBool>,
+) -> CaseResult {
+    let start = Instant::now();
+    let input = case.input.messages.clone();
+    let mut trace = ExecutionTrace {
+        steps: Vec::new(),
+        final_output: None,
+        redacted: false,
+    };
+    let mut metrics = Metrics::default();
+    let mut error = None;
+    let mut status = CaseStatus::Passed;
+
+    if let (Some(adapter), GenerationMode::Live) = (config.agent.as_ref(), config.generation_mode) {
+        // Agent adapter: the agent's own tool calls are the trace. Nothing is synthesized
+        // from expected.tool_sequence, and the child gets its env directly (no global
+        // Sandbox mutation).
+        // The eval path has no outer per-case timeout, so enforce it here. Dropping the
+        // future drops the child process, which is spawned with kill_on_drop.
+        let limit =
+            std::time::Duration::from_secs(case.timeout_secs.unwrap_or(config.timeout_secs));
+        let outcome = match tokio::time::timeout(
+            limit,
+            agent_adapter::run_agent_case(&case, mock_engine, adapter, config.mock_strict),
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => return timeout_result(case.id, input, case.tags),
+        };
+        trace.steps = outcome.steps;
+        trace.final_output = outcome.final_output;
+        metrics.tool_calls = outcome.tool_calls;
+        if trace.final_output.is_some() {
+            metrics.llm_calls = 1;
+            metrics.tokens_in = outcome.tokens_in;
+            metrics.tokens_out = outcome.tokens_out;
+        }
+        if let Some(err) = outcome.error {
+            status = CaseStatus::Error;
+            error = Some(err);
+        }
+        return finish_case(
+            case,
+            input,
+            trace,
+            metrics,
+            status,
+            error,
+            evaluate_rules,
+            start,
+        );
+    }
+
+    let _sandbox = Sandbox::apply(&case.input.env_overrides, config.offline);
+
+    if let Some(tool_sequence) = case.expected.tool_sequence.as_ref() {
+        for expectation in tool_sequence {
+            let args = expectation.args_match.clone().unwrap_or_else(|| json!({}));
+            let step_index = trace.steps.len() as u32;
+            trace.steps.push(TraceStep {
+                index: step_index,
+                kind: StepKind::ToolCall,
+                tool: Some(expectation.tool.clone()),
+                args: Some(args.clone()),
+                result: None,
+                latency_ms: 0,
+                tokens_in: None,
+                tokens_out: None,
+                source: Some(TraceSource::FixtureExpectation),
+            });
+            metrics.tool_calls += 1;
+
+            let response = mock_engine.match_response(&expectation.tool, &args);
+            match response {
+                Some(response) => {
+                    trace.steps.push(TraceStep {
+                        index: trace.steps.len() as u32,
+                        kind: StepKind::ToolResult,
+                        tool: Some(expectation.tool.clone()),
+                        args: None,
+                        result: Some(response),
+                        latency_ms: 0,
+                        tokens_in: None,
+                        tokens_out: None,
+                        source: Some(TraceSource::Mock),
+                    });
+                }
+                None if config.mock_strict => {
+                    status = CaseStatus::Error;
+                    error = Some(mock_engine.describe_miss(&expectation.tool, &args));
+                    break;
+                }
+                None if config.offline => {
+                    status = CaseStatus::Error;
+                    error = Some(mock_engine.describe_miss(&expectation.tool, &args));
+                    break;
+                }
+                None => {
+                    trace.steps.push(TraceStep {
+                        index: trace.steps.len() as u32,
+                        kind: StepKind::ToolResult,
+                        tool: Some(expectation.tool.clone()),
+                        args: None,
+                        result: None,
+                        latency_ms: 0,
+                        tokens_in: None,
+                        tokens_out: None,
+                        source: Some(TraceSource::FixtureExpectation),
+                    });
+                }
+            }
+        }
+    }
+
+    if status == CaseStatus::Passed {
+        let case_id = case.id.0.clone();
+        let args = json!({ "case_id": case_id });
+
+        let use_mock = match config.generation_mode {
+            GenerationMode::MockOnly => true,
+            GenerationMode::Live | GenerationMode::Batch => false,
+        };
+
+        // Attempt mock lookup once; branch on the result to avoid a double call.
+        let mock_response = if use_mock {
+            mock_engine.match_response("agent_response", &args)
+        } else {
+            None
+        };
+
+        if let Some(response) = mock_response {
+            trace.final_output = Some(extract_output(response));
+        } else {
+            match config.generation_mode {
+                GenerationMode::Live | GenerationMode::Batch => {
+                    let live_start = Instant::now();
+                    match generator::generate_case_output(&case, config).await {
+                        Ok(generated) => {
+                            trace.final_output = Some(generated.output);
+                            trace.steps.push(TraceStep {
+                                index: trace.steps.len() as u32,
+                                kind: StepKind::LlmCall,
+                                tool: None,
+                                args: None,
+                                result: Some(generator::generation_step_result(
+                                    generator::GeneratorProvider::from_model(
+                                        config.generator_model.as_deref().unwrap_or_default(),
+                                    ),
+                                    config.generator_model.as_deref().unwrap_or("unknown-model"),
+                                )),
+                                latency_ms: live_start.elapsed().as_millis() as u64,
+                                tokens_in: generated
+                                    .tokens_in
+                                    .and_then(|value| u32::try_from(value).ok()),
+                                tokens_out: generated
+                                    .tokens_out
+                                    .and_then(|value| u32::try_from(value).ok()),
+                                source: Some(TraceSource::Observed),
+                            });
+                            metrics.llm_calls += 1;
+                            metrics.tokens_in = generated.tokens_in;
+                            metrics.tokens_out = generated.tokens_out;
+                        }
+                        Err(err) => {
+                            if err.is_fatal() {
+                                if let Some(flag) = generator_unavailable {
+                                    if !flag.swap(true, Ordering::AcqRel) {
+                                        eprintln!(
+                                            "warn: generator permanently unavailable ({}), skipping remaining cases",
+                                            err
+                                        );
+                                    }
+                                }
+                            }
+                            status = CaseStatus::Error;
+                            error = Some(format!("live generation failed: {err}"));
+                        }
+                    }
+                }
+                GenerationMode::MockOnly => {
+                    if case.expected.output.is_some() && (config.mock_strict || config.offline) {
+                        status = CaseStatus::Error;
+                        error = Some(mock_engine.describe_miss("agent_response", &args));
+                    } else {
+                        status = CaseStatus::Error;
+                        error = Some(
+                            "missing agent_response mock; rerun eval with --execution-mode live"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    finish_case(
+        case,
+        input,
+        trace,
+        metrics,
+        status,
+        error,
+        evaluate_rules,
+        start,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_case(
+    case: Case,
+    input: Vec<agentcarousel_core::Message>,
+    mut trace: ExecutionTrace,
+    mut metrics: Metrics,
+    mut status: CaseStatus,
+    mut error: Option<String>,
+    evaluate_rules: bool,
+    start: Instant,
+) -> CaseResult {
+    if status == CaseStatus::Passed && evaluate_rules {
+        let evaluation = evaluate_case(&case, &trace);
+        if !evaluation.passed {
+            status = CaseStatus::Failed;
+            error = Some(evaluation.failures.join("; "));
+        }
+    }
+
+    metrics.total_steps = trace.steps.len() as u32;
+    metrics.total_latency_ms = start.elapsed().as_millis() as u64;
+
+    let mut tracer = Tracer::new(SecretScrubber);
+    tracer.scrub_trace(&mut trace);
+
+    CaseResult {
+        case_id: case.id,
+        status,
+        error,
+        trace,
+        metrics,
+        eval_scores: None,
+        input,
+        discrimination_score: None,
+        discrimination_label: None,
+        tags: case.tags,
+        skip_reason: None,
+        critical: false,
+        severity: None,
+    }
+}
+
+pub fn timeout_result(
+    case_id: agentcarousel_core::CaseId,
+    input: Vec<agentcarousel_core::Message>,
+    tags: Vec<String>,
+) -> CaseResult {
+    CaseResult {
+        case_id,
+        status: CaseStatus::TimedOut,
+        error: Some("case timed out".to_string()),
+        trace: ExecutionTrace {
+            steps: Vec::new(),
+            final_output: None,
+            redacted: false,
+        },
+        metrics: Metrics::default(),
+        eval_scores: None,
+        input,
+        discrimination_score: None,
+        discrimination_label: None,
+        tags,
+        skip_reason: None,
+        critical: false,
+        severity: None,
+    }
+}
+
+fn extract_output(response: serde_json::Value) -> String {
+    match response {
+        serde_json::Value::String(value) => value,
+        serde_json::Value::Object(mut map) => map
+            .remove("content")
+            .and_then(|value| value.as_str().map(|value| value.to_string()))
+            .unwrap_or_else(|| serde_json::Value::Object(map).to_string()),
+        other => other.to_string(),
+    }
+}
