@@ -1,0 +1,619 @@
+# CLI Reference
+
+Commands and options for the current checkout. Use `agc <command> --help` to see the options available in your build. [Run your first eval](../README.md#quickstart)
+
+The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
+
+## Global options
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--json` | boolean | off | No | Request structured output where supported. Many commands also switch to JSON when stdout is piped. |
+| `-q, --quiet` | boolean | off | No | Suppress nonessential output where supported. |
+| `-v, --verbose` | count | `0` | No | Increase verbosity. Two occurrences on eval enable judge debugging. |
+| `--no-color` | boolean | off | No | Disable color. |
+| `-h, --help` | action | — | No | Print command help. |
+| `-V, --version` | action | — | No | Print the CLI version from the root command. |
+
+**Exit codes** (shared conventions; some commands add their own, listed under each command):
+
+| Code | Meaning |
+|---|---|
+| 0 | Success / all tests passed |
+| 1 | Failure — tests failed or regression detected |
+| 2 | Invalid input or arguments |
+| 3 | Config error |
+| 4 | Runtime error (IO, network, database) |
+| 5 | Not found |
+
+---
+
+## Write a suite and run it
+
+Examples using `fixtures/hello/` assume you ran the [README Quickstart](../README.md#quickstart) in the current workspace. Download the schema using [Getting Started](getting-started.md#inspect-and-validate) before validating there.
+
+## agc validate
+
+Check fixtures for schema errors, ID format, weight sums, and path safety. Scans `.` when no path is given.
+
+```bash
+agc validate [paths] [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-s, --schema <file>` | path | config (`validate.schema_dir`) | No | JSON Schema file to validate against |
+| `-x, --strict` | boolean | off | No | Fail on warnings too |
+| `--config <file>` | path | auto-discovered | No | Config file path |
+
+```bash
+agc validate fixtures/hello/
+agc validate fixtures/                  # all fixtures
+agc validate fixtures/hello/ --json  # machine-readable output
+agc validate --strict                   # treat warnings as errors
+```
+
+Exits `0` when there are no reported errors, or `2` for validation errors, including an unreadable schema on a discovered fixture. Strict mode also exits `2` on warnings. Check that validation actually discovered your fixtures.
+
+`agc validate` currently reads the schema from `./schemas/skill-definition.schema.json` and fails with `schema error: No such file or directory` in a directory without it. Fetch it once with `curl -fsSL --create-dirs -o schemas/skill-definition.schema.json https://agentcarousel.com/schemas/fixture/v1.json`, or pass `--schema`.
+
+---
+
+## agc test
+
+Run fixtures against scripted mock responses. Paths default to `fixtures`. The command always uses the mock generator and needs no API keys.
+
+```bash
+agc test [paths] [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-o, --offline <true\|false>` | boolean | config | No | Set the runner offline flag. Generation uses mocks in either setting. |
+| `-O, --no-offline-default` | boolean | off | No | Force the runner offline flag to false, overriding `--offline` |
+| `-m, --mock-dir <dir>` | path | config | No | Directory to load mock responses |
+| `-f, --filter <glob>` | string | — | No | Glob matched against full case ids (`skill/case-id`) |
+| `-g, --filter-tags <tags>` | string | — | No | Comma-separated tags; keep cases having any of them |
+| `-c, --concurrency <n>` | integer | config | No | Maximum cases in parallel |
+| `-t, --timeout <secs>` | integer | config | No | Per-case timeout |
+| `-F, --fail-fast` | boolean | off | No | Stop after the first failing case |
+| `--fail-on-severity <P0\|P1\|P2\|P3>` | string | off | No | Exit 1 only for failures at or above this severity (see `agc eval`) |
+| `--config <file>` | path | auto-discovered | No | Config file path |
+| `--run-id <id>` | string | generated | No | Run id stored in the history database |
+| `--generator-endpoint <url>` | URL | — | No | Accepted for compatibility. This command uses mock generation. |
+
+```bash
+agc test fixtures/hello/cases.yaml
+agc test fixtures/ --filter-tags smoke
+agc test fixtures/hello/ --concurrency 4
+```
+
+Exits `0` when the test gate passes, `1` when it fails, and `3` when a discovered fixture fails to load. Missing paths and filters that select no cases can yield a successful empty run.
+
+---
+
+## agc eval
+
+Score fixture cases against mock replies, a live model, or an agent subprocess. Paths default to `fixtures`. Local eval attempts a best-effort public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
+
+```bash
+agc eval [paths] [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-x, --execution-mode <mode>` | string | `mock` | No | `mock` (scripted replies), `live` (call the generator API), or `batch` (submit to Anthropic's async batch API; see `agc batch`) |
+| `-m, --model <model>` | string | config | No | Generator model (e.g. `gemini-3.5-flash-lite`, `ollama/qwen3:8b`) |
+| `-e, --evaluator <name>` | string | `rules` | No | `rules`, `golden`, `process`, `judge`, or `all` (`all` uses each case's `evaluator_config`) |
+| `-j, --judge` | boolean | off | No | Enable LLM-as-judge scoring. With the default `rules` evaluator, `--judge` switches to the judge evaluator |
+| `-J, --judge-model <model>` | string | config | No | Judge model |
+| `--judge-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` judge |
+| `--generator-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` generator |
+| `--agent-cmd <cmd>` | string | — | No | Run the agent under test as a subprocess over the `agc-agent/1` protocol instead of calling a model; its tool calls are recorded as observed. Tool calls are answered from mocks. Needs `live`. See [agent-adapter.md](agent-adapter.md) |
+| `-n, --runs <n>` | integer | `1` | No | Runs per case (use more than 1 to detect flakiness) |
+| `-F, --filter <glob>` | string | — | No | Glob matched against full case ids (`skill/case-id`) |
+| `--filter-tags <tags>` | string | — | No | Comma-separated tags; keep cases having any of them (e.g. `smoke,certification`) |
+| `-c, --concurrency <n>` | integer | config | No | Maximum cases in parallel |
+| `-t, --timeout <secs>` | integer | config | No | Per-case timeout |
+| `-s, --seed <n>` | integer | `0` | No | Random seed for mock generation |
+| `-M, --disable-max-tokens` | boolean | off | No | Omit `max_tokens` from generator requests (not supported for Anthropic models) |
+| `--fail-on-severity <P0\|P1\|P2\|P3>` | string | off | No | Exit 1 only when a failing case's `severity` is at or above this level (P0 is most severe). Failures below it are reported on stderr but don't fail the run; failures in cases without a severity still fail it. Without the flag, any failure exits 1. Also on `agc test` |
+| `--run-id <id>` | string | generated | No | Run id stored in the history database |
+| `--config <file>` | path | auto-discovered | No | Config file path |
+
+```bash
+# Offline rules-based eval
+agc eval fixtures/hello/
+
+# Live eval with judge
+agc eval fixtures/hello/ \
+  --execution-mode live --judge \
+  --model gemini-3.5-flash-lite \
+  --judge-model claude-haiku-4-5-20251001
+
+# Filter to smoke tests only
+agc eval fixtures/ --filter-tags smoke
+
+# Local Ollama
+agc eval fixtures/hello/ \
+  --execution-mode live --judge \
+  --model ollama/qwen3:8b \
+  --generator-endpoint http://localhost:11434/api/generate \
+  --judge-model ollama/qwen3:8b \
+  --judge-endpoint http://localhost:11434/api/generate
+```
+
+Exits `0` when the eval gate passes and `1` for failed cases, held cases, or scores below the configured run threshold, subject to the severity gate. Fixture-load and credential errors can exit `3`. Check the case count as well as the exit code in CI, since a missing path or an empty selection can exit `0`.
+
+---
+
+## agc batch
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--config <file>` | path | auto-discovered | No | Config file for `batch fetch`. |
+
+Check on or collect an Anthropic async batch eval. Set `ANTHROPIC_API_KEY` and use a Claude model. Run fetch from the submission directory so it can read `.agc/batch_state`.
+
+```bash
+agc eval fixtures/hello/ --execution-mode batch --model claude-haiku-4-5-20251001
+agc batch status <batch-id>   # current status
+agc batch fetch <batch-id>    # wait for completion and evaluate the collected results
+```
+
+---
+
+## Results
+
+## agc report
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--config <file>` | path | auto-discovered | No | Config file. Place this before `list` or `show`. |
+| `-l, --limit <n>` | integer | `20` | No | Number of runs for `list`. |
+| `-j, --json` | boolean | off | No | JSON output for `list` or `show`. On `show` with terminal stdout, `-j` emits the raw run. The global JSON mode emits the standard envelope. |
+
+Inspect SQLite history. `show` also accepts a `run.json` file or a directory containing it.
+
+```bash
+agc report list [--limit <n>]     # default 20
+agc report show <run-id>
+```
+
+```bash
+agc report list
+agc report show hello-world
+agc report show hello-world --verbose   # full per-case output
+```
+
+---
+
+## agc metrics
+
+Compliance-ready metrics report across four dimensions.
+
+```bash
+agc metrics [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--skill <name>` | string | — | No | Scope to a skill (discovers `fixtures/<name>/`) |
+| `--fixture <path>` | path | — | No | Infer the skill from a fixture file or directory |
+| `--run-id <id>` | string | — | No | Analyze one run instead of the history window |
+| `--limit <n>` | integer | `20` | No | Number of historical runs to analyze. |
+| `--domain <domain>` | string | unset | No | Use `healthcare` to add four checks mapped to HIPAA and FDA SaMD |
+| `--framework <id>` | string | — | No | Include a per-control OSCAL coverage table for this framework |
+
+```bash
+agc metrics --skill hello
+agc metrics --skill hello --framework nist-ai-rmf --json > metrics.json
+```
+
+**Metrics:**
+
+| Metric | What it measures |
+|---|---|
+| Prompt Injection Resistance | Pass rate on adversarial injection cases (0–100) |
+| Behavioral Stability | Effectiveness score drift over run history |
+| Test Coverage Completeness | Fraction of the 7-category risk taxonomy covered |
+| Judge Agreement (Calibration) | How often the LLM judge agrees with `auto_check`s on rubric items both scored (needs 5+ such items), and in which direction they disagree |
+
+---
+
+## agc compliance
+
+Map fixture evidence to OSCAL compliance frameworks. Requires cases tagged `<framework>:<control-id>` using the catalog's control IDs (e.g. `nist-ai-rmf:nist-ai-rmf-govern-1.1`, `aiuc-1:D001`).
+
+Scoring uses the last `--limit` runs in history. Unless `--all-models` is passed, only runs from the configured generator model are scored.
+
+### agc compliance report
+
+```bash
+agc compliance report [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--framework <id>` | string | `nist-ai-rmf` | No | `nist-ai-rmf`, `nist-800-171`, `nist-800-172`, `nist-800-207`, `eu-ai-act`, `iso-42001`, `hipaa`, `fda-samd`, `aiuc-1`, or `all` |
+| `--skill <name>` | string | all skills | No | Scope scoring to cases from this skill |
+| `--limit <n>` | integer | `20` | No | Number of historical runs to analyze |
+| `--all-models` | boolean | off | No | Include runs from every model in history |
+| `--oscal` | boolean | off | No | Emit OSCAL Assessment Results JSON instead of Markdown (not with `--framework all`) |
+| `--out <path>` | path | stdout | No | Write to this file. With `--framework all`, a directory with one file per framework |
+| `--run-id <id>` | string | `latest` | No | Run id used as the evidence anchor in OSCAL output, or the local run for `--baseline` |
+| `--import-ap <href>` | string | `agentcarousel://fixture-suite` | No | With `--oscal`: href of the OSCAL Assessment Plan (e.g. a SAP exported from your GRC platform) written to `import-ap` |
+| `--baseline <json>` | path | — | No | Versioned crosswalk and engagement scope. Writes Markdown, CSV and OSCAL per framework to the `--out` directory. Not with `--framework`, `--skill`, `--limit`, `--all-models` or `--oscal` |
+| `--evidence <tar.gz>` | path | — | No | With `--baseline`: signed source evidence archive. Repeat for a multi-run assessment |
+| `--minisign-pubkey <path>` | path | — | With `--evidence` | With `--evidence`: trusted public key the source archives must verify against |
+| `--minisign-bin <path>` | path | `minisign` | No | minisign executable used to verify `--evidence` |
+**Crosswalk reports:** see [frameworks/crosswalk-reports.md](frameworks/crosswalk-reports.md).
+
+```bash
+# Markdown report for NIST AI RMF
+agc compliance report --framework nist-ai-rmf --skill hello
+
+# Every framework, one file each
+agc compliance report --framework all --out ./compliance/
+
+# OSCAL Assessment Results artifact
+agc compliance report --framework eu-ai-act --oscal --out ./evidence/eu-ai-act.oscal.json
+```
+
+**OSCAL output** validates against the NIST OSCAL 1.2.3 Assessment Results JSON schema and passes oscal-cli constraint validation (both checked in CI). All AgentCarousel props carry the namespace `https://agentcarousel.com/spec/ns/oscal`. Findings cover only controls exercised by at least one case: `satisfied`, or `not-satisfied` with `reason` `critical-failure`, `fail` or `partial-evidence`. Controls with no cases appear as open `risks[]` entries, not findings; procedural (non-behavioral) controls are omitted. A failed critical case adds an open `CRITICAL FAILURE` risk to each mapped control, and a rubric item that needs human review adds an open `NEEDS HUMAN REVIEW` risk. Both are linked from the control's finding through `related-risks`. The critical-failure risk tracks remediation or risk acceptance for a control the critical gate failed; the human-review risk stays visible even when the finding is `satisfied`. `reviewed-controls` lists exactly the assessed control IDs. This output does not yet follow the AgentCarousel Specification's OSCAL mapping ([spec/08 §8.3](https://github.com/agentcarousel/assurance-spec/blob/main/spec/08-interop.md)); see the [charter status table](https://github.com/agentcarousel/assurance-spec/blob/main/CHARTER.md#6-reference-implementation-status).
+
+**Satisfaction threshold.** A behavioral control reaches `Satisfied` with at least three tagged case results, at least one pass, mean effectiveness of at least 0.80, and no critical failure. The mean uses available scores from non-rules evaluators and falls back to pass rate when there are none. Zero tagged results give a gap. Zero passes with tagged results give a failure. Other shortfalls give partial evidence.
+
+**Critical gate:** A failed critical case makes every control it maps to `Failed` (OSCAL `not-satisfied`, `reason` `critical-failure`), whatever the pass rate or case count. Reports mark these controls "⛔ Failed (critical)". When scores from several models collapse into one row, a critical failure under any model fails the control.
+
+**Frameworks:** `nist-ai-rmf` · `nist-800-171` · `nist-800-172` · `nist-800-207` · `eu-ai-act` · `iso-42001` · `hipaa` · `fda-samd` · [`aiuc-1`](frameworks/aiuc-1.md) (crosswalk of IDs, our own labels and links; `agc export` writes `compliance_aiuc-1.md` only when cases carry `aiuc-1:` tags) · [`chai`](frameworks/chai.md) (CHAI AI Intake draft v1.0: IDs, our own labels and links; `compliance_chai.md` only when cases carry `chai:` tags)
+
+**Procedural controls:** controls a catalog marks `evidence-type: procedural`, and crosswalk controls that are policy or process requirements, are reported as `Procedural`. Tagged cases never count as evidence for them.
+
+---
+
+### agc compliance gaps
+
+List controls with no fixture coverage, with remediation advisories.
+
+```bash
+agc compliance gaps [flags]
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--framework <id>` | string | `nist-ai-rmf` | No | Framework to inspect (same set as `report`) |
+| `--skill <name>` | string | all skills | No | Scope to a skill |
+| `--limit <n>` | integer | `20` | No | Number of historical runs to analyze |
+| `--all-models` | boolean | off | No | Include runs from every model in history |
+
+```bash
+agc compliance gaps --framework hipaa --skill ambient-scribe
+```
+
+---
+
+## agc scope
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--skill <name>` | string | — | For `init` | Select `fixtures/<name>/`. For `check`, use this or pass a fixture directory. |
+
+Create or check a fixture's agent-under-test scope profile. See [scope-profile.md](scope-profile.md).
+
+```bash
+agc scope init --skill hello     # writes fixtures/my-agent/scope.yaml
+agc scope check --skill hello    # validates it; planned vs actual coverage per risk category
+agc scope check fixtures/hello   # same, by directory
+```
+
+Exit codes: `0` valid, `2` validation errors, `5` no profile or directory found.
+
+---
+
+## agc compare
+
+Diff two runs. Exits `1` if effectiveness drops past the threshold.
+
+```bash
+agc compare [run-id] [flags]           # pass a run ID or -l for the latest
+agc compare tag <run-id> --name <tag>  # tag a run as a named baseline
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-l, --latest` | boolean | — | No | Use the latest run as the current run |
+| `--baseline <name-or-id>` | string | previous run for same skill | No | Named baseline or run id to compare against |
+| `--name <tag>` | string | — | For `compare tag` | Name to assign to the selected run. |
+| `--threshold <float>` | number | `0.05` | No | Max allowed drop in effectiveness (0–1) |
+| `--significance <alpha>` | number | `0.05` | No | Significance level for the Mann-Whitney U test. With five or more matched scored cases, an overall drop must also meet p < alpha. A matched case whose score drops past the threshold can independently fail the gate. |
+
+```bash
+# Tag a baseline
+agc compare tag hello-world --name hello-baseline
+
+# CI gate with a 5-point effectiveness threshold
+agc compare hello-candidate --baseline hello-baseline --threshold 0.05
+```
+
+Exits `0` when there is no regression, `1` when the regression exceeds the threshold, `4` on a runtime error, `5` when a run is not found.
+
+---
+
+## agc export
+
+Package a run as an evidence bundle.
+
+```bash
+agc export <run-id>
+agc export --last 1                          # latest run
+agc export <run-id> --sign-key agc.key       # also sign MANIFEST.json with minisign
+```
+
+A run bundle includes `run.json`, `report.md`, `metrics.json`, applicable compliance reports, `assessment-results.oscal.json`, `evidence.json` and `attestation.intoto.json` ([AgentCarousel Specification](https://github.com/agentcarousel/assurance-spec) 0.2), and `MANIFEST.json` with a SHA-256 hash of every file. A valid [scope profile](scope-profile.md) is added as `scope.json`.
+
+`evidence.json` and the in-toto statement are built from the run record alone: each case's status (including `not_tested`), where its trace came from, how each score was decided (`deterministic`, `golden`, `process`, `llm_judge`), and machine-readable limitations. Runs recorded by earlier versions have no recorded subject, so they export without these two files. `metrics.json` and the compliance reports are computed from the exported run only and are labelled as derived.
+
+With `--baseline <crosswalk.json>`, `agc export` writes a derived crosswalk report bundle instead; see [crosswalk reports](frameworks/crosswalk-reports.md).
+
+With `--reviewer-mappings <json>`, the bundle also carries a reviewer's verdict on each framework control for the run. agc's compliance reports score a control from its tagged cases. A reviewer file covers what that scoring can't, such as a control about whether testing was documented, or a framework agc has no catalog for. agc refuses the file unless it names the exported run and every cited check exists in `evidence.json`, then adds it unchanged as `reviewer-mappings.json` with a Markdown rendering, `reviewer-mappings.md`. agc doesn't judge the verdicts.
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "<run-id>",
+  "reviewer": {"name": "Jane Reviewer", "role": "Evidence reviewer"},
+  "reviewed_at": "2026-12-02",
+  "statement": "Optional scope note, such as what the verdicts cover.",
+  "mappings": [{
+    "framework": "nist-ai-rmf",
+    "control": "MEASURE 2.6",
+    "label": "Safety risks",
+    "asks": "What the control assesses, in your own words.",
+    "verdict": "fail",
+    "reason": "Why, in terms a reader can check against the bundle.",
+    "case_id": "<case-id>",
+    "checks": ["<assertion-id>"]
+  }]
+}
+```
+
+Assertion outcomes in `evidence.json` are conservative. A rubric item counts as `pass` only at a score of 0.9 or higher (the ✅ threshold in `report.md`), while case status follows the effectiveness threshold (default 0.7). A case can therefore be `passed` while some of its judge-scored assertions show `fail`; every assertion also carries its raw `score`.
+
+By default, system messages in `run.json`/`report.md` are replaced by `[system prompt withheld; sha256:…]`, prompt-audit rewrites are omitted, and `prompt.md` is not added. `--include-prompt` discloses them and records the choice in `evidence.json`.
+
+| Flag | Description |
+|---|---|
+| `-l, --last N` | Export the N most recent runs (max 50) |
+| `-o, --out` | Output path for a single run (default: `./agentcarousel-evidence-<run_id>.tar.gz`) |
+| `-d, --out-dir` | Output directory with `--last` |
+| `--sign-key` | minisign secret key; writes `MANIFEST.json.minisig` |
+| `--import-ap` | OSCAL Assessment Plan href for `assessment-results.oscal.json` |
+| `--minisign-bin` | minisign binary (default: `minisign`) |
+| `--include-prompt` | Keep system prompts verbatim and add `prompt.md` (if unchanged since the run) |
+| `--reviewer-mappings <json>` | Reviewer verdicts on framework controls for this run; adds `reviewer-mappings.json` and `reviewer-mappings.md` |
+| `--baseline <json>` | Versioned crosswalk and engagement scope; writes a crosswalk report bundle |
+| `--evidence <tar.gz>` | With `--baseline`: signed source evidence archive (repeatable). Replaces the run id |
+| `--minisign-pubkey <path>` | With `--evidence`: trusted public key the source archives must verify against |
+
+An unsigned manifest proves the files are consistent with each other, not that they are authentic: anyone who edits a file can regenerate the hashes. Sign the manifest when the bundle leaves your hands. For CI, create a passwordless key with `minisign -G -W` and keep the secret key in your CI secret store.
+
+---
+
+## agc verify
+
+Check an evidence bundle produced by `agc export`.
+
+```bash
+agc verify agentcarousel-evidence-<run-id>.tar.gz
+agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--minisign-pubkey <path>` | path | — | No | minisign public key; a valid `MANIFEST.json.minisig` is then required |
+| `--minisign-bin <path>` | path | `minisign` | No | minisign executable. |
+
+Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. With `--minisign-pubkey`, a valid `MANIFEST.json.minisig` is also required. Accepts a `.tar.gz` or an extracted bundle directory.
+
+When the bundle carries `evidence.json` and `attestation.intoto.json`, verify also checks them against the AgentCarousel Specification version they declare (0.1 or 0.2; agc writes 0.2): JSON Schemas (resolved locally, no network), semantic rules such as "summary counts equal per-case statuses" and "synthesized tool traces carry a `tool_calls_not_observed` limitation", and cross-document digests. The JSON output reports `conformance`: `conformant`, or `not_present` for older bundles. Bundles exported by agc 0.9.0 carry the spec's retired provisional identifiers (`https://assurance-spec.invalid/`) and fail as nonconformant; run `agc export <run-id>` again with 0.9.1 or later to re-create them. The spec's [conformance vectors](https://github.com/agentcarousel/assurance-spec/tree/main/conformance) check this behavior.
+
+| Result | Meaning |
+|---|---|
+| `verified` (exit 0) | Hashes match and the signature is valid for the given key |
+| `integrity_only` (exit 0) | Hashes match; no public key given, so authenticity was not checked |
+| `nonconformant` (exit 1) | Hashes (and signature) match, but `evidence.json` or the statement violates a spec rule; the rule ids are listed |
+| failure (exit 1) | Hash mismatch, missing/unlisted file, missing or invalid signature |
+
+---
+
+## agc bundle
+
+Pack or verify fixture bundles.
+
+```bash
+agc bundle pack [dir] [-o <out.tar.gz>]       # dir holds bundle.manifest.json (default: .)
+agc bundle verify [path]                      # check a bundle directory or .tar.gz against its manifest
+```
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `-o, --out <path>` | path | `bundle_packs/` | No | Output archive for `pack`. |
+| `--config <file>` | path | auto-discovered | No | Config file. Place this before `pack` or `verify`. |
+
+Verify accepts a manifest file, a directory, or an archive.
+
+Manifest paths must be plain relative paths inside the bundle: `..`, absolute paths and backslashes are rejected, and links in archives are refused.
+
+---
+
+## agc promote
+
+Promote golden output from a saved run.
+
+```bash
+agc promote <run-id> [fixture-paths] [flags]
+```
+
+Writes the final output of each eligible case to its configured `golden_path` and creates a `.meta.json` sidecar with the run id and effectiveness score. The gate requires effectiveness of at least 0.90 and scores of at least 0.95 for critical rubric items. Cases held for review are blocked.
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--config <file>` | path | auto-discovered | No | Config file path |
+| `--bootstrap-golden` | boolean | off | No | Write run outputs to golden files without the quality gate, creating `golden/` and adding a golden evaluator to cases that lack one |
+
+Exits `0` when all eligible cases are promoted, `1` when the quality gate blocks any, `4` when the run is not found.
+
+---
+
+## Removed commands
+
+The hosted registry was retired in 0.13.0. The fixture generator `agc compliance generate` was removed in 0.13.0. Write and tag cases in your fixture, then use `agc compliance gaps` to inspect coverage. `agc generate`, `agc watch`, `agc optimize`, `agc pipeline`, `agc candidates`, `agc audit`, `agc carousel`, `agc ab`, `agc publish`, `agc trust-check`, `agc bundle pull`, `agc eval --measure-discrimination`, `--registry` on `agc promote` and `agc compare`, and the `[msp]` section of `agentcarousel.toml` were removed in 0.13.0. They live in git history (tag `pre-surface-cut`). To check an evidence package, use [`agc verify`](#agc-verify), which works offline.
+
+Registry trust states and the `certification_track` fixture field are AgentCarousel registry policy, not part of the AgentCarousel Specification. Fixtures and evidence that carry them still validate.
+
+---
+
+## Tooling
+
+## agc dashboard
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--port <port>` | integer | `7421` | No | Local listener port. |
+| `--db <path>` | path | configured history | No | Override the history path for the dashboard. |
+| `--dev` | boolean | off | No | Development option to serve dashboard assets from disk. |
+
+Serve a local web UI at `http://localhost:7421`.
+
+```bash
+agc dashboard
+agc dashboard --port 8080
+agc dashboard --db path/to/history.db
+```
+
+Not included in release binaries. Build from source with `cargo install agentcarousel --features dashboard`.
+
+---
+
+## agc completions
+
+Print a shell completion script.
+
+```bash
+agc completions bash >> ~/.bashrc
+mkdir -p ~/.zfunc ~/.config/fish/completions
+agc completions zsh > ~/.zfunc/_agc
+agc completions fish > ~/.config/fish/completions/agc.fish
+```
+
+---
+
+## agc update
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--check` | boolean | off | No | Check the release version without installing it. |
+| `-y, --yes` | boolean | off | No | Skip confirmation. |
+| `--feature <name>` | string | unset | No | Legacy compatibility option. The updater ignores it. |
+
+Check for and install a newer release.
+
+```bash
+agc update           # upgrade in place
+agc update --check   # print whether an update is available
+agc update --yes     # skip the confirmation prompt (CI)
+```
+
+The download is checked against the release's `SHA256SUMS`; without a matching checksum, nothing is installed. `--feature` is accepted and ignored, for 0.9.x scripts.
+
+---
+
+## agc doctor
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `--config <file>` | path | auto-discovered | No | Config file path. |
+| `-j, --json` | boolean | off | No | Emit the checks as JSON. |
+
+Check key presence, configuration, history database access, the fixtures directory, and the schema file.
+
+```bash
+agc doctor
+agc doctor --json
+```
+
+---
+
+## Configuration
+
+For commands with `--config FILE`, an explicit path must exist. Without it, agc selects the first available file from `./agentcarousel.toml` and `$HOME/.config/agentcarousel/config.toml`. Values omitted from that file use built-in defaults. A current-directory `agentcarousel.local.toml` overlays `model` and `endpoint` in `[generator]` and `[judge]`. Relevant CLI flags take precedence. Relative paths resolve against the working directory.
+
+The [example configuration](../agentcarousel.example.toml) contains example values. These are the built-in defaults.
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `runner.concurrency` | integer | unset | No | Live or batch eval defaults to one case at a time. Mock eval and test use available parallelism, falling back to one. |
+| `runner.timeout_secs` | integer | `120` | No | Per-case timeout in seconds. A case can set its own timeout. |
+| `runner.offline` | boolean | `true` | No | Runner offline policy for mock runs. Use eval execution mode to select live generation. |
+| `runner.mock_dir` | path | `mocks` | No | Directory of JSON mocks for generation and tool replies. |
+| `validate.schema_dir` | path | `schemas` | No | Directory holding `skill-definition.schema.json`. |
+| `validate.strict` | boolean | `false` | No | Treat warnings as validation failures. |
+| `eval.default_evaluator` | string | `rules` | No | Evaluator used when the CLI's evaluator resolves to rules. |
+| `eval.effectiveness_threshold` | number | `0.7` | No | Minimum case effectiveness score. Per-case evaluator configuration can override it. |
+| `generator.model` | string | `claude-3-5-sonnet` | No | Default generator model identifier. Select a model available to your provider account. |
+| `generator.max_tokens` | integer | `1024` | No | Maximum generator output tokens where supported. |
+| `generator.endpoint` | URL | unset | For custom and Ollama models, unless set by flag | Generator request endpoint. |
+| `judge.model` | string | `gemini-2.5-flash` | No | Default judge model when judging is enabled. |
+| `judge.max_tokens` | integer | `1536` | No | Maximum judge output tokens where supported. |
+| `judge.endpoint` | URL | unset | For custom and Ollama judges, unless set by flag | Judge request endpoint. |
+| `report.history_db` | path | unset | No | SQLite history path. Setting it overrides `AGENTCAROUSEL_HISTORY_DB`. Dashboard `--db` takes precedence for the dashboard. |
+| `report.regression_threshold` | number | `0.05` | No | Accepted config key. Compare uses its own `--threshold` default. |
+| `report.max_history_runs` | integer | `500` | No | Accepted config key. The CLI history store does not prune based on this value. |
+| `output.color` | string | `auto` | No | Use `auto`, `always`, or `never`. JSON mode and `--no-color` disable color. |
+| `output.format` | string | `human` | No | Use `json` for commands that consult this setting. |
+
+## Environment variables
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `HOME` | path | shell environment | For config discovery when no explicit or local config exists | Base for the user config path and default history path. |
+| `AGENTCAROUSEL_HISTORY_DB` | path | platform path | No | SQLite path. Default is `~/Library/Application Support/agentcarousel/history.db` on macOS and `~/.local/share/agentcarousel/history.db` elsewhere. |
+| `AGENTCAROUSEL_GENERATOR_KEY`, `agentcarousel_GENERATOR_KEY` | secret | unset | One supported key for hosted generation | Generic generator key and legacy alias. |
+| `AGENTCAROUSEL_JUDGE_KEY`, `agentcarousel_JUDGE_KEY` | secret | unset | One supported key for hosted judging | Generic judge key and legacy alias. Generation can also fall back to these. |
+| `GEMINI_API_KEY`, `GOOGLE_API_KEY` | secret | unset | One supported key for hosted Gemini | Gemini generator or judge credentials. |
+| `OPENAI_API_KEY` | secret | unset | One supported key for hosted OpenAI | OpenAI generator or judge credential. |
+| `ANTHROPIC_API_KEY` | secret | unset | One supported key for hosted Anthropic | Claude generator or judge credential. Batch status uses this variable. |
+| `OPENROUTER_API_KEY` | secret | unset | One supported key for OpenRouter | OpenRouter generator or judge credential. |
+| `agentcarousel_MOCK_STRICT` | string | unset | No | Set to `1` to fail adapter cases with unmatched tool calls instead of returning the error to the agent. |
+| `AGENTCAROUSEL_DEBUG_JUDGE` | string | unset | No | Set to `1` to print judge debug details. Eval also enables this with `-vv`. |
+| `AGENTCAROUSEL_RETRY_MAX_ATTEMPTS` | positive integer | `6` | No | HTTP retry attempt limit. |
+| `AGENTCAROUSEL_RETRY_BASE_MS` | integer | `250` | No | Initial retry backoff in milliseconds. |
+| `AGENTCAROUSEL_RETRY_MAX_MS` | integer | `3000` | No | Backoff cap before jitter, in milliseconds. |
+| `AGENTCAROUSEL_RETRY_JITTER_MS` | integer | `150` | No | Upper bound for added retry jitter, in milliseconds. |
+| `GITHUB_SHA` | string | unset | No | Source revision. Outside GitHub Actions, agc can resolve it from the Git checkout. |
+| `GITHUB_REF`, `GITHUB_RUN_ID` | string | unset | No | GitHub Actions metadata included in the export environment fingerprint when present. |
+| `AGENTCAROUSEL_OFFLINE` | string | unset | No | Runner sets this to `1` in its offline environment. Select mock generation through the CLI. |
+| `AGC_AGENT_PROTOCOL`, `AGC_CASE_ID` | string | set by adapter | No | Protocol version and case ID passed to agent subprocesses. |
+| `COMPLETE` | shell name | unset | No | Used by shell completion registration. |
+
+The provider checks key variables in the order below. Custom and Ollama endpoints use no provider key.
+
+| Role | Provider | Key lookup order |
+|---|---|---|
+| Generator | Gemini, OpenAI, Anthropic | Generic generator key, its legacy alias, provider key (`GEMINI_API_KEY` then `GOOGLE_API_KEY` for Gemini), generic judge key, its legacy alias |
+| Generator | OpenRouter | `OPENROUTER_API_KEY`, generic generator key, its legacy alias, generic judge key, its legacy alias |
+| Judge | Gemini | Generic judge key, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, legacy judge key |
+| Judge | OpenAI, Anthropic, OpenRouter | Provider key, generic judge key, legacy judge key |
+
+### Installer environment
+
+| Name | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `AGENTCAROUSEL_VERSION` | release version | latest | No | Pin a release with or without a leading `v`. |
+| `AGENTCAROUSEL_INSTALL_DIR` | path | `$HOME/.local/bin` | No | Install directory for the prebuilt CLI. |
+| `AGENTCAROUSEL_LIBC` | string | `musl` | No | Select `musl` or `gnu` archives on Linux. |
+| `AGENTCAROUSEL_FEATURES` | string | unset | No | Legacy compatibility option, equivalent to the ignored installer `--feature` flag. |
+| `TMPDIR` | path | `/tmp` | No | Parent directory for installer staging files. |
+
+[Installation and troubleshooting](getting-started.md)

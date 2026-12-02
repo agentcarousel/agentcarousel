@@ -1,0 +1,433 @@
+use clap::Parser;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use super::assurance;
+use super::exit_codes::ExitCode;
+use super::export::sha256_file_hex;
+use super::minisign::{self, MinisignError};
+use super::output::{JsonError, JsonOutput};
+use super::GlobalOptions;
+
+const MANIFEST: &str = "MANIFEST.json";
+
+/// Verify an evidence archive produced by `agc export`.
+///
+/// Recomputes the SHA-256 of every file listed in MANIFEST.json, rejects missing or
+/// unlisted files, and — with --minisign-pubkey — checks the manifest signature.
+/// Without a public key only integrity is checked: anyone who edits the files can
+/// regenerate an unsigned manifest, so treat that result as "consistent", not "authentic".
+///
+/// When the bundle carries evidence.json and attestation.intoto.json, also checks them
+/// against the assurance spec v0.1 (schemas, SEM-* and XDOC-* rules) without network access;
+/// a violation reports `nonconformant`.
+#[derive(Debug, Parser)]
+#[command(
+    after_help = "Examples:\n  agc verify agentcarousel-evidence-<run-id>.tar.gz\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub\n  agc verify ./extracted-evidence-dir --minisign-pubkey agc.pub"
+)]
+pub struct VerifyArgs {
+    /// Evidence tarball (.tar.gz) or an extracted evidence directory.
+    #[arg(value_name = "EVIDENCE")]
+    evidence: PathBuf,
+    /// minisign public key; when given, a valid MANIFEST.json.minisig is required.
+    #[arg(long = "minisign-pubkey", value_name = "PATH")]
+    minisign_pubkey: Option<PathBuf>,
+    /// minisign binary name/path (default: minisign).
+    #[arg(long, default_value = "minisign")]
+    minisign_bin: String,
+}
+
+#[derive(Debug)]
+enum VerifyError {
+    /// Evidence was read but failed integrity or signature checks.
+    Failed(Vec<String>),
+    /// Integrity (and signature, if checked) passed, but the assurance documents violate
+    /// the spec.
+    Nonconformant(Vec<String>),
+    /// Evidence could not be read or the tool could not run.
+    Runtime(String),
+}
+
+pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
+    match verify(&args, |_, _| Ok(())) {
+        Ok((report, ())) => {
+            if globals.json {
+                JsonOutput::ok("verify", report).print();
+            } else {
+                let files = report["files_verified"].as_u64().unwrap_or(0);
+                match report["conformance"].as_str() {
+                    Some("conformant") => println!(
+                        "assurance spec {}: evidence.json and attestation.intoto.json conform",
+                        report["spec_version"].as_str().unwrap_or("unknown")
+                    ),
+                    _ => println!(
+                        "note: no assurance evidence (evidence.json) in this bundle; spec conformance not checked"
+                    ),
+                }
+                match report["status"].as_str() {
+                    Some("verified") => {
+                        println!("verified: {files} file(s) match MANIFEST.json; signature valid")
+                    }
+                    _ => {
+                        println!("integrity ok: {files} file(s) match MANIFEST.json");
+                        if report["signature"] == "present_unverified" {
+                            println!("note: MANIFEST.json.minisig present but not checked; pass --minisign-pubkey to verify authenticity");
+                        } else {
+                            println!("note: manifest is unsigned; integrity alone does not prove the files were not regenerated");
+                        }
+                    }
+                }
+            }
+            ExitCode::Ok.as_i32()
+        }
+        Err(VerifyError::Failed(problems)) => {
+            if globals.json {
+                JsonOutput::err(
+                    "verify",
+                    JsonError::new("verification_failed", problems.join("; ")),
+                )
+                .print();
+            } else {
+                eprintln!("verification FAILED:");
+                for p in &problems {
+                    eprintln!("  - {p}");
+                }
+            }
+            ExitCode::Failed.as_i32()
+        }
+        Err(VerifyError::Nonconformant(problems)) => {
+            if globals.json {
+                JsonOutput::err(
+                    "verify",
+                    JsonError::new("nonconformant", problems.join("; ")),
+                )
+                .print();
+            } else {
+                eprintln!(
+                    "nonconformant: integrity ok, but the assurance documents violate the spec:"
+                );
+                for p in &problems {
+                    eprintln!("  - {p}");
+                }
+            }
+            ExitCode::Failed.as_i32()
+        }
+        Err(VerifyError::Runtime(msg)) => {
+            if globals.json {
+                JsonOutput::err("verify", JsonError::new("runtime_error", msg)).print();
+            } else {
+                eprintln!("error: {msg}");
+            }
+            ExitCode::RuntimeError.as_i32()
+        }
+    }
+}
+
+pub(super) struct SignedSource {
+    pub run: agentcarousel_core::Run,
+    pub run_digest: String,
+    pub manifest_digest: String,
+    pub limitations: Option<Value>,
+}
+
+pub(super) fn read_signed_source(
+    evidence: &Path,
+    pubkey: &Path,
+    minisign_bin: &str,
+) -> Result<SignedSource, String> {
+    // Use a private archive snapshot so the bytes consumed by report generation
+    // cannot change between verification and reading the manifest entries.
+    let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
+    let archive = tmp.path().join("source.tar.gz");
+    fs::copy(evidence, &archive).map_err(|err| format!("{}: {err}", evidence.display()))?;
+    let args = VerifyArgs {
+        evidence: archive,
+        minisign_pubkey: Some(pubkey.to_owned()),
+        minisign_bin: minisign_bin.to_owned(),
+    };
+    verify(&args, |root, listed| {
+        let read = |name| {
+            fs::read(root.join(name)).map_err(|err| VerifyError::Runtime(format!("{name}: {err}")))
+        };
+        if !listed.contains("run.json") {
+            return Err(VerifyError::Failed(vec![
+                "run.json is not in the signed manifest".into(),
+            ]));
+        }
+        let run = serde_json::from_slice(&read("run.json")?)
+            .map_err(|err| VerifyError::Runtime(format!("run.json: {err}")))?;
+        let run_digest = sha256_file_hex(&root.join("run.json")).map_err(VerifyError::Runtime)?;
+        let manifest_digest =
+            sha256_file_hex(&root.join(MANIFEST)).map_err(VerifyError::Runtime)?;
+        let limitations = if listed.contains(assurance::EVIDENCE_FILE) {
+            let evidence: Value = serde_json::from_slice(&read(assurance::EVIDENCE_FILE)?)
+                .map_err(|err| VerifyError::Runtime(err.to_string()))?;
+            evidence.get("limitations").cloned()
+        } else {
+            None
+        };
+        Ok(SignedSource {
+            run,
+            run_digest,
+            manifest_digest,
+            limitations,
+        })
+    })
+    .map(|(_, result)| result)
+    .map_err(|err| match err {
+        VerifyError::Runtime(msg) => msg,
+        VerifyError::Failed(problems) | VerifyError::Nonconformant(problems) => problems.join("; "),
+    })
+}
+
+fn verify<T>(
+    args: &VerifyArgs,
+    read_verified: impl FnOnce(&Path, &BTreeSet<String>) -> Result<T, VerifyError>,
+) -> Result<(Value, T), VerifyError> {
+    // Keep the temp dir alive for the duration of verification.
+    let mut _extracted: Option<tempfile::TempDir> = None;
+    let search_root = if args.evidence.is_dir() {
+        args.evidence.clone()
+    } else if args.evidence.is_file() {
+        let tmp = tempfile::tempdir().map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        extract_tar_gz(&args.evidence, tmp.path())?;
+        let p = tmp.path().to_path_buf();
+        _extracted = Some(tmp);
+        p
+    } else {
+        return Err(VerifyError::Runtime(format!(
+            "evidence not found: {}",
+            args.evidence.display()
+        )));
+    };
+    let root = locate_bundle_root(&search_root)?;
+    let manifest_path = root.join(MANIFEST);
+    let raw = fs::read(&manifest_path).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+    let manifest: Value = serde_json::from_slice(&raw)
+        .map_err(|e| VerifyError::Failed(vec![format!("MANIFEST.json is not valid JSON: {e}")]))?;
+
+    let mut problems = Vec::new();
+    let listed = check_manifest_entries(&root, &manifest, &mut problems);
+    check_unlisted_files(&root, &listed, &mut problems)?;
+
+    let sig_path = minisign::default_sig_path(&manifest_path);
+    let signature = match args.minisign_pubkey.as_deref() {
+        Some(pubkey) => {
+            if !sig_path.exists() {
+                problems.push(
+                    "MANIFEST.json.minisig missing but --minisign-pubkey was given".to_string(),
+                );
+                "missing"
+            } else {
+                match minisign::verify_file(
+                    &args.minisign_bin,
+                    &manifest_path,
+                    Some(&sig_path),
+                    pubkey,
+                ) {
+                    Ok(()) => "valid",
+                    Err(MinisignError::Invalid(msg)) => {
+                        problems.push(format!("manifest signature invalid: {msg}"));
+                        "invalid"
+                    }
+                    Err(MinisignError::Runtime(msg)) => return Err(VerifyError::Runtime(msg)),
+                }
+            }
+        }
+        None if sig_path.exists() => "present_unverified",
+        None => "absent",
+    };
+
+    if !problems.is_empty() {
+        return Err(VerifyError::Failed(problems));
+    }
+    let (conformance, spec_version) = check_conformance(&root, &listed)?;
+    let status = if signature == "valid" {
+        "verified"
+    } else {
+        "integrity_only"
+    };
+    let result = read_verified(&root, &listed)?;
+    Ok((
+        json!({
+            "evidence": args.evidence.display().to_string(),
+            "status": status,
+            "signature": signature,
+            "files_verified": listed.len(),
+            "conformance": conformance,
+            "spec_version": spec_version,
+        }),
+        result,
+    ))
+}
+
+/// Spec §5 steps 6-9 on a bundle whose integrity already checked out. Returns
+/// `conformant`, or `not_present` for bundles exported before assurance evidence existed.
+/// Conformance of the bundle's assurance documents, with the spec version they declare.
+fn check_conformance(
+    root: &Path,
+    listed: &BTreeSet<String>,
+) -> Result<(&'static str, Option<String>), VerifyError> {
+    let has_evidence = listed.contains(assurance::EVIDENCE_FILE);
+    let has_statement = listed.contains(assurance::STATEMENT_FILE);
+    if !has_evidence && !has_statement {
+        return Ok(("not_present", None));
+    }
+    if !(has_evidence && has_statement) {
+        return Err(VerifyError::Nonconformant(vec![format!(
+            "BND-005: bundle must carry both {} and {}",
+            assurance::EVIDENCE_FILE,
+            assurance::STATEMENT_FILE
+        )]));
+    }
+    let read = |name: &str| -> Result<Value, VerifyError> {
+        let raw = fs::read(root.join(name)).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        serde_json::from_slice(&raw).map_err(|e| {
+            VerifyError::Nonconformant(vec![format!("SCH-001: {name} is not valid JSON: {e}")])
+        })
+    };
+    let evidence = read(assurance::EVIDENCE_FILE)?;
+    let statement = read(assurance::STATEMENT_FILE)?;
+    let mut digests = std::collections::BTreeMap::new();
+    for path in listed {
+        let digest =
+            sha256_file_hex(&root.join(path)).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        digests.insert(path.clone(), digest);
+    }
+    let violations = assurance::conformance_violations(&evidence, &statement, &digests);
+    if violations.is_empty() {
+        let version = evidence
+            .pointer("/spec/version")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Ok(("conformant", version))
+    } else {
+        Err(VerifyError::Nonconformant(
+            violations.iter().map(ToString::to_string).collect(),
+        ))
+    }
+}
+
+/// Extract the evidence archive with the shared hardened extractor.
+fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), VerifyError> {
+    super::safe_extract::extract_tar_gz(archive, dest).map_err(|err| match err {
+        super::safe_extract::ExtractError::Rejected(msg) => VerifyError::Failed(vec![msg]),
+        super::safe_extract::ExtractError::Io(msg) => VerifyError::Runtime(msg),
+    })
+}
+
+/// The bundle root is the directory holding MANIFEST.json: either `dir` itself or
+/// its single child directory (the layout `agc export` produces).
+fn locate_bundle_root(dir: &Path) -> Result<PathBuf, VerifyError> {
+    if dir.join(MANIFEST).is_file() {
+        return Ok(dir.to_path_buf());
+    }
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| VerifyError::Runtime(e.to_string()))? {
+        let entry = entry.map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        let path = entry.path();
+        if path.is_dir() && path.join(MANIFEST).is_file() {
+            candidates.push(path);
+        }
+    }
+    match candidates.len() {
+        1 => Ok(candidates.remove(0)),
+        0 => Err(VerifyError::Failed(vec![
+            "MANIFEST.json not found in evidence".to_string(),
+        ])),
+        _ => Err(VerifyError::Failed(vec![
+            "multiple MANIFEST.json bundles found; verify one directory at a time".to_string(),
+        ])),
+    }
+}
+
+fn is_plain_relative(path: &str) -> bool {
+    let p = Path::new(path);
+    !path.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn check_manifest_entries(
+    root: &Path,
+    manifest: &Value,
+    problems: &mut Vec<String>,
+) -> BTreeSet<String> {
+    let mut listed = BTreeSet::new();
+    if manifest.get("manifest_version").and_then(Value::as_u64) != Some(1) {
+        problems.push("unsupported or missing manifest_version (expected 1)".to_string());
+    }
+    let Some(files) = manifest.get("files").and_then(Value::as_array) else {
+        problems.push("MANIFEST.json has no files array".to_string());
+        return listed;
+    };
+    for entry in files {
+        let (Some(path), Some(expected)) = (
+            entry.get("path").and_then(Value::as_str),
+            entry.get("sha256").and_then(Value::as_str),
+        ) else {
+            problems.push(format!("malformed manifest entry: {entry}"));
+            continue;
+        };
+        if !is_plain_relative(path) {
+            problems.push(format!(
+                "manifest path is not a plain relative path: {path}"
+            ));
+            continue;
+        }
+        if !listed.insert(path.to_string()) {
+            problems.push(format!("duplicate manifest entry: {path}"));
+            continue;
+        }
+        let file = root.join(path);
+        if !file.is_file() {
+            problems.push(format!("missing file: {path}"));
+            continue;
+        }
+        match sha256_file_hex(&file) {
+            Ok(actual) if actual == expected => {}
+            Ok(_) => problems.push(format!("hash mismatch: {path}")),
+            Err(err) => problems.push(format!("cannot read {path}: {err}")),
+        }
+    }
+    listed
+}
+
+fn check_unlisted_files(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    problems: &mut Vec<String>,
+) -> Result<(), VerifyError> {
+    let sig_name = format!("{MANIFEST}{}", minisign::SIG_SUFFIX);
+    for entry in walkdir::WalkDir::new(root).min_depth(1) {
+        let entry = entry.map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|e| VerifyError::Runtime(e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == MANIFEST || rel == sig_name || listed.contains(&rel) {
+            continue;
+        }
+        problems.push(format!("file not listed in manifest: {rel}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_relative_paths() {
+        assert!(is_plain_relative("run.json"));
+        assert!(is_plain_relative("sub/run.json"));
+        assert!(!is_plain_relative("../run.json"));
+        assert!(!is_plain_relative("/etc/passwd"));
+        assert!(!is_plain_relative(""));
+    }
+}
