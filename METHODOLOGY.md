@@ -1,6 +1,6 @@
 # Methodology
 
-How `agc` scores agent behavior, what the numbers mean, and what the signed bundle does and doesn't prove. For term definitions see [docs/concepts.md](docs/concepts.md).
+This document describes AgentCarousel CLI 0.14.2. It explains how `agc` scores agent behavior, what the results mean, and what an evidence bundle does and does not establish. Evidence exported by this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
 
 ## Scoring
 
@@ -16,6 +16,8 @@ When both apply, a deterministic check is necessary but not sufficient:
 - A passing `auto_check` does not skip the judge. Keyword patterns over prose pass on text that says the opposite: `(?i)injection` matches "No injection detected." The judge's score stands, and the run records both outcomes (`auto_check_passed`, `judge_score`).
 
 The case score is the weighted average across rubric items. Per-item scores, both outcomes where both ran, and judge rationales are stored with the run, so any score can be traced back to the check or rationale that produced it.
+
+A rubric item without a conclusive automated check or judge result needs human review. A case that would otherwise pass is held as `needs_human_review`; it does not count as passed. A critical case that fails also fails every mapped control regardless of the aggregate pass rate.
 
 ## Judge reliability
 
@@ -33,19 +35,21 @@ If a judge score matters to you, read the rationale. They're all in the run hist
 
 Cases tagged with control IDs (e.g. `fda-samd:fda-samd-medical-device-reporting`) feed per-control scores for the bundled OSCAL catalogs (NIST AI RMF, EU AI Act, ISO 42001, HIPAA, FDA SaMD, NIST SP 800-171/172/207).
 
-A control is reported **satisfied** only when it has at least three cases and mean effectiveness ≥ 0.80. Below that it is **partial evidence**; with no covering cases it is a **gap**, with a remediation advisory. The report is deliberately conservative: it tells you what's missing instead of rounding up. `agc compliance report --oscal` emits the same results as a machine-readable OSCAL Assessment Results document.
+A control is reported **satisfied** from behavioral test evidence only when it has at least three tagged cases and mean effectiveness ≥ 0.80. Lower results are **partial evidence**; a control with no covering cases is a **gap**. A failed critical case fails each mapped control regardless of its aggregate score. A reviewer can also record a separate, explicit determination for a control; reports label it as **Met by reviewer** or **Not met by reviewer** rather than counting it as test evidence. `agc compliance report --oscal` emits these results as an OSCAL Assessment Results document.
 
-A satisfied control means *behavioral test evidence exists for the scenarios tested*. It is not a legal determination of regulatory compliance.
+A satisfied control means *behavioral test evidence exists for the tagged scenarios tested*. It is not a legal determination of regulatory compliance or an independent evaluation.
 
 ## What the signed bundle proves — and what it doesn't
 
-`agc export` produces a self-contained evidence tarball. It holds per-case results, judge rationales, metrics, OSCAL assessment results, an `evidence.json` and an in-toto `attestation.intoto.json` that follow the open [AgentCarousel Specification](https://github.com/agentcarousel/assurance-spec) (draft 0.1), and a `MANIFEST.json` with a SHA-256 hash of every file. Fixture files are not included; `evidence.json` identifies them, the system prompt, and any golden files by SHA-256 digest, so a holder of the suite can confirm what was tested. With `agc export --sign-key`, the manifest is also signed with minisign. `agc verify --minisign-pubkey` checks the hashes, the signature, and the spec conformance of the evidence, all offline. `agc trust-check` is different: it queries the registry for a bundle's trust state, so it needs network access.
+`agc export` produces a self-contained evidence tarball. It includes per-case results, judge rationales, metrics, applicable compliance reports, OSCAL assessment results, `evidence.json`, an in-toto `attestation.intoto.json`, and a `MANIFEST.json` containing a SHA-256 hash of each file. The evidence and attestation follow [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). Fixture files are not included; evidence records their digests, including the system prompt and any golden files. By default, system messages are withheld and represented by their digest. `agc export --include-prompt` opts in to including the prompt when it still matches the run.
+
+With `agc export --sign-key`, `agc` signs the manifest with minisign. `agc verify --minisign-pubkey` checks the file hashes, the signature, and specification conformance offline. Without a public key, verification establishes file integrity only.
 
 System prompts are withheld by default: exported runs replace system messages with their digest unless `agc export --include-prompt` is given.
 
-**This proves (for a signed bundle verified against a key you trust):** the bundle is exactly what was produced at export time. Nothing was edited, added, or removed afterward. Anyone you hand it to can verify that independently. An unsigned manifest only shows the files are self-consistent — whoever edits them can regenerate the hashes.
+**A valid signature proves:** the manifest was signed by the holder of the matching private key and that the listed files still match their recorded hashes, assuming the verifier trusts the public key and the key was kept secure. Anyone with the bundle and public key can check this offline. An unsigned manifest shows that files are self-consistent, but does not establish who created it.
 
-**This does not prove:** that the tests were well-chosen, that the agent behaves correctly outside the tested scenarios, or that the evidence is independent — you ran the tests yourself. Self-run evidence is an integrity claim, not an independence claim. Independent test design and domain-expert attestation are a separate, third-party exercise (that's the [certification service](https://agentcarousel.com), which is optional and never required to use this tool).
+**A bundle does not prove:** that the tests cover every relevant scenario, that an agent behaves correctly outside the recorded cases, that the recorded evaluation was independent, or that the agent complies with a law or standard. A self-run bundle is an integrity claim about the signed files, not a third-party assurance claim.
 
 ## Known limitations
 

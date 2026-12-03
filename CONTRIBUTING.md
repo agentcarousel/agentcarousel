@@ -1,6 +1,6 @@
 # Contributing to AgentCarousel
 
-Thanks for your interest. There are two contribution tracks: **fixtures/docs** (the most common path) and **source code**. Both start with a GitHub Issue.
+Thanks for your interest. There are two contribution tracks: **fixtures/docs** (the most common path) and **source code**. Start with a GitHub Issue or pull request. Small documentation and typo fixes can go straight to a PR.
 
 ---
 
@@ -10,9 +10,9 @@ Do **not** open a public issue for undisclosed vulnerabilities. See [SECURITY.md
 
 ---
 
-## Issues first
+## Start contributing
 
-Open an issue before submitting a PR. This keeps scope clear, avoids duplicate work, and lets maintainers flag any conflicts with in-flight changes. For quick typo fixes, an issue is optional.
+Browse open issues or open a new issue to discuss a larger change before investing significant time. For a small, focused fix, you can submit a pull request directly. Please keep proposals and examples free of credentials, customer data, and private business information.
 
 ---
 
@@ -53,10 +53,10 @@ For bug fixes and feature work:
 2. **Discuss** — wait for a maintainer to confirm the approach before investing significant time.
 3. **Fork and branch** — branch off `main`; name branches `fix/`, `feat/`, or `chore/` as appropriate.
 4. **Build and test locally** — see [Five-minute dev loop](#five-minute-dev-loop) below.
-5. **Open a PR** — reference the issue, describe what changed and why, include test coverage for new behavior.
+5. **Open a PR** — link the public issue when there is one, describe what changed and why, and include test coverage for new behavior.
 6. **Review** — address feedback; keep commits focused.
 
-PRs without a linked issue may be closed without review.
+Maintainers review focused, well-described pull requests. A linked issue helps with larger changes but is not required for small fixes.
 
 ---
 
@@ -81,7 +81,7 @@ cargo test --all
 cargo build --release
 ```
 
-CI also checks the minimum Rust version, unused dependencies (`cargo machete`) and licenses and advisories (`cargo deny`).
+CI also checks the minimum Rust version, unused dependencies (`cargo machete`), workflow safety, and dependency advisories. Maintainers can follow the [release guide](docs/releasing.md).
 
 To install your build: `cargo install --path crates/agentcarousel --locked` puts `agc` in `~/.cargo/bin`.
 
@@ -116,3 +116,7 @@ Look for the [`good first issue`](https://github.com/agentcarousel/agentcarousel
 ## Installing a build
 
 For pre-built binaries, see [Quickstart](README.md#quickstart) in the README (curl installer, Homebrew, and GitHub releases).
+
+## Community standards
+
+Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md). Please use GitHub issues and pull requests for public project work. Do not include private business documents, customer data, or credentials in contributions.

@@ -11,6 +11,7 @@ documentation = "https://docs.rs/agentcarousel"
 homepage = "https://agentcarousel.com"
 keywords = ["agents", "skills", "testing", "cli", "eval"]
 categories = ["command-line-utilities", "development-tools"]
+exclude = ["tests/**"]
 
 [lib]
 path = "src/lib.rs"

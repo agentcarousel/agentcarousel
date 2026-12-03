@@ -4,10 +4,10 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.10.x  | Yes |
-| < 0.10  | No. 0.9.x and earlier have known vulnerabilities that are fixed in 0.10.0; see the [CHANGELOG](CHANGELOG.md). |
+| 0.14.x  | Yes |
+| < 0.14  | No. Upgrade to the latest release; see the [CHANGELOG](CHANGELOG.md). |
 
-Security fixes are released on the latest minor release line. Check the [Releases](https://github.com/agentcarousel/agentcarousel/releases) page for the current version, and upgrade with `agentcarousel update`, your package manager, or the install script.
+Security fixes are released on the latest minor release line. Check the [Releases](https://github.com/agentcarousel/agentcarousel/releases) page for the current version, and upgrade with `agc update`, your package manager, or the install script.
 
 ## Reporting a vulnerability
 
