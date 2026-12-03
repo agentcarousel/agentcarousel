@@ -1,7 +1,5 @@
 # Changelog
 
-## Unreleased
-
 ## 0.14.2 — 2026-12-02
 
 ### Added
@@ -128,17 +126,17 @@
 
 ## 0.13.0 — 2026-11-28
 
-This release has breaking changes: it cuts the CLI to one story, which is to write a suite, run it against the agent, and export evidence someone else can verify. Everything removed stays in git history. The last commit before the cut is tagged `pre-surface-cut`.
+This release streamlines the CLI around fixture authoring, agent evaluation, reporting, and evidence export. Several legacy commands and examples were removed.
 
 ### Removed
 
-- **Prompt-optimization commands:** `agc optimize`, `agc pipeline`, `agc candidates`, `agc audit`, `agc carousel` and `agc ab`. They belonged to the older "tune the prompt" thesis, not to assurance. `agc compare` (run against run regression gate) stays.
-- **`agc generate` and `agc watch`.** Generated cases need expert review anyway, and the service writes suites with the customer. `agc compliance generate` stays.
+- **Prompt-optimization commands:** `agc optimize`, `agc pipeline`, `agc candidates`, `agc audit`, `agc carousel` and `agc ab`. `agc compare` remains available for run-to-run regression checks.
+- **`agc generate` and `agc watch`.** `agc compliance generate` remains available.
 - **`agc compliance generate`.** `compliance report` and `compliance gaps` stay.
 - **Two example suites:** `classified-cyber-security-senior-manager` and `github-actions-generator`. `ambient-scribe` and `prompt-injection-detector` remain.
 - **The separate `agentcarousel` binary.** There is one binary, `agc`. Homebrew and the curl installer add an `agentcarousel` link to it, so scripts keep working. `cargo install agentcarousel` installs `agc` only. The `watch` feature is gone.
 - **The `-full` release archives**, which only 0.9.x updaters asked for.
-- **The VS Code extension** (`vscode-extension/`). It drifted from the CLI before and no customer asked for it. It is frozen, not rewritten, and will come back as its own project.
+- **The VS Code extension** (`vscode-extension/`) was removed from this repository and is no longer built or released here.
 - **`agc eval --measure-discrimination`** and the automatic prompt-audit pass after failing live evals. `eval` no longer makes extra judge calls you didn't ask for. Runs already in your history keep any stored audit and discrimination fields, and they still load.
 - **Registry client leftovers:** `agc publish`, `agc trust-check`, `agc bundle pull`, `--registry`, `--registry-url` and `--token` on `agc promote` and `agc compare`, and the `[msp]` section of `agentcarousel.toml`. The hosted registry was retired in 0.11.0. A leftover `[msp]` or `[pipeline]` section in a config file is ignored. `agc compare tag` now always tags in the local history database.
 
@@ -234,13 +232,6 @@ This release changes how binaries are built and shipped. Commands, flags and out
 - **Release assets have GitHub build provenance attestations.** To check one, run `gh attestation verify <file> --repo agentcarousel/agentcarousel`. `SHA256SUMS` now also covers `install.sh`.
 - **Dependency updates** within semver-compatible ranges: chrono, clap, clap_complete, console, flate2, globset, indicatif, regex, serde, serde_json, sha2, similar, tar, tokio-stream, toml and uuid.
 
-### CI and release pipeline
-
-- Actions are pinned by commit SHA, and workflow tokens are read-only unless a job needs more. Dependabot is configured for cargo, GitHub Actions and VS Code extension updates, but paused for now.
-- A release fails unless the tag matches the crate version and CHANGELOG.md has a section for it. Before building, the release also runs fmt, clippy, tests, `cargo deny check advisories` and `cargo publish --dry-run`. Each build job warns when an archive is more than 10% larger than in the previous release.
-- Pull requests now also check the MSRV (1.95) and run the tests with all features, so the dashboard and watch code is tested.
-- The nightly KPI pipeline and the scheduled smoke test of published releases are off until there is an API to run them against. `smoke.yml` can still be dispatched by hand.
-
 ## 0.10.0 — 2026-11-20
 
 ### Security
@@ -251,7 +242,6 @@ Upgrade from 0.9.x: the issues below affect every released 0.9.x binary.
 - **Gemini API keys could be saved in run history and evidence.** The Gemini generator and judge sent the key as a `?key=` URL parameter, and when a request failed the error text, URL and key included, became the case error. Case errors are stored in local run history, shown by the dashboard, written to `run.json` by `agc export`, and uploaded by `agc publish`. The key now goes in the `x-goog-api-key` header, request errors no longer include URLs, and secret scrubbing covers case errors as well as traces, with more key shapes (`sk-ant-`, `sk-proj-` and other hyphenated `sk-` keys, Google `AIza` keys, GitHub fine-grained tokens, AWS access key ids, API keys in URL query parameters). Redacted `Bearer` values now read `Bearer [REDACTED]` (behavior change). Stored runs are scrubbed again whenever they are read, so runs recorded by earlier versions are cleaned before they are shown, exported or uploaded. **If you used live generation or the judge with `GEMINI_API_KEY` or `GOOGLE_API_KEY` on 0.9.x or earlier, rotate that key, and re-export or delete any evidence packs and published runs made from runs with request errors.** The local history database (`~/.local/share/agentcarousel/history.db`, or `~/Library/Application Support/agentcarousel/history.db` on macOS) keeps the original text until those runs are deleted.
 - **Integrity checks fail closed.** `agc update` installed the downloaded binary unchecked when `SHA256SUMS` could not be fetched; it now refuses to install without a matching checksum (behavior change). It also keeps musl installs on the musl build instead of switching them to glibc. `agc bundle verify` on a `.tar.gz` rejects links and special files (a symlink could make a hash-mismatch message print the digest of any local file), always removes its temporary directory, fails when the manifest lists nothing to verify (behavior change), and warns about files the manifest does not cover. `agc trust-check` refuses to fetch a minisign public key over `http://` (behavior change).
 - **Dependency advisories.** rustls 0.23.46 (RUSTSEC-2026-0285, RUSTSEC-2026-0346, RUSTSEC-2026-0348, RUSTSEC-2026-0349), rustls-webpki 0.103.17 (RUSTSEC-2026-0382) and webpki-roots 1.0.12 (RUSTSEC-2026-0381, distrusted emSign intermediates). The SQLite bundled into Linux and Windows builds is now 3.54.1 via rusqlite 0.43 (CVE-2026-119375, RUSTSEC-2026-0459); macOS builds use the system SQLite. tokio and rustix are updated past unsoundness advisories.
-- **CI: the dependency audit now gates changes.** cargo-deny (advisories, licenses, crate sources) runs on every pull request and main push that touches dependencies, and daily. The previous audit job had been failing since June without blocking anything. Two advisories with no available fix are ignored with a documented reason and review date: chrono and unsafe-libyaml are unmaintained, with no known vulnerability.
 
 ### Added
 
@@ -342,14 +332,14 @@ Multi-turn fixture conversations are now sent to providers as native message arr
 
 ### Fixed
 
-- Byte-index string slice panic on multi-byte UTF-8 characters in control IDs in the compliance terminal renderer (`internal review`).
-- Double mock-engine lookup in `executor::run_case_inner` (`internal review`).
-- Unreachable JSON error branch in `agc compliance report --framework all` (`internal review`).
-- OSCAL assessment results `start`/`end` timestamps now reflect the actual evaluation run window, not report-generation time (`internal review`).
-- OSCAL serializer calls `collapse_scores` before iterating findings, preventing duplicate finding entries per control (`internal review`).
-- `EvalScores.passed` no longer hardcoded to `1.0` in the judge evaluator (`internal review`).
-- Silent `JoinError` in `run_eval_cases` no longer silently drops case results (`internal review`).
-- `_novelty_score` internal metadata no longer written to `cases.yaml` output (`internal review`).
+- Byte-index string slice panic on multi-byte UTF-8 characters in control IDs in the compliance terminal renderer.
+- Double mock-engine lookup in `executor::run_case_inner`.
+- Unreachable JSON error branch in `agc compliance report --framework all`.
+- OSCAL assessment results `start`/`end` timestamps now reflect the actual evaluation run window, not report-generation time.
+- OSCAL serializer calls `collapse_scores` before iterating findings, preventing duplicate finding entries per control.
+- `EvalScores.passed` no longer hardcoded to `1.0` in the judge evaluator.
+- Silent `JoinError` in `run_eval_cases` no longer silently drops case results.
+- Generated case files no longer include the `_novelty_score` field.
 
 ---
 
@@ -573,7 +563,6 @@ Fixtures now live in per-skill directories (`fixtures/<skill>/`) containing `cas
 ## 0.4.5 - May 2026
 
 - Chore: remove outdated category and unused keywords from `Cargo.toml`.
-- Internal branch cleanup and repository maintenance.
 - Release binary size reduction.
 
 ## 0.4.4 - May 2026

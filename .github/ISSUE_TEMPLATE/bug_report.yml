@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem with AgentCarousel
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Please do not include secrets, customer data, or undisclosed security vulnerabilities. Use the private reporting instructions in SECURITY.md for security issues."
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal fixture or command with sensitive values removed.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AgentCarousel version
+      placeholder: "agc --version"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+    validations:
+      required: true
