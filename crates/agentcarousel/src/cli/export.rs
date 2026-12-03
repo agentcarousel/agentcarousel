@@ -372,12 +372,6 @@ pub(crate) fn export_run_artifact_with(
             env_payload.insert("github_run_id".to_string(), json!(t));
         }
     }
-    // 90-day re-attestation deadline per NIST AI RMF MANAGE 4.1 / MEASURE 2.4.
-    let next_attestation_due = (Utc::now() + chrono::Duration::days(90)).to_rfc3339();
-    env_payload.insert(
-        "next_attestation_due".to_string(),
-        json!(next_attestation_due),
-    );
     write_json(&env_path, &serde_json::Value::Object(env_payload))?;
 
     let redaction_path = root.join("REDACTION_POLICY.md");
@@ -610,10 +604,12 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     let _ = writeln!(md, "## Summary");
     let _ = writeln!(md);
 
-    let result_icon = if s.failed == 0 && s.errored == 0 && s.timed_out == 0 {
+    let result_icon = if s.total > 0 && s.passed == s.total {
         "✅"
-    } else {
+    } else if s.failed > 0 || s.errored > 0 || s.timed_out > 0 {
         "❌"
+    } else {
+        "⚠️"
     };
     let pass_rate_pct = s.pass_rate * 100.0;
     let _ = writeln!(
@@ -627,6 +623,9 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     let _ = writeln!(md, "| Total | {} |", s.total);
     let _ = writeln!(md, "| Passed | {} |", s.passed);
     let _ = writeln!(md, "| Failed | {} |", s.failed);
+    if s.needs_human_review > 0 {
+        let _ = writeln!(md, "| Needs human review | {} |", s.needs_human_review);
+    }
     if s.errored > 0 {
         let _ = writeln!(md, "| Errored | {} |", s.errored);
     }
@@ -713,29 +712,32 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
 
     let _ = writeln!(md, "---");
     let _ = writeln!(md);
-    let _ = writeln!(md, "## Certification Scope and Limitations");
-    let _ = writeln!(md);
-    let _ = writeln!(md, "This certification covers the agent system prompt, model version, and workflow configuration described herein, as evaluated on the run date above.");
+    let _ = writeln!(md, "## Evaluation Scope and Limitations");
     let _ = writeln!(md);
     let _ = writeln!(
         md,
-        "Behavioral certification does **not** automatically extend to:"
+        "These results describe only the cases and configuration recorded for this run."
+    );
+    let _ = writeln!(md);
+    let _ = writeln!(md, "They do not establish performance for:");
+    let _ = writeln!(md);
+    let _ = writeln!(md, "- Other model versions or provider updates");
+    let _ = writeln!(md, "- Changes to the system prompt or workflow");
+    let _ = writeln!(
+        md,
+        "- Deployments that differ from the tested configuration"
+    );
+    let _ = writeln!(md, "- Scenarios outside the tested cases");
+    let _ = writeln!(md);
+    let _ = writeln!(
+        md,
+        "Re-evaluate material changes before relying on these results in a new configuration."
     );
     let _ = writeln!(md);
     let _ = writeln!(
         md,
-        "- Subsequent model versions or provider-issued model updates to the tested model"
+        "This report is not a certification. A package signature authenticates the signed manifest, not the completion of domain-expert review. Any expert review or required re-evaluation date must be supported by a separate record describing its scope."
     );
-    let _ = writeln!(md, "- Revisions to the agent's system prompt or workflow configuration after the certification date");
-    let _ = writeln!(md, "- Production deployments that differ materially from the configuration described in this report");
-    let _ = writeln!(
-        md,
-        "- Future agent behavior in scenarios not represented in the test case suite"
-    );
-    let _ = writeln!(md);
-    let _ = writeln!(md, "**Re-attestation:** When the tested model version is deprecated, updated, or replaced by the LLM provider, re-attestation against the same fixture suite is required to maintain a current behavioral certification record. A 90-day grace period applies from the date the provider announces a model version change. Re-attestation is available at reduced cost for existing customers.");
-    let _ = writeln!(md);
-    let _ = writeln!(md, "*This report is issued under the AgentCarousel Behavioral Certification Program. The domain expert attestation constitutes a professional opinion that the test cases are appropriate and material for the stated use case as of the certification date — not a guarantee of agent safety or regulatory compliance in all production scenarios or future model versions.*");
     let _ = writeln!(md);
     let _ = writeln!(md, "---");
     let _ = writeln!(md);

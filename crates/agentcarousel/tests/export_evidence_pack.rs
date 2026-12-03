@@ -99,6 +99,28 @@ fn minimal_run(id: &str, started_at: chrono::DateTime<Utc>) -> Run {
     }
 }
 
+fn read_report_entry(archive: &std::path::Path, run_id: &str, name: &str) -> String {
+    let output = Command::new("tar")
+        .args([
+            "-xOzf",
+            archive.to_str().unwrap(),
+            &format!("agentcarousel-evidence-{run_id}/{name}"),
+        ])
+        .output()
+        .expect("read archive");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).expect("utf-8 archive entry")
+}
+
+fn assert_report_scope(report: &str, fingerprint: &Value) {
+    assert!(report.contains("## Evaluation Scope and Limitations"));
+    assert!(report.contains("This report is not a certification"));
+    assert!(report.contains("not the completion of domain-expert review"));
+    assert!(!report.contains("Behavioral Certification Program"));
+    assert!(!report.contains("90-day"));
+    assert!(fingerprint.get("next_attestation_due").is_none());
+}
+
 #[test]
 fn export_tarball_contains_manifest_and_schema_hash() {
     let _lock = EXPORT_HISTORY_LOCK.lock().expect("export tests lock");
@@ -315,6 +337,41 @@ fn verify_unsigned_export_reports_integrity_only_and_detects_tampering() {
 }
 
 #[test]
+fn export_report_does_not_certify_a_held_run() {
+    let _lock = EXPORT_HISTORY_LOCK.lock().expect("export tests lock");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let history = dir.path().join("history.db");
+    let run_id = "report-held-claims";
+    let mut run = minimal_run(run_id, Utc::now());
+    run.cases[0].status = CaseStatus::NeedsHumanReview;
+    run.summary.passed = 0;
+    run.summary.needs_human_review = 1;
+    run.summary.pass_rate = 0.0;
+    run.summary.overall_status = agentcarousel::OverallStatus::Fail;
+
+    std::env::set_var("AGENTCAROUSEL_HISTORY_DB", &history);
+    let persisted = persist_run(&run);
+    std::env::remove_var("AGENTCAROUSEL_HISTORY_DB");
+    persisted.expect("persist held run");
+
+    let archive = dir.path().join("held.tar.gz");
+    Command::cargo_bin("agc")
+        .unwrap()
+        .env("AGENTCAROUSEL_HISTORY_DB", &history)
+        .args(["export", run_id, "--out", archive.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let read = |name| read_report_entry(&archive, run_id, name);
+    let markdown = read("report.md");
+    let fingerprint: Value =
+        serde_json::from_str(&read("environment_fingerprint.json")).expect("fingerprint JSON");
+    assert_report_scope(&markdown, &fingerprint);
+    assert!(markdown.contains("⚠️ **0/1 passed**"));
+    assert!(markdown.contains("| Needs human review | 1 |"));
+}
+
+#[test]
 fn signed_export_verifies_with_matching_key_only() {
     if std::process::Command::new("minisign")
         .arg("-v")
@@ -355,6 +412,11 @@ fn signed_export_verifies_with_matching_key_only() {
 
     let (tarball, _db, _dir) =
         export_for_verify("verify-signed-run", &["--sign-key", sk.to_str().unwrap()]);
+
+    let read = |name| read_report_entry(&tarball, "verify-signed-run", name);
+    let fingerprint: Value =
+        serde_json::from_str(&read("environment_fingerprint.json")).expect("fingerprint JSON");
+    assert_report_scope(&read("report.md"), &fingerprint);
 
     let (ok, v) = verify_json(&[
         tarball.to_str().unwrap(),
