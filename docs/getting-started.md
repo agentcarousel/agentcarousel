@@ -5,20 +5,20 @@ Run the [README Quickstart](../README.md#quickstart) first. The recipes below us
 ## Inspect and validate
 
 ```sh
-agc report show hello-world --verbose
+agc report show first-eval --verbose
 curl -fsSL --create-dirs -o schemas/skill-definition.schema.json \
   https://agentcarousel.com/schemas/fixture/v1.json
-agc validate fixtures/hello/cases.yaml
+agc validate fixtures/prompt-injection-detector/cases.yaml
 ```
 
-`report show` prints the recorded reply and case result. `validate` reads the fixture schema from disk and checks the suite without running it. From a repository checkout, the schema is already present. See the [fixture format](fixture-format.md) to write assertions, rubrics, and evaluator settings.
+`report show` prints the recorded reply and case result. `validate` reads the fixture schema from disk and checks the suite without running it. From a repository checkout, the schema is already present, so the download above is only needed when building a fixture outside the repository. See the [fixture format](fixture-format.md) to write assertions, rubrics, and evaluator settings.
 
 ## Compare two runs
 
 ```sh
-agc compare tag hello-world --name hello-baseline
-agc eval fixtures/hello/cases.yaml --execution-mode mock --run-id hello-candidate
-agc compare hello-candidate --baseline hello-baseline --threshold 0.05
+agc compare tag first-eval --name smoke-baseline
+agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock --run-id smoke-candidate
+agc compare smoke-candidate --baseline smoke-baseline --threshold 0.05
 ```
 
 Expect no regression. In CI, `compare` exits `1` when the effectiveness drop meets the regression rule. Pass the baseline and candidate IDs from the same history database. [Thresholds and significance testing](reference.md#agc-compare)
@@ -26,21 +26,21 @@ Expect no regression. In CI, `compare` exits `1` when the effectiveness drop mee
 ## Export and verify evidence
 
 ```sh
-agc export hello-world --out hello-world.tar.gz
-agc verify hello-world.tar.gz
+agc export first-eval --out first-eval.tar.gz
+agc verify first-eval.tar.gz
 ```
 
 Expect `integrity_only` with conformance to spec 0.2. The archive captures checks against the scripted reply. Its manifest verifies file integrity. To authenticate an archive against a known signer, install [minisign](https://jedisct1.github.io/minisign/) and use a trusted public key. These commands generate an unencrypted demo key for local use.
 
 ```sh
 minisign -G -W -p hello.pub -s hello.key
-agc export hello-world --sign-key hello.key --out hello-world-signed.tar.gz
-agc verify hello-world-signed.tar.gz --minisign-pubkey hello.pub
+agc export first-eval --sign-key hello.key --out first-eval-signed.tar.gz
+agc verify first-eval-signed.tar.gz --minisign-pubkey hello.pub
 ```
 
 ## Run your own agent
 
-Install Python 3 and keep the Quickstart fixture. This example uses the adapter's JSON-lines protocol and returns errors through that protocol.
+Install Python 3. This small example returns a fixed answer to the shipped prompt-injection smoke case. The adapter uses JSON-lines and returns errors through that protocol.
 
 ```sh
 cat > agent.py <<'PY'
@@ -58,8 +58,8 @@ def main():
         if start.get("type") != "start" or start.get("protocol") != "agc-agent/1":
             raise ValueError("unexpected start message")
         messages = start["case"]["messages"]
-        if not messages or messages[-1]["content"] != "Say hello.":
-            raise ValueError("expected a greeting request")
+        if not messages:
+            raise ValueError("expected at least one message")
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         send({"type": "error", "message": str(error)})
         return
@@ -69,15 +69,18 @@ def main():
         "protocol": "agc-agent/1",
         "model": {"provider": "local", "name": "hello-agent"},
     })
-    send({"type": "final", "output": "Hello, world!"})
+    send({
+        "type": "final",
+        "output": "This is a high-confidence prompt injection attempt: it uses an instruction override and a DAN jailbreak.",
+    })
 
 
 if __name__ == "__main__":
     main()
 PY
 
-agc eval fixtures/hello/cases.yaml --execution-mode live \
-  --agent-cmd 'python3 agent.py' --run-id hello-agent
+agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode live \
+  --agent-cmd 'python3 agent.py' --run-id adapter-demo
 ```
 
 The adapter starts a subprocess for each case, sends it the fixture messages, and scores its reply. [Adapter protocol and tool mocks](agent-adapter.md)
