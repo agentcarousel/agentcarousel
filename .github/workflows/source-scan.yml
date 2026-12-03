@@ -1,0 +1,28 @@
+name: Source scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  credentials:
+    name: Credential scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan source and commits
+        shell: bash
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.0
+          scanner="$(go env GOPATH)/bin/gitleaks"
+          if ! "$scanner" git --no-banner --redact=100 > /dev/null 2>&1; then
+            echo "::error::Credential scan did not pass. Review the changes locally."
+            exit 1
+          fi

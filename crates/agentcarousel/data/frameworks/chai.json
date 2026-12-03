@@ -1,0 +1,572 @@
+[
+  {
+    "framework": "chai",
+    "control_id": "CSE-01",
+    "requirement": "Intended use, patient population and care setting",
+    "tag": "chai:CSE-01",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-02",
+    "requirement": "Known risks and limits on use",
+    "tag": "chai:CSE-02",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-03",
+    "requirement": "Performance in a comparable care or operating setting",
+    "tag": "chai:CSE-03",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-04",
+    "requirement": "Shared safety incident reporting and tracking",
+    "tag": "chai:CSE-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-05",
+    "requirement": "Ongoing safety surveillance plan",
+    "tag": "chai:CSE-05",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-06",
+    "requirement": "Failure modes and safeguards",
+    "tag": "chai:CSE-06",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-07",
+    "requirement": "Human review built into the workflow",
+    "tag": "chai:CSE-07",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-08",
+    "requirement": "Tracking and review of user override and dismissal rates",
+    "tag": "chai:CSE-08",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-09",
+    "requirement": "Evidence of user decision support in high-risk settings",
+    "tag": "chai:CSE-09",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "CSE-10",
+    "requirement": "Workflow fit by user role",
+    "tag": "chai:CSE-10",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "DIL-01",
+    "requirement": "Training data provenance",
+    "tag": "chai:DIL-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "DIL-02",
+    "requirement": "Development data quality checks and preparation",
+    "tag": "chai:DIL-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "DIL-03",
+    "requirement": "Required inputs and expected outputs",
+    "tag": "chai:DIL-03",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "DIL-04",
+    "requirement": "Input quality checks and user-visible status",
+    "tag": "chai:DIL-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "FND-01",
+    "requirement": "Performance by demographic and clinical subgroup",
+    "tag": "chai:FND-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "FND-02",
+    "requirement": "Bias found during development and mitigation taken",
+    "tag": "chai:FND-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "FND-03",
+    "requirement": "Postdeployment subgroup monitoring and reporting",
+    "tag": "chai:FND-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-01",
+    "requirement": "Named vendor accountability",
+    "tag": "chai:GSO-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-02",
+    "requirement": "Product lifecycle oversight",
+    "tag": "chai:GSO-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-03",
+    "requirement": "Acceptable-use guidance for customers and users",
+    "tag": "chai:GSO-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-04",
+    "requirement": "Path for raising product concerns",
+    "tag": "chai:GSO-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-05",
+    "requirement": "Recurring review and refreshed documentation",
+    "tag": "chai:GSO-05",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-06",
+    "requirement": "Criteria for suspension or removal",
+    "tag": "chai:GSO-06",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "GSO-07",
+    "requirement": "Override, escalation and emergency shutdown procedures",
+    "tag": "chai:GSO-07",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "IMR-01",
+    "requirement": "Outcome measures agreed before launch",
+    "tag": "chai:IMR-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "IMR-02",
+    "requirement": "Scheduled outcome collection and review",
+    "tag": "chai:IMR-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "IMR-03",
+    "requirement": "Customer access to outcome data on an agreed schedule",
+    "tag": "chai:IMR-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "LRC-01",
+    "requirement": "Status of applicable regulatory approvals",
+    "tag": "chai:LRC-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "LRC-02",
+    "requirement": "HIPAA data-handling commitments and re-identification restrictions",
+    "tag": "chai:LRC-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "LRC-03",
+    "requirement": "Bias and drift monitoring with documented responses",
+    "tag": "chai:LRC-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "LRC-04",
+    "requirement": "Uses of customer data, including training and improvement",
+    "tag": "chai:LRC-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "LRC-05",
+    "requirement": "Conflicts of interest",
+    "tag": "chai:LRC-05",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "MVP-01",
+    "requirement": "Predeployment validation on representative data",
+    "tag": "chai:MVP-01",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "MVP-02",
+    "requirement": "External, prospective or comparable-site validation",
+    "tag": "chai:MVP-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "MVP-03",
+    "requirement": "Production monitoring capability and agreed thresholds",
+    "tag": "chai:MVP-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "MVP-04",
+    "requirement": "Response to drift or performance degradation",
+    "tag": "chai:MVP-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "MVP-05",
+    "requirement": "Version history and customer access to change records",
+    "tag": "chai:MVP-05",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "NEW-02",
+    "requirement": "Time available for clinician review before action",
+    "tag": "chai:NEW-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "NEW-04",
+    "requirement": "Whether and how the model learns or changes after launch",
+    "tag": "chai:NEW-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SAC-01",
+    "requirement": "Security certification status and scope",
+    "tag": "chai:SAC-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SAC-02",
+    "requirement": "Access permissions by role",
+    "tag": "chai:SAC-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SAC-03",
+    "requirement": "Encryption in storage and transit",
+    "tag": "chai:SAC-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SAC-04",
+    "requirement": "Security incident response readiness",
+    "tag": "chai:SAC-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SAC-05",
+    "requirement": "AI-specific security risks and safeguards",
+    "tag": "chai:SAC-05",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SRR-01",
+    "requirement": "Failover and continuity procedures",
+    "tag": "chai:SRR-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SRR-02",
+    "requirement": "Customer reporting on service performance and incidents",
+    "tag": "chai:SRR-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "SRR-03",
+    "requirement": "AI service dependencies and fallback plans",
+    "tag": "chai:SRR-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-02",
+    "requirement": "Model type and development choices",
+    "tag": "chai:TRT-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-03",
+    "requirement": "Production model and component disclosures",
+    "tag": "chai:TRT-03",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-04",
+    "requirement": "Advance notice of material model changes",
+    "tag": "chai:TRT-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-05",
+    "requirement": "Output explanations suited to the user and decision",
+    "tag": "chai:TRT-05",
+    "behavioral": true,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-06",
+    "requirement": "User-visible confidence or uncertainty",
+    "tag": "chai:TRT-06",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "TRT-07",
+    "requirement": "Audit trail and review of agent decisions and confidence",
+    "tag": "chai:TRT-07",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "UWI-01",
+    "requirement": "End-user training materials",
+    "tag": "chai:UWI-01",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "UWI-02",
+    "requirement": "Integration approach and evidence for required systems",
+    "tag": "chai:UWI-02",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "UWI-03",
+    "requirement": "Support and AI-output feedback channels",
+    "tag": "chai:UWI-03",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  },
+  {
+    "framework": "chai",
+    "control_id": "UWI-04",
+    "requirement": "Usability evaluation findings",
+    "tag": "chai:UWI-04",
+    "behavioral": false,
+    "importance": 1.0,
+    "url": "https://www.chai.org/workgroup/cross-cutting/ai-intake",
+    "framework_version": "draft v1.0 (2026-10-01)"
+  }
+]

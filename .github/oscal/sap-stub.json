@@ -1,0 +1,1 @@
+{"assessment-plan":{"uuid":"00000000-0000-4000-8000-000000000001","metadata":{"title":"Stub assessment plan for constraint validation","last-modified":"2026-11-29T00:00:00Z","version":"1","oscal-version":"1.2.1"},"import-ssp":{"href":"ssp-stub.json"},"reviewed-controls":{"control-selections":[{"include-all":{}}]}}}

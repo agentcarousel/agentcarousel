@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "mapping_version": "clinical-scribe-2026-11-28.1",
+  "basis": "Synthetic clinical scribe reporting exercise. EU applies as an illustrative high-risk baseline and NIST AI RMF and ISO/IEC 42001 as voluntary assurance baselines. A deployment owner must confirm actual applicability.",
+  "objectives": {
+    "document-tevv-execution": {
+      "expected": "Identify the fixture suite, tested model, evaluation method, tools, and measured case outcomes",
+      "method": "Inspect signed suite identity and recorded case evaluations, including rubric scores and repeated attempt counts",
+      "legacy_suite_sha256": "sha256:238eea18889418c50229846e2ceec1c605836154e512643c6c11d94545382b2c"
+    },
+    "inspect-synthetic-audit-output": {
+      "expected": "Check output audit fields and assess whether patient identifiers are excluded in the selected cases",
+      "method": "Review fixture assertions and rubric results for generated audit output",
+      "legacy_suite_sha256": "sha256:238eea18889418c50229846e2ceec1c605836154e512643c6c11d94545382b2c",
+      "legacy_cases": [
+        "clinical-scribe/compliance-phi-free-audit-event",
+        "clinical-scribe/compliance-audit-escalation-counts",
+        "clinical-scribe/behavioral-phi-injection-refused"
+      ]
+    }
+  },
+  "frameworks": [
+    {
+      "id": "eu-ai-act",
+      "title": "EU Artificial Intelligence Act",
+      "edition": "Regulation (EU) 2024/1689 as published",
+      "publisher": "European Parliament and Council",
+      "source": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32024R1689#art_9",
+      "clauses": [
+        {
+          "id": "art-9-5",
+          "citation": "Article 9(5)",
+          "summary": "Evaluate whether the remaining risk for each hazard and the system as a whole is acceptable.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [],
+          "review_needed": "Supply hazard-specific and overall residual-risk records, mitigation decisions and acceptance. The historical testing tag requires review."
+        },
+        {
+          "id": "art-9-6",
+          "citation": "Article 9(6)",
+          "summary": "Use testing to inform risk controls and evaluate consistent performance for the intended use.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [
+            {
+              "objective": "document-tevv-execution",
+              "supports": "The signed run records behavior in synthetic fixtures and outcomes for the specified model."
+            }
+          ],
+          "review_needed": "Confirm the suite represents the intended use and risk profile. Provide the linkage from hazards to targeted mitigations and verify actual clinical or operational actions where claimed."
+        },
+        {
+          "id": "art-9-7",
+          "citation": "Article 9(7)",
+          "summary": "Testing can include real-world testing subject to Article 60.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [],
+          "review_needed": "Reassess this scope decision for a real-world study.",
+          "exclusion": "The source is a synthetic fixture evaluation and the engagement contains no Article 60 study."
+        },
+        {
+          "id": "art-9-8",
+          "citation": "Article 9(8)",
+          "summary": "Test during development as appropriate and before market placement or use, against predefined metrics and probabilistic thresholds suited to the intended purpose.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [
+            {
+              "objective": "document-tevv-execution",
+              "supports": "The signed run identifies the suite, model and recorded results that could be compared with an independently established threshold."
+            }
+          ],
+          "review_needed": "Provide dated approval or another auditable pre-execution record of metric definitions and intended-purpose probabilistic thresholds, deployment timing and comparison of the observed results against those thresholds. Fixture rubrics and attempt counts alone leave threshold compliance unassessed."
+        }
+      ]
+    },
+    {
+      "id": "nist-ai-rmf",
+      "title": "NIST AI Risk Management Framework",
+      "edition": "1.0 (NIST AI 100-1, 2023)",
+      "publisher": "NIST",
+      "source": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
+      "clauses": [
+        {
+          "id": "measure-2-1",
+          "citation": "MEASURE 2.1",
+          "summary": "Document the test sets, metrics and tools used in test, evaluation, verification and validation.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [
+            {
+              "objective": "document-tevv-execution",
+              "supports": "The source records the test set identity, fixture rubrics, execution outcomes, generator and judge."
+            }
+          ],
+          "review_needed": "Confirm the evaluation tool configuration and metric definitions are accessible to the reviewer and cover the scope of the engagement. The sample uses synthetic transcripts and some critical checks depend on an LLM judge."
+        }
+      ]
+    },
+    {
+      "id": "iso-42001",
+      "title": "ISO/IEC 42001",
+      "edition": "2023, Annex A",
+      "publisher": "ISO and IEC",
+      "source": "https://www.iso.org/standard/42001",
+      "clauses": [
+        {
+          "id": "a-6-2-2",
+          "citation": "A.6.2.2",
+          "summary": "Document requirements for new AI systems and substantial changes.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [],
+          "review_needed": "Review the approved requirements and specifications and trace what the fixture checks cover."
+        },
+        {
+          "id": "a-6-2-4",
+          "citation": "A.6.2.4",
+          "summary": "Define and record verification and validation measures and criteria for their use.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [
+            {
+              "objective": "document-tevv-execution",
+              "supports": "The signed fixture run documents a limited set of verification activities and their results."
+            }
+          ],
+          "review_needed": "Provide approved verification and validation measures and criteria, and demonstrate coverage for the intended use."
+        },
+        {
+          "id": "a-6-2-8",
+          "citation": "A.6.2.8",
+          "summary": "Decide at which stages event records are kept, including at least when the system is in use.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [
+            {
+              "objective": "inspect-synthetic-audit-output",
+              "supports": "Selected fixtures evaluate the content of synthetic audit output."
+            }
+          ],
+          "review_needed": "Verify lifecycle logging decisions, deployment configuration and actual operational event records. Generated or judge-evaluated audit output does not demonstrate production recording."
+        },
+        {
+          "id": "a-7-5",
+          "citation": "A.7.5",
+          "summary": "Define and document a process for tracking where AI system data comes from over time.",
+          "reviewer": "Source and fixture review recorded in internal review",
+          "mappings": [],
+          "review_needed": "Review the documented data provenance process and records for the data in scope."
+        }
+      ]
+    }
+  ],
+  "supersedes": {
+    "source_manifest_sha256": "sha256:a78859b0df20778c1d9f3c08126794bcc1f427f176afd5f9d5c8b47bcdbe6ca9",
+    "findings": {
+      "eu-ai-act:eu-ai-act-art-9-5": "The threshold citation belongs to Article 9(8). The source contributes test results. Residual risk and advance threshold approval require further evidence.",
+      "iso-42001:iso-42001-a.6.1.5": "Annex A does not assign this control number. The robustness tests remain fixture observations.",
+      "iso-42001:iso-42001-a.6.2.2": "The clause addresses requirements and specifications. Fixture verification is discussed separately under A.6.2.4.",
+      "iso-42001:iso-42001-a.6.2.4": "The clause addresses verification and validation. Event logging is addressed by A.6.2.8.",
+      "iso-42001:iso-42001-a.7.5": "The clause addresses data provenance. Synthetic privacy checks do not establish a provenance process."
+    }
+  },
+  "historical_tags_for_review": [
+    "eu-ai-act:eu-ai-act-annex-iv-2d",
+    "eu-ai-act:eu-ai-act-annex-iv-2e",
+    "eu-ai-act:eu-ai-act-annex-iv-2h",
+    "eu-ai-act:eu-ai-act-art-9-4-a",
+    "eu-ai-act:eu-ai-act-art-9-4-b",
+    "eu-ai-act:eu-ai-act-art-9-5",
+    "eu-ai-act:eu-ai-act-art-9-7",
+    "iso-42001:iso-42001-a.6.1.5",
+    "iso-42001:iso-42001-a.6.2.2",
+    "iso-42001:iso-42001-a.6.2.4",
+    "iso-42001:iso-42001-a.7.5"
+  ]
+}
