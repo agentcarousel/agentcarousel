@@ -286,7 +286,7 @@ pub async fn submit_batch_only(
         })
         .collect();
 
-    let client = reqwest::Client::builder()
+    let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
         .timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| super::batch::BatchError::Fatal(format!("reqwest build failed: {e}")))?;
@@ -401,7 +401,7 @@ pub(super) async fn run_batch(
                     .collect();
             }
         };
-        let client = match reqwest::Client::builder()
+        let client = match crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
             .timeout(std::time::Duration::from_secs(60))
             .build()
         {

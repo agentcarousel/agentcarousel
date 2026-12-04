@@ -18,7 +18,7 @@ static CUSTOM_ASYNC_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn shared_client() -> &'static reqwest::Client {
     ASYNC_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
             .timeout(Duration::from_secs(120))
             .build()
             .expect("reqwest async client")
@@ -32,17 +32,26 @@ fn shared_custom_client(timeout_secs: u64) -> reqwest::Client {
     if timeout_secs == DEFAULT_CUSTOM_TIMEOUT {
         return CUSTOM_ASYNC_CLIENT
             .get_or_init(|| {
-                reqwest::Client::builder()
+                crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
                     .timeout(Duration::from_secs(DEFAULT_CUSTOM_TIMEOUT))
                     .build()
                     .expect("reqwest custom async client")
             })
             .clone();
     }
-    reqwest::Client::builder()
+    crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .expect("reqwest async client")
+}
+
+/// Map a request error. A refused post-quantum handshake is `Fatal`: it repeats for every case.
+fn send_error(err: reqwest::Error) -> GeneratorError {
+    if crate::core::tls::is_pq_handshake_failure(&err) {
+        GeneratorError::Fatal(crate::core::tls::request_error_message(err))
+    } else {
+        GeneratorError::Transient(err.without_url().to_string())
+    }
 }
 
 /// Generator error that distinguishes permanent failures from transient ones.
@@ -268,6 +277,9 @@ pub async fn call_custom_endpoint(
         .send()
         .await
         .map_err(|e| {
+            if let Some(hint) = crate::core::tls::pq_failure_hint(&e) {
+                return GeneratorError::Fatal(format!("custom endpoint request failed: {hint}"));
+            }
             let msg = if e.is_connect() {
                 format!("custom endpoint request failed: {e}. Ensure the model server at {endpoint} is running and reachable.")
             } else if e.is_timeout() {
@@ -470,7 +482,7 @@ async fn generate_with_gemini(
             .json(&request)
             .send()
             .await
-            .map_err(|err| GeneratorError::Transient(err.without_url().to_string()))?;
+            .map_err(send_error)?;
         let status = response.status();
         if status.is_success() {
             let body: GeminiResponse = response
@@ -556,7 +568,7 @@ async fn generate_with_openai(
             .json(&request)
             .send()
             .await
-            .map_err(|err| GeneratorError::Transient(err.without_url().to_string()))?;
+            .map_err(send_error)?;
         let status = response.status();
         if status.is_success() {
             let body: OpenAiResponse = response
@@ -646,7 +658,7 @@ async fn generate_with_anthropic(
             .json(&request)
             .send()
             .await
-            .map_err(|err| GeneratorError::Transient(err.without_url().to_string()))?;
+            .map_err(send_error)?;
         let status = response.status();
         if status.is_success() {
             let body: AnthropicResponse = response
@@ -741,7 +753,7 @@ async fn generate_with_openrouter(
         let response = match send_result {
             Ok(r) => r,
             Err(err) => {
-                last_error = Some(err.without_url().to_string());
+                last_error = Some(crate::core::tls::request_error_message(err));
                 break;
             }
         };

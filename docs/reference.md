@@ -12,6 +12,7 @@ The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel`
 | `-q, --quiet` | boolean | off | No | Suppress nonessential output where supported. |
 | `-v, --verbose` | count | `0` | No | Increase verbosity. Two occurrences on eval enable judge debugging. |
 | `--no-color` | boolean | off | No | Disable color. |
+| `--allow-classical-tls` | boolean | off | No | Allow API requests over TLS without post-quantum key exchange, and print a warning. See [TLS](#tls). |
 | `-h, --help` | action | — | No | Print command help. |
 | `-V, --version` | action | — | No | Print the CLI version from the root command. |
 
@@ -599,6 +600,7 @@ The [example configuration](../agentcarousel.example.toml) contains example valu
 | `AGENTCAROUSEL_OFFLINE` | string | unset | No | Runner sets this to `1` in its offline environment. Select mock generation through the CLI. |
 | `AGC_AGENT_PROTOCOL`, `AGC_CASE_ID` | string | set by adapter | No | Protocol version and case ID passed to agent subprocesses. |
 | `COMPLETE` | shell name | unset | No | Used by shell completion registration. |
+| `AGC_ALLOW_CLASSICAL_TLS` | string | unset | No | Set to `1` for the same effect as `--allow-classical-tls`. |
 
 The provider checks key variables in the order below. Custom and Ollama endpoints use no provider key.
 
@@ -608,6 +610,12 @@ The provider checks key variables in the order below. Custom and Ollama endpoint
 | Generator | OpenRouter | `OPENROUTER_API_KEY`, generic generator key, its legacy alias, generic judge key, its legacy alias |
 | Judge | Gemini | Generic judge key, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, legacy judge key |
 | Judge | OpenAI, Anthropic, OpenRouter | Provider key, generic judge key, legacy judge key |
+
+### TLS
+
+Requests that carry API keys or evaluation data use TLS 1.3 with post-quantum hybrid key exchange (X25519MLKEM768, or SECP256R1MLKEM768). This covers model providers, the judge, batch APIs and custom or Ollama endpoints over HTTPS. OpenAI, Anthropic, Google Gemini and OpenRouter support it. If a server doesn't, the request fails with an error naming the host. Pass `--allow-classical-tls` or set `AGC_ALLOW_CLASSICAL_TLS=1` to connect anyway. Plain `http://` endpoints, such as a local Ollama, are unaffected.
+
+Public downloads (`agc update` and model pricing tables) prefer post-quantum key exchange and fall back to classical TLS, since they carry no secrets. GitHub's API doesn't offer post-quantum key exchange yet. Server certificates are still classical, so this protects what is sent, not the server's identity. `agc update` checks downloads against `SHA256SUMS`.
 
 ### Installer environment
 

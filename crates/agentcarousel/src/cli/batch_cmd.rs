@@ -60,7 +60,7 @@ fn run_status(batch_id: &str, globals: &GlobalOptions) -> i32 {
         .expect("tokio runtime");
 
     let result = runtime.block_on(async {
-        let client = reqwest::Client::builder()
+        let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
             .timeout(std::time::Duration::from_secs(30))
             .build()?;
         let resp = client
