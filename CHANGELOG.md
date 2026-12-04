@@ -2,12 +2,14 @@
 
 ## Unreleased
 
+## 0.14.3 — 2026-12-04
+
 ### Security
 
 - **Moving to post-quantum signatures.** agc is moving to post-quantum (ML-DSA) signatures;
   until then a minisign (Ed25519) signature counts as an integrity check only and no longer
   yields `verified` ([advisory](https://agentcarousel.com/security/ed25519-retirement);
-  AgentCarousel Specification 0.2.1, SIG-001).
+  proposed AgentCarousel Specification 0.2.1, SIG-001).
   - `agc verify` still checks a minisign signature, and a mismatch still fails. A match is
     reported as `signature: valid_untrusted`, with a `signature_note`, and the result is
     `integrity_only`.
