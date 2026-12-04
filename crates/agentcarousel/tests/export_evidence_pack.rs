@@ -424,7 +424,43 @@ fn signed_export_verifies_with_matching_key_only() {
         pk.to_str().unwrap(),
     ]);
     assert!(ok, "{v}");
-    assert_eq!(v["data"]["status"], "verified", "{v}");
+    // Ed25519 is integrity-only (spec 0.2.1 SIG-001): a matching minisign signature no longer
+    // yields `verified`.
+    assert_eq!(v["data"]["status"], "integrity_only", "{v}");
+    assert_eq!(v["data"]["signature"], "valid_untrusted", "{v}");
+    assert!(
+        v["data"]["signature_note"]
+            .as_str()
+            .is_some_and(|note| note.contains("ed25519-retirement")),
+        "{v}"
+    );
+
+    // Compliance reports refuse minisign-signed sources unless the user opts in.
+    let out = tempfile::tempdir().unwrap();
+    let refused = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(workspace_root())
+        .args([
+            "compliance",
+            "report",
+            "--baseline",
+            "docs/frameworks/clinical-scribe-crosswalk.json",
+            "--evidence",
+            tarball.to_str().unwrap(),
+            "--minisign-pubkey",
+            pk.to_str().unwrap(),
+            "--out",
+            out.path().join("report").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(message.contains("--accept-untrusted-ed25519"), "{message}");
 
     let (ok, v) = verify_json(&[tarball.to_str().unwrap()]);
     assert!(ok);
@@ -574,7 +610,8 @@ fn export_signs_with_password_protected_key_and_keeps_json_stdout_clean() {
         pk.to_str().unwrap(),
     ]);
     assert!(ok, "{v}");
-    assert_eq!(v["data"]["status"], "verified");
+    assert_eq!(v["data"]["status"], "integrity_only");
+    assert_eq!(v["data"]["signature"], "valid_untrusted");
 }
 
 fn persist_run_with_db(history_path: &std::path::Path, run_id: &str) {

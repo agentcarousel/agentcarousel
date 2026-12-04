@@ -23,6 +23,10 @@ pub(super) struct CrosswalkArgs {
     /// Trusted minisign public key for the source archives.
     #[arg(long, requires = "evidence", value_name = "PATH")]
     minisign_pubkey: Option<PathBuf>,
+    /// Use source archives signed with minisign (Ed25519), which counts as an integrity
+    /// check only until post-quantum signing ships. The report records them as `ed25519_untrusted`.
+    #[arg(long, requires = "evidence")]
+    accept_untrusted_ed25519: bool,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +154,14 @@ pub(super) fn generate(
 
     let mut sources = BTreeMap::new();
     if let Some(pubkey) = &args.minisign_pubkey {
+        if !args.accept_untrusted_ed25519 {
+            return Err(format!(
+                "the source archives are signed with minisign. {}. \
+                 Pass --accept-untrusted-ed25519 to build the report anyway; it will record \
+                 the sources as unauthenticated.",
+                super::minisign::ed25519_warning()
+            ));
+        }
         for path in &args.evidence {
             let signed = super::verify::read_signed_source(path, pubkey, minisign_bin)?;
             let source = SourceRun {
@@ -187,7 +199,7 @@ pub(super) fn generate(
         .values()
         .map(|source| {
             let run = &source.run;
-            json!({
+            let mut entry = json!({
                 "run_id": run.id, "run_sha256": source.run_digest,
                 "source_manifest_sha256": source.manifest_digest,
                 "model": run.summary.generator_model, "judge": run.summary.judge_model,
@@ -195,7 +207,12 @@ pub(super) fn generate(
                 "fixture_bundle_id": run.fixture_bundle_id, "fixture_bundle_version": run.fixture_bundle_version,
                 "fixture_files": run.subject.as_ref().map(|subject| &subject.fixture_files),
                 "limitations": source.limitations,
-            })
+            });
+            // Archive sources are minisign-signed, which is integrity-only.
+            if source.manifest_digest.is_some() {
+                entry["source_signature"] = json!("ed25519_untrusted");
+            }
+            entry
         })
         .collect();
     let id = format!(

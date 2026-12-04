@@ -4,16 +4,19 @@
 
 ### Security
 
-- **Post-quantum TLS for API requests.** Requests that carry API keys or evaluation data use
-  post-quantum hybrid key exchange (X25519MLKEM768) over TLS 1.3. This covers model providers,
-  the judge, batch APIs and custom endpoints. TLS now runs on aws-lc-rs instead of ring.
-  OpenAI, Anthropic, Google Gemini and OpenRouter all support it.
-  - **Breaking for custom HTTPS endpoints without post-quantum support:** they now fail with an
-    error naming the host. Pass `--allow-classical-tls` or set `AGC_ALLOW_CLASSICAL_TLS=1` to
-    connect anyway. Plain `http://` endpoints are unaffected.
-  - `agc update` and pricing lookups prefer post-quantum key exchange and fall back to classical
-    TLS (GitHub's API doesn't offer it yet). They carry no secrets.
-  - Server certificates are still classical. [TLS](docs/reference.md#tls)
+- **Moving to post-quantum signatures.** agc is moving to post-quantum (ML-DSA) signatures;
+  until then a minisign (Ed25519) signature counts as an integrity check only and no longer
+  yields `verified` ([advisory](https://agentcarousel.com/security/ed25519-retirement);
+  AgentCarousel Specification 0.2.1, SIG-001).
+  - `agc verify` still checks a minisign signature, and a mismatch still fails. A match is
+    reported as `signature: valid_untrusted`, with a `signature_note`, and the result is
+    `integrity_only`.
+  - `agc compliance report` and `agc export --baseline … --evidence …` refuse minisign-signed
+    sources unless you pass `--accept-untrusted-ed25519`. With the flag, each source in
+    `assessment-scope.json` carries `source_signature: ed25519_untrusted`.
+  - `--sign-key` still writes `MANIFEST.json.minisig`, and now prints a warning.
+  - Older agc versions still print `verified` for minisign signatures. Don't rely on that result.
+  - Post-quantum (ML-DSA) signing will restore `verified` in a later release.
 
 ## 0.14.2 — 2026-12-02
 

@@ -22,10 +22,16 @@ def check(binary, source, source_key, work, schemas):
         return json.loads((root / name).read_text())
 
     verified = json.loads(agc("verify", source, "--minisign-pubkey", source_key).stdout)["data"]
-    assert verified["signature"] == "valid"
+    assert verified["signature"] == "valid_untrusted"  # Ed25519 is integrity-only (spec 0.2.1 SIG-001)
+    assert verified["status"] == "integrity_only"
     assert verified["conformance"] == "conformant"
 
-    selection = ("--baseline", baseline, "--evidence", source, "--minisign-pubkey", source_key)
+    refused = agc("compliance", "report", "--baseline", baseline, "--evidence", source,
+                  "--minisign-pubkey", source_key, "--out", work / "refused", check=False)
+    assert refused.returncode != 0 and "--accept-untrusted-ed25519" in refused.stderr + refused.stdout
+
+    selection = ("--baseline", baseline, "--evidence", source, "--minisign-pubkey", source_key,
+                 "--accept-untrusted-ed25519")
     first, second = work / "first", work / "second"
     for output in (first, second):
         agc("compliance", "report", *selection, "--out", output)
@@ -39,6 +45,7 @@ def check(binary, source, source_key, work, schemas):
     assert scope["runs"][0]["model"] == "claude-sonnet-5-5"
     manifest = scope["runs"][0]["source_manifest_sha256"]
     assert manifest == "sha256:a78859b0df20778c1d9f3c08126794bcc1f427f176afd5f9d5c8b47bcdbe6ca9"
+    assert scope["runs"][0]["source_signature"] == "ed25519_untrusted"
     assert len(scope["superseded_findings"]) == 5
     with tarfile.open(source) as archive:
         signed_run_path = "agentcarousel-evidence-W3RT8KQ6ZD/run.json"
@@ -119,7 +126,7 @@ def check(binary, source, source_key, work, schemas):
     threshold_file.write_text(json.dumps(threshold_baseline))
     threshold_output = work / "thresholds"
     agc("compliance", "report", "--baseline", threshold_file, "--evidence", source,
-        "--minisign-pubkey", source_key, "--out", threshold_output)
+        "--minisign-pubkey", source_key, "--accept-untrusted-ed25519", "--out", threshold_output)
     with (threshold_output / "compliance_eu-ai-act.csv").open(newline="") as stream:
         rows = {row["clause"]: row for row in csv.DictReader(stream)}
     assert "met the declared threshold" in rows["Article 9(8)"]["evidence_by_run_and_model"]
@@ -131,14 +138,15 @@ def check(binary, source, source_key, work, schemas):
                    check=True, capture_output=True)
     rejected = agc(
         "compliance", "report", "--baseline", baseline, "--evidence", source,
-        "--minisign-pubkey", pubkey, "--out", work / "untrusted", check=False,
+        "--minisign-pubkey", pubkey, "--accept-untrusted-ed25519", "--out", work / "untrusted",
+        check=False,
     )
     assert rejected.returncode != 0
     replacement = work / f"agentcarousel-evidence-{scope['report_id']}.tar.gz"
     agc("export", "--baseline", baseline, "--evidence", source, "--minisign-pubkey", source_key,
-        "--sign-key", signing_key, "--out", replacement)
+        "--accept-untrusted-ed25519", "--sign-key", signing_key, "--out", replacement)
     receipt = agc("verify", replacement, "--minisign-pubkey", pubkey)
-    assert json.loads(receipt.stdout)["data"]["signature"] == "valid"
+    assert json.loads(receipt.stdout)["data"]["signature"] == "valid_untrusted"
     with tarfile.open(replacement) as archive:
         for report in first.iterdir():
             exported = archive.extractfile(f"agentcarousel-evidence-{scope['report_id']}/{report.name}")

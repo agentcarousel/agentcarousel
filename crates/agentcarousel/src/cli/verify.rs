@@ -20,6 +20,10 @@ const MANIFEST: &str = "MANIFEST.json";
 /// Without a public key only integrity is checked: anyone who edits the files can
 /// regenerate an unsigned manifest, so treat that result as "consistent", not "authentic".
 ///
+/// minisign signatures are Ed25519, which is not post-quantum, so they count as an
+/// integrity check only (assurance spec 0.2.1, SIG-001). A matching signature is reported as
+/// `valid_untrusted` and the result is `integrity_only`, never `verified`.
+///
 /// When the bundle carries evidence.json and attestation.intoto.json, also checks them
 /// against the assurance spec v0.1 (schemas, SEM-* and XDOC-* rules) without network access;
 /// a violation reports `nonconformant`.
@@ -31,7 +35,8 @@ pub struct VerifyArgs {
     /// Evidence tarball (.tar.gz) or an extracted evidence directory.
     #[arg(value_name = "EVIDENCE")]
     evidence: PathBuf,
-    /// minisign public key; when given, a valid MANIFEST.json.minisig is required.
+    /// minisign public key; when given, MANIFEST.json.minisig must match it. Ed25519 is
+    /// integrity-only pending post-quantum signing, so the result stays integrity_only.
     #[arg(long = "minisign-pubkey", value_name = "PATH")]
     minisign_pubkey: Option<PathBuf>,
     /// minisign binary name/path (default: minisign).
@@ -72,7 +77,12 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
                     }
                     _ => {
                         println!("integrity ok: {files} file(s) match MANIFEST.json");
-                        if report["signature"] == "present_unverified" {
+                        if report["signature"] == "valid_untrusted" {
+                            println!(
+                                "note: MANIFEST.json.minisig matches the key. {}",
+                                minisign::ed25519_warning()
+                            );
+                        } else if report["signature"] == "present_unverified" {
                             println!("note: MANIFEST.json.minisig present but not checked; pass --minisign-pubkey to verify authenticity");
                         } else {
                             println!("note: manifest is unsigned; integrity alone does not prove the files were not regenerated");
@@ -227,7 +237,9 @@ fn verify<T>(
                     Some(&sig_path),
                     pubkey,
                 ) {
-                    Ok(()) => "valid",
+                    // Ed25519 is integrity-only pending post-quantum signing (spec 0.2.1
+                    // SIG-001); a mismatch still fails.
+                    Ok(()) => "valid_untrusted",
                     Err(MinisignError::Invalid(msg)) => {
                         problems.push(format!("manifest signature invalid: {msg}"));
                         "invalid"
@@ -244,17 +256,17 @@ fn verify<T>(
         return Err(VerifyError::Failed(problems));
     }
     let (conformance, spec_version) = check_conformance(&root, &listed)?;
-    let status = if signature == "valid" {
-        "verified"
-    } else {
-        "integrity_only"
-    };
+    // The only signature agc can check is minisign (Ed25519), which no longer yields
+    // `verified` (spec 0.2.1 SIG-001). ML-DSA signatures will restore it.
+    let status = "integrity_only";
+    let signature_note = (signature == "valid_untrusted").then(minisign::ed25519_warning);
     let result = read_verified(&root, &listed)?;
     Ok((
         json!({
             "evidence": args.evidence.display().to_string(),
             "status": status,
             "signature": signature,
+            "signature_note": signature_note,
             "files_verified": listed.len(),
             "conformance": conformance,
             "spec_version": spec_version,

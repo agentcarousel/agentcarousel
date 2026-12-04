@@ -10,6 +10,17 @@ use std::process::{Command, Stdio};
 /// Extension minisign uses for detached signatures.
 pub const SIG_SUFFIX: &str = ".minisig";
 
+/// Where users read about the move from Ed25519 (minisign) to post-quantum signatures.
+pub const ED25519_ADVISORY: &str = "https://agentcarousel.com/security/ed25519-retirement";
+
+/// Printed whenever agc produces or checks a minisign signature (spec 0.2.1, SIG-001).
+pub fn ed25519_warning() -> String {
+    format!(
+        "agc is moving to post-quantum (ML-DSA) signatures; until then a minisign \
+         (Ed25519) signature counts as an integrity check only. See {ED25519_ADVISORY}"
+    )
+}
+
 #[derive(Debug)]
 pub enum MinisignError {
     /// minisign ran and reported the signature as invalid.
@@ -71,6 +82,7 @@ pub fn sign_file(
     trusted_comment: &str,
 ) -> Result<PathBuf, MinisignError> {
     check_bin(bin)?;
+    eprintln!("warning: {}", ed25519_warning());
     if !secret_key.exists() {
         return Err(MinisignError::Runtime(format!(
             "minisign secret key file not found: {}",
