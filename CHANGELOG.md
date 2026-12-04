@@ -18,6 +18,17 @@
   - Older agc versions still print `verified` for minisign signatures. Don't rely on that result.
   - Post-quantum (ML-DSA) signing will restore `verified` in a later release.
 
+- **Post-quantum TLS for API requests.** Requests that carry API keys or evaluation data use
+  post-quantum hybrid key exchange (X25519MLKEM768) over TLS 1.3. This covers model providers,
+  the judge, batch APIs and custom endpoints. TLS now runs on aws-lc-rs instead of ring.
+  OpenAI, Anthropic, Google Gemini and OpenRouter all support it.
+  - **Breaking for custom HTTPS endpoints without post-quantum support:** they now fail with an
+    error naming the host. Pass `--allow-classical-tls` or set `AGC_ALLOW_CLASSICAL_TLS=1` to
+    connect anyway. Plain `http://` endpoints are unaffected.
+  - `agc update` and pricing lookups prefer post-quantum key exchange and fall back to classical
+    TLS (GitHub's API doesn't offer it yet). They carry no secrets.
+  - Server certificates are still classical. [TLS](docs/reference.md#tls)
+
 ## 0.14.2 — 2026-12-02
 
 ### Added
