@@ -1,12 +1,13 @@
 # Versioned crosswalk reports
 
-From the repository root, generate Markdown, CSV and OSCAL from the original signed clinical scribe run W3RT8KQ6ZD. Install minisign and obtain the historical archive and its matching publisher public key. The current website sample can have a different run ID. Set both paths before running the command.
+From the repository root, generate Markdown, CSV and OSCAL from the original signed clinical scribe run W3RT8KQ6ZD. Its signature is minisign (Ed25519), which counts as an integrity check only until post-quantum signing ships ([advisory](https://agentcarousel.com/security/ed25519-retirement)), so the commands pass `--accept-untrusted-ed25519` and the report records the source as `ed25519_untrusted`. Install minisign and obtain the historical archive and its matching publisher public key. The current website sample can have a different run ID. Set both paths before running the command.
 
 ```sh
 : "${sample:?Set sample to the original W3RT8KQ6ZD archive}"
 : "${publisher_key:?Set publisher_key to its matching public key}"
 agc compliance report --baseline docs/frameworks/clinical-scribe-crosswalk.json \
-  --evidence "$sample" --minisign-pubkey "$publisher_key" --out ./clinical-scribe-reports
+  --evidence "$sample" --minisign-pubkey "$publisher_key" --accept-untrusted-ed25519 \
+  --out ./clinical-scribe-reports
 ```
 
 For a signed replacement, run the same selection through `agc export`. Unlock the
@@ -17,7 +18,8 @@ replacement signer’s key through minisign’s interactive prompt if it is pass
 : "${replacement_pubkey:?Set replacement_pubkey to the matching public key}"
 replacement=./clinical-scribe-crosswalk-replacement.tar.gz
 agc export --baseline docs/frameworks/clinical-scribe-crosswalk.json \
-  --evidence "$sample" --minisign-pubkey "$publisher_key" --sign-key "$signing_key" --out "$replacement"
+  --evidence "$sample" --minisign-pubkey "$publisher_key" --accept-untrusted-ed25519 \
+  --sign-key "$signing_key" --out "$replacement"
 agc verify "$replacement" --minisign-pubkey "$replacement_pubkey"
 ```
 

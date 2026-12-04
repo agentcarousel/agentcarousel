@@ -30,7 +30,7 @@ agc export first-eval --out first-eval.tar.gz
 agc verify first-eval.tar.gz
 ```
 
-Expect `integrity_only` with conformance to spec 0.2. The archive captures checks against the scripted reply. Its manifest verifies file integrity. To authenticate an archive against a known signer, install [minisign](https://jedisct1.github.io/minisign/) and use a trusted public key. These commands generate an unencrypted demo key for local use.
+Expect `integrity_only` with conformance to spec 0.2. The archive captures checks against the scripted reply. Its manifest verifies file integrity. agc can also sign the manifest with [minisign](https://jedisct1.github.io/minisign/). agc is moving to post-quantum (ML-DSA) signatures; until then a minisign (Ed25519) signature counts as an integrity check only ([advisory](https://agentcarousel.com/security/ed25519-retirement)), so the signed archive below still reports `integrity_only`. These commands generate an unencrypted demo key for local use.
 
 ```sh
 minisign -G -W -p hello.pub -s hello.key

@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **Moving to post-quantum signatures.** agc is moving to post-quantum (ML-DSA) signatures;
+  until then a minisign (Ed25519) signature counts as an integrity check only and no longer
+  yields `verified` ([advisory](https://agentcarousel.com/security/ed25519-retirement);
+  AgentCarousel Specification 0.2.1, SIG-001).
+  - `agc verify` still checks a minisign signature, and a mismatch still fails. A match is
+    reported as `signature: valid_untrusted`, with a `signature_note`, and the result is
+    `integrity_only`.
+  - `agc compliance report` and `agc export --baseline … --evidence …` refuse minisign-signed
+    sources unless you pass `--accept-untrusted-ed25519`. With the flag, each source in
+    `assessment-scope.json` carries `source_signature: ed25519_untrusted`.
+  - `--sign-key` still writes `MANIFEST.json.minisig`, and now prints a warning.
+  - Older agc versions still print `verified` for minisign signatures. Don't rely on that result.
+  - Post-quantum (ML-DSA) signing will restore `verified` in a later release.
+
 ## 0.14.2 — 2026-12-02
 
 ### Added

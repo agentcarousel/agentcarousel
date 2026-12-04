@@ -246,6 +246,7 @@ agc compliance report [flags]
 | `--baseline <json>` | path | — | No | Versioned crosswalk and engagement scope. Writes Markdown, CSV and OSCAL per framework to the `--out` directory. Not with `--framework`, `--skill`, `--limit`, `--all-models` or `--oscal` |
 | `--evidence <tar.gz>` | path | — | No | With `--baseline`: signed source evidence archive. Repeat for a multi-run assessment |
 | `--minisign-pubkey <path>` | path | — | With `--evidence` | With `--evidence`: trusted public key the source archives must verify against |
+| `--accept-untrusted-ed25519` | flag | off | With `--evidence` and a minisign key | Required to use minisign-signed sources, since Ed25519 counts as an integrity check only. The report records each source as `source_signature: ed25519_untrusted` |
 | `--minisign-bin <path>` | path | `minisign` | No | minisign executable used to verify `--evidence` |
 **Crosswalk reports:** see [frameworks/crosswalk-reports.md](frameworks/crosswalk-reports.md).
 
@@ -398,8 +399,11 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | `--baseline <json>` | Versioned crosswalk and engagement scope; writes a crosswalk report bundle |
 | `--evidence <tar.gz>` | With `--baseline`: signed source evidence archive (repeatable). Replaces the run id |
 | `--minisign-pubkey <path>` | With `--evidence`: trusted public key the source archives must verify against |
+| `--accept-untrusted-ed25519` | With `--evidence`: required to use minisign-signed sources; the report records them as `ed25519_untrusted` |
 
-An unsigned manifest proves the files are consistent with each other, not that they are authentic: anyone who edits a file can regenerate the hashes. Sign the manifest when the bundle leaves your hands. For CI, create a passwordless key with `minisign -G -W` and keep the secret key in your CI secret store.
+An unsigned manifest proves the files are consistent with each other, not that they are authentic: anyone who edits a file can regenerate the hashes.
+
+> **Moving to post-quantum signatures.** agc is moving to post-quantum (ML-DSA) signatures; until then a minisign (Ed25519) signature counts as an integrity check only ([advisory](https://agentcarousel.com/security/ed25519-retirement)). `--sign-key` still writes `MANIFEST.json.minisig` and prints a warning.
 
 ---
 
@@ -414,17 +418,17 @@ agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub
 
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--minisign-pubkey <path>` | path | — | No | minisign public key; a valid `MANIFEST.json.minisig` is then required |
+| `--minisign-pubkey <path>` | path | — | No | minisign public key; `MANIFEST.json.minisig` must then match it. A match yields `integrity_only`, not `verified`, until post-quantum signing ships |
 | `--minisign-bin <path>` | path | `minisign` | No | minisign executable. |
 
-Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. With `--minisign-pubkey`, a valid `MANIFEST.json.minisig` is also required. Accepts a `.tar.gz` or an extracted bundle directory.
+Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. With `--minisign-pubkey`, `MANIFEST.json.minisig` must also match the key; a mismatch still fails. A match is reported as `signature: valid_untrusted` with a `signature_note`, and the result stays `integrity_only`: Ed25519 counts as an integrity check only until post-quantum signing ships (spec 0.2.1, SIG-001). Accepts a `.tar.gz` or an extracted bundle directory.
 
 When the bundle carries `evidence.json` and `attestation.intoto.json`, verify also checks them against the AgentCarousel Specification version they declare (0.1 or 0.2; agc writes 0.2): JSON Schemas (resolved locally, no network), semantic rules such as "summary counts equal per-case statuses" and "synthesized tool traces carry a `tool_calls_not_observed` limitation", and cross-document digests. The JSON output reports `conformance`: `conformant`, or `not_present` for older bundles. Bundles exported by agc 0.9.0 carry the spec's retired provisional identifiers (`https://assurance-spec.invalid/`) and fail as nonconformant; run `agc export <run-id>` again with 0.9.1 or later to re-create them. The spec's [conformance vectors](https://github.com/agentcarousel/assurance-spec/tree/main/conformance) check this behavior.
 
 | Result | Meaning |
 |---|---|
-| `verified` (exit 0) | Hashes match and the signature is valid for the given key |
-| `integrity_only` (exit 0) | Hashes match; no public key given, so authenticity was not checked |
+| `verified` (exit 0) | Not reachable with minisign signatures since 0.14.3; returns with post-quantum signing |
+| `integrity_only` (exit 0) | Hashes match; authenticity is not established (no key given, or only an Ed25519 signature) |
 | `nonconformant` (exit 1) | Hashes (and signature) match, but `evidence.json` or the statement violates a spec rule; the rule ids are listed |
 | failure (exit 1) | Hash mismatch, missing/unlisted file, missing or invalid signature |
 
