@@ -125,7 +125,7 @@ fn target_triple() -> Result<&'static str, String> {
 }
 
 fn http_client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
+    crate::core::tls::blocking_client_builder(crate::core::tls::Policy::PreferPq)
         .user_agent("agentcarousel-cli")
         .build()
         .expect("failed to build HTTP client")

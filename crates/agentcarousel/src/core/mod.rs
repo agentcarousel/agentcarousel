@@ -6,6 +6,7 @@ pub mod judge_provider;
 pub mod model_pricing;
 pub mod models;
 pub mod retry;
+pub mod tls;
 
 pub use judge_provider::{judge_key_candidates, judge_provider_from_model, JudgeProvider};
 pub use model_pricing::{

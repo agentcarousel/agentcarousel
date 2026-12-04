@@ -457,7 +457,7 @@ impl BatchDispatcher for AnthropicBatch {
     ) -> impl std::future::Future<Output = Result<Vec<BatchCaseResult>, BatchError>> + Send {
         let api_key = self.api_key.clone();
         async move {
-            let client = reqwest::Client::builder()
+            let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
                 .timeout(Duration::from_secs(60))
                 .build()
                 .map_err(|e| BatchError::Fatal(format!("reqwest client build failed: {e}")))?;
@@ -510,7 +510,7 @@ impl BatchDispatcher for OpenAiBatch {
             // Build a dedicated reqwest client with a 60-second timeout.
             // We intentionally do NOT reuse the shared ASYNC_CLIENT from generator.rs
             // because it has a 30-second timeout which is far too short for batch polling.
-            let client = reqwest::Client::builder()
+            let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
                 .timeout(Duration::from_secs(60))
                 .build()
                 .map_err(|e| BatchError::Fatal(format!("reqwest client build failed: {e}")))?;

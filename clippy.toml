@@ -1,0 +1,11 @@
+# Build HTTP clients with crate::core::tls so the post-quantum TLS policy always applies.
+disallowed-methods = [
+  { path = "reqwest::Client::new", reason = "use core::tls::client_builder" },
+  { path = "reqwest::Client::builder", reason = "use core::tls::client_builder" },
+  { path = "reqwest::ClientBuilder::new", reason = "use core::tls::client_builder" },
+  { path = "reqwest::get", reason = "use core::tls::client_builder" },
+  { path = "reqwest::blocking::Client::new", reason = "use core::tls::blocking_client_builder" },
+  { path = "reqwest::blocking::Client::builder", reason = "use core::tls::blocking_client_builder" },
+  { path = "reqwest::blocking::ClientBuilder::new", reason = "use core::tls::blocking_client_builder" },
+  { path = "reqwest::blocking::get", reason = "use core::tls::blocking_client_builder" },
+]
