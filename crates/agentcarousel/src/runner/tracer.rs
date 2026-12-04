@@ -240,7 +240,9 @@ mod tests {
     #[test]
     fn reqwest_errors_without_url_drop_query_keys() {
         // Port 1 on localhost refuses the connection; the error must not echo the URL.
-        let err = reqwest::blocking::Client::new()
+        let err = crate::core::tls::blocking_client_builder(crate::core::tls::Policy::PreferPq)
+            .build()
+            .unwrap()
             .get(format!("http://127.0.0.1:1/v1?key={}", fake_google_key()))
             .send()
             .unwrap_err();

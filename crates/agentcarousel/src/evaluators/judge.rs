@@ -24,7 +24,7 @@ static BLOCKING_CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
 
 fn shared_blocking_client() -> &'static reqwest::blocking::Client {
     BLOCKING_CLIENT.get_or_init(|| {
-        reqwest::blocking::Client::builder()
+        crate::core::tls::blocking_client_builder(crate::core::tls::Policy::RequirePq)
             .timeout(Duration::from_secs(300))
             .build()
             .expect("reqwest blocking client")
@@ -32,7 +32,7 @@ fn shared_blocking_client() -> &'static reqwest::blocking::Client {
 }
 
 fn custom_blocking_client(timeout_secs: u64) -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
+    crate::core::tls::blocking_client_builder(crate::core::tls::Policy::RequirePq)
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .expect("reqwest blocking client")
@@ -397,7 +397,9 @@ fn call_gemini_blocking(
             .json(&request)
             .send()
             .map_err(|err| {
-                EvaluatorError::JudgeFailed(redact_api_key(&err.without_url().to_string()))
+                EvaluatorError::JudgeFailed(redact_api_key(
+                    &crate::core::tls::request_error_message(err),
+                ))
             })?;
 
         let status = response.status();
@@ -497,7 +499,9 @@ fn call_openai_blocking(
             .json(&request)
             .send()
             .map_err(|err| {
-                EvaluatorError::JudgeFailed(redact_api_key(&err.without_url().to_string()))
+                EvaluatorError::JudgeFailed(redact_api_key(
+                    &crate::core::tls::request_error_message(err),
+                ))
             })?;
         let status = response.status();
         if status.is_success() {
@@ -591,7 +595,9 @@ fn call_anthropic_blocking(
             .json(&request)
             .send()
             .map_err(|err| {
-                EvaluatorError::JudgeFailed(redact_api_key(&err.without_url().to_string()))
+                EvaluatorError::JudgeFailed(redact_api_key(
+                    &crate::core::tls::request_error_message(err),
+                ))
             })?;
         let status = response.status();
         if status.is_success() {
@@ -684,7 +690,9 @@ fn call_openrouter_blocking(
             .json(&request)
             .send()
             .map_err(|err| {
-                EvaluatorError::JudgeFailed(redact_api_key(&err.without_url().to_string()))
+                EvaluatorError::JudgeFailed(redact_api_key(
+                    &crate::core::tls::request_error_message(err),
+                ))
             })?;
         let status = response.status();
         if status.is_success() {
@@ -779,6 +787,9 @@ fn call_custom_judge_blocking(
     let client = custom_blocking_client(timeout_secs);
     let response =
         client.post(endpoint).json(&body).send().map_err(|e| {
+            if let Some(hint) = crate::core::tls::pq_failure_hint(&e) {
+                return EvaluatorError::JudgeFailed(format!("custom judge request failed: {hint}"));
+            }
             let msg = if e.is_connect() {
                 format!("custom judge request failed: {e}. Ensure the model server at {endpoint} is running and reachable.")
             } else if e.is_timeout() {

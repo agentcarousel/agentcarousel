@@ -57,10 +57,12 @@ struct OpenRouterPricing {
 
 fn fetch_litellm() -> HashMap<String, ModelPricing> {
     let url = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::core::tls::blocking_client_builder(crate::core::tls::Policy::PreferPq)
         .timeout(Duration::from_secs(4))
-        .build()
-        .unwrap_or_default();
+        .build();
+    let Ok(client) = client else {
+        return HashMap::new();
+    };
     let Ok(resp) = client.get(url).send() else {
         return HashMap::new();
     };
@@ -83,10 +85,12 @@ fn fetch_litellm() -> HashMap<String, ModelPricing> {
 }
 
 fn fetch_openrouter() -> HashMap<String, ModelPricing> {
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::core::tls::blocking_client_builder(crate::core::tls::Policy::PreferPq)
         .timeout(Duration::from_secs(4))
-        .build()
-        .unwrap_or_default();
+        .build();
+    let Ok(client) = client else {
+        return HashMap::new();
+    };
     let Ok(resp) = client.get("https://openrouter.ai/api/v1/models").send() else {
         return HashMap::new();
     };

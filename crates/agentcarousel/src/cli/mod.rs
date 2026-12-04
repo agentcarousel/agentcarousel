@@ -73,6 +73,13 @@ pub struct Cli {
     /// Emit structured JSON to stdout (auto-enabled when stdout is not a TTY).
     #[arg(long, global = true, help = "Emit structured JSON output")]
     json: bool,
+    /// Allow API requests without post-quantum key exchange (also AGC_ALLOW_CLASSICAL_TLS=1).
+    #[arg(
+        long,
+        global = true,
+        help = "Allow API requests over TLS without post-quantum key exchange"
+    )]
+    allow_classical_tls: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -215,6 +222,7 @@ pub fn run() -> i32 {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     let json_mode = cli.json || !stdout_is_tty;
+    crate::core::tls::set_allow_classical(cli.allow_classical_tls);
 
     let config_path: Option<&std::path::Path> = match &cli.command {
         Command::Validate(a) => a.config.as_deref(),
