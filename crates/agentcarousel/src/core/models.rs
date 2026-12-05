@@ -133,23 +133,26 @@ pub struct RunSubject {
     pub golden_files: Vec<FileDigest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge: Option<JudgeSettings>,
-    /// The agent process run through the agent adapter, when the run used one. Its absence
+    /// The agent targeted through the agent adapter, when the run used one. Its absence
     /// means outputs came from a model provider or from mocks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_adapter: Option<AgentAdapterIdentity>,
 }
 
-/// How an adapter run launched the agent under test, bound by content digests of the files
-/// named in its command line.
+/// Agent adapter identity, bound to the launch files or the selected HTTP destination.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AgentAdapterIdentity {
     /// Wire protocol, e.g. `agc-agent/1`.
     pub protocol: String,
     /// Program and arguments, secrets scrubbed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command: Vec<String>,
     /// Digests of command-line arguments that name regular files (e.g. `agent.py`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileDigest>,
+    /// Digest of the canonical HTTP destination, when using HTTP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_sha256: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

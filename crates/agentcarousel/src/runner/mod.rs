@@ -11,6 +11,7 @@
 //! Requires a Tokio runtime (multi-thread recommended for parallel cases).
 
 mod agent_adapter;
+mod agent_http;
 mod aggregation;
 mod batch;
 mod executor;
@@ -35,6 +36,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 pub use agent_adapter::{AgentAdapterConfig, PROTOCOL as AGENT_PROTOCOL};
+pub use agent_http::HttpAgentConfig;
 pub use executor::run_case;
 pub use generator::GeneratorProvider;
 pub use sandbox::SandboxError;
@@ -72,9 +74,8 @@ pub struct RunnerConfig {
     /// When set with `GenerationMode::Batch`, collect results from this existing
     /// batch ID instead of submitting a new one.
     pub batch_collect_id: Option<String>,
-    /// When set with `GenerationMode::Live`, run this agent as a subprocess (protocol
-    /// `agc-agent/1`) instead of calling a model provider, and record its tool calls as
-    /// observed.
+    /// When set with `GenerationMode::Live`, run this agent using the `agc-agent/1` protocol and record
+    /// its tool calls as observed.
     pub agent: Option<AgentAdapterConfig>,
 }
 

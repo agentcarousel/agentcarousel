@@ -111,6 +111,9 @@ agc eval [paths] [flags]
 | `--judge-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` judge |
 | `--generator-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` generator |
 | `--agent-cmd <cmd>` | string | — | No | Run the agent under test as a subprocess over the `agc-agent/1` protocol instead of calling a model; its tool calls are recorded as observed. Tool calls are answered from mocks. Needs `live`. See [agent-adapter.md](agent-adapter.md) |
+| `--agent-url <url>` | URL | — | No | Run the agent over HTTP using `agc-agent/1`. Requires live mode. See [HTTP transport](agent-adapter.md#http-transport) |
+| `--agent-token-env <var>` | string | — | No | Runner environment variable containing the HTTP agent bearer token |
+| `--allow-loopback-agent-http` | boolean | off | No | Allow a literal loopback IP to use cleartext HTTP |
 | `-n, --runs <n>` | integer | `1` | No | Runs per case (use more than 1 to detect flakiness) |
 | `-F, --filter <glob>` | string | — | No | Glob matched against full case ids (`skill/case-id`) |
 | `--filter-tags <tags>` | string | — | No | Comma-separated tags; keep cases having any of them (e.g. `smoke,certification`) |

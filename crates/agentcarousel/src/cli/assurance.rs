@@ -213,10 +213,13 @@ pub(crate) fn build_evidence(run: &Run, disclosure: Disclosure) -> Result<Value,
         );
     }
     if let Some(adapter) = subject.agent_adapter.as_ref() {
-        let mut value = json!({
-            "protocol": adapter.protocol,
-            "command": adapter.command,
-        });
+        let mut value = json!({ "protocol": adapter.protocol });
+        if let Some(endpoint_sha256) = &adapter.endpoint_sha256 {
+            value["transport"] = json!("http");
+            value["endpoint_sha256"] = json!(endpoint_sha256);
+        } else {
+            value["command"] = json!(adapter.command);
+        }
         if !adapter.files.is_empty() {
             value["files"] = json!(adapter
                 .files

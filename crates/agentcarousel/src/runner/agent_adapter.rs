@@ -1,10 +1,10 @@
-//! Agent adapter, protocol `agc-agent/1`: run the agent under test as a subprocess that speaks
-//! JSON lines over stdio, and record the tool calls it actually makes as observed trace steps.
+//! Shared `agc-agent/1` protocol and the subprocess transport.
 //!
 //! One process per case. agc writes a `start` message on stdin; the agent writes `hello`
 //! (optional), `tool_call`, and `final` or `error` on stdout; agc answers each `tool_call`
 //! from the mocks directory. stdout carries protocol messages only; stderr is captured for error reports. The
 //! wire format is documented in `docs/agent-adapter.md`.
+use super::agent_http::HttpAgentConfig;
 use super::tracer::SecretScrubber;
 use agentcarousel_core::{Case, Message, StepKind, TraceSource, TraceStep};
 use agentcarousel_fixtures::MockEngine;
@@ -30,12 +30,11 @@ const STDERR_TAIL_BYTES: usize = 4096;
 /// fails the case instead of growing agc's memory until the timeout.
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
-/// How to launch the agent under test.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentAdapterConfig {
-    /// Program and arguments, from `--agent-cmd` only: agc runs exactly what the operator
-    /// typed, never a command named by a fixture, bundle, or config file.
-    pub command: Vec<String>,
+/// Runner-selected transport for the agent under test.
+#[derive(Debug, Clone)]
+pub enum AgentAdapterConfig {
+    Stdio { command: Vec<String> },
+    Http(HttpAgentConfig),
 }
 
 /// What one adapter case produced. The executor turns this into a `CaseResult`.
@@ -47,28 +46,29 @@ pub struct AdapterOutcome {
     pub tokens_out: Option<u64>,
     pub tool_calls: u32,
     pub error: Option<String>,
+    pub redacted: bool,
 }
 
 // ── Wire types ──────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum ToAgent<'a> {
+pub(super) enum ToAgent<'a> {
     Start {
         protocol: &'static str,
         case: CasePayload<'a>,
     },
     ToolResult {
-        id: &'a str,
+        id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        result: Option<&'a Value>,
+        result: Option<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        error: Option<&'a str>,
+        error: Option<String>,
     },
 }
 
 #[derive(Serialize)]
-struct CasePayload<'a> {
+pub(super) struct CasePayload<'a> {
     id: &'a str,
     messages: &'a [Message],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,7 +77,7 @@ struct CasePayload<'a> {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum FromAgent {
+pub(super) enum FromAgent {
     Hello {
         protocol: String,
         #[serde(default)]
@@ -102,7 +102,7 @@ enum FromAgent {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct ReportedModel {
+pub(super) struct ReportedModel {
     provider: String,
     name: String,
     #[serde(default)]
@@ -110,7 +110,7 @@ struct ReportedModel {
 }
 
 #[derive(Debug, Deserialize)]
-struct Usage {
+pub(super) struct Usage {
     #[serde(default)]
     input_tokens: Option<u64>,
     #[serde(default)]
@@ -121,6 +121,10 @@ struct Usage {
 fn parse_line(line: &str) -> Result<Option<FromAgent>, String> {
     let value: Value = serde_json::from_str(line)
         .map_err(|err| format!("agent wrote a non-JSON line to stdout ({err})"))?;
+    parse_message(value)
+}
+
+pub(super) fn parse_message(value: Value) -> Result<Option<FromAgent>, String> {
     let kind = value
         .get("type")
         .and_then(Value::as_str)
@@ -134,26 +138,171 @@ fn parse_line(line: &str) -> Result<Option<FromAgent>, String> {
         .map_err(|err| format!("invalid `{kind}` message from agent: {err}"))
 }
 
-/// True when `reported` names the same protocol major version as [`PROTOCOL`].
-fn protocol_compatible(reported: &str) -> bool {
-    reported == PROTOCOL
+pub(super) fn start_message(case: &Case) -> ToAgent<'_> {
+    ToAgent::Start {
+        protocol: PROTOCOL,
+        case: CasePayload {
+            id: &case.id.0,
+            messages: &case.input.messages,
+            context: case.input.context.as_ref(),
+        },
+    }
 }
 
-// ── Running a case ──────────────────────────────────────────────────────────
+pub(super) struct ProtocolState<'a> {
+    pub outcome: AdapterOutcome,
+    mock_engine: &'a MockEngine,
+    mock_strict: bool,
+    model: Option<ReportedModel>,
+    seen_first: bool,
+    started: Instant,
+    last_event: Instant,
+    call_ids: HashSet<String>,
+}
 
-/// Run one case through the agent. Never panics on agent misbehavior: every failure comes
-/// back as `AdapterOutcome::error` with the steps recorded so far.
+impl<'a> ProtocolState<'a> {
+    pub fn new(mock_engine: &'a MockEngine, mock_strict: bool) -> Self {
+        let started = Instant::now();
+        Self {
+            outcome: AdapterOutcome::default(),
+            mock_engine,
+            mock_strict,
+            model: None,
+            seen_first: false,
+            started,
+            last_event: started,
+            call_ids: HashSet::new(),
+        }
+    }
+
+    pub fn accept(&mut self, message: FromAgent) -> Result<Option<ToAgent<'static>>, String> {
+        let first = !self.seen_first;
+        self.seen_first = true;
+        let latency_ms = self.last_event.elapsed().as_millis() as u64;
+        self.last_event = Instant::now();
+        let outcome = &mut self.outcome;
+
+        match message {
+            FromAgent::Hello { protocol, model } => {
+                if !first {
+                    return Err("`hello` must be the agent's first message".into());
+                }
+                if protocol != PROTOCOL {
+                    return Err(format!(
+                        "agent speaks protocol `{protocol}`; this agc speaks `{PROTOCOL}`"
+                    ));
+                }
+                self.model = model;
+            }
+            FromAgent::ToolCall { id, name, args } => {
+                outcome.tool_calls += 1;
+                if outcome.tool_calls > MAX_TOOL_CALLS {
+                    return Err(format!(
+                        "agent made more than {MAX_TOOL_CALLS} tool calls in one case"
+                    ));
+                }
+                let args = args.unwrap_or_else(|| json!({}));
+                if !self.call_ids.insert(id.clone()) {
+                    return Err(format!(
+                        "agent reused tool_call id `{id}`; ids must be unique within a case"
+                    ));
+                }
+                push_step(
+                    &mut outcome.steps,
+                    StepKind::ToolCall,
+                    Some(name.clone()),
+                    Some(args.clone()),
+                    None,
+                    latency_ms,
+                    TraceSource::Observed,
+                );
+                let (result, error) = match self.mock_engine.match_response(&name, &args) {
+                    Some(response) => (Some(response), None),
+                    None => {
+                        let miss = self.mock_engine.describe_miss(&name, &args);
+                        if self.mock_strict {
+                            return Err(miss);
+                        }
+                        (None, Some(miss))
+                    }
+                };
+                let recorded = match (&result, &error) {
+                    (Some(value), _) => value.clone(),
+                    (None, Some(miss)) => json!({ "error": miss }),
+                    (None, None) => Value::Null,
+                };
+                push_step(
+                    &mut outcome.steps,
+                    StepKind::ToolResult,
+                    Some(name),
+                    None,
+                    Some(recorded),
+                    0,
+                    TraceSource::Mock,
+                );
+                return Ok(Some(ToAgent::ToolResult { id, result, error }));
+            }
+            FromAgent::ToolResult {} => {
+                return Err(
+                    "agent sent `tool_result`; in agc-agent/1 agc answers tool calls from mocks"
+                        .to_string(),
+                );
+            }
+            FromAgent::Final { output, usage } => {
+                outcome.tokens_in = usage.as_ref().and_then(|u| u.input_tokens);
+                outcome.tokens_out = usage.as_ref().and_then(|u| u.output_tokens);
+                let model = self.model.as_ref();
+                let mut step_result = json!({
+                    "provider": model.map(|m| m.provider.as_str()).unwrap_or("unknown"),
+                    "model": model.map(|m| m.name.as_str()).unwrap_or("unknown"),
+                    "adapter": PROTOCOL,
+                });
+                if let Some(snapshot) = model.and_then(|m| m.snapshot.as_ref()) {
+                    step_result["snapshot"] = json!(snapshot);
+                }
+                outcome.steps.push(TraceStep {
+                    index: outcome.steps.len() as u32,
+                    kind: StepKind::LlmCall,
+                    tool: None,
+                    args: None,
+                    result: Some(step_result),
+                    latency_ms: self.started.elapsed().as_millis() as u64,
+                    tokens_in: outcome.tokens_in.and_then(|v| u32::try_from(v).ok()),
+                    tokens_out: outcome.tokens_out.and_then(|v| u32::try_from(v).ok()),
+                    source: Some(TraceSource::Observed),
+                });
+                outcome.final_output = Some(output);
+            }
+            FromAgent::Error { message } => {
+                return Err(format!("agent reported an error: {message}"))
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Run one case through the runner-selected adapter.
 pub async fn run_agent_case(
     case: &Case,
     mock_engine: &MockEngine,
     adapter: &AgentAdapterConfig,
     mock_strict: bool,
 ) -> AdapterOutcome {
-    let started = Instant::now();
-    let mut outcome = AdapterOutcome::default();
-    let Some((program, args)) = adapter.command.split_first() else {
-        outcome.error = Some("agent command is empty".to_string());
-        return outcome;
+    let state = ProtocolState::new(mock_engine, mock_strict);
+    match adapter {
+        AgentAdapterConfig::Stdio { command } => run_stdio(case, command, state).await,
+        AgentAdapterConfig::Http(http) => http.run_case(case, state).await,
+    }
+}
+
+async fn run_stdio(
+    case: &Case,
+    command: &[String],
+    mut state: ProtocolState<'_>,
+) -> AdapterOutcome {
+    let Some((program, args)) = command.split_first() else {
+        state.outcome.error = Some("agent command is empty".to_string());
+        return state.outcome;
     };
 
     let mut command = Command::new(program);
@@ -176,8 +325,8 @@ pub async fn run_agent_case(
     {
         Ok(child) => child,
         Err(err) => {
-            outcome.error = Some(format!("failed to start agent `{program}`: {err}"));
-            return outcome;
+            state.outcome.error = Some(format!("failed to start agent `{program}`: {err}"));
+            return state.outcome;
         }
     };
 
@@ -187,34 +336,21 @@ pub async fn run_agent_case(
     let stderr = child.stderr.take().expect("piped stderr");
     let stderr_task = tokio::spawn(read_tail(stderr));
 
-    let start = ToAgent::Start {
-        protocol: PROTOCOL,
-        case: CasePayload {
-            id: &case.id.0,
-            messages: &case.input.messages,
-            context: case.input.context.as_ref(),
-        },
-    };
-    if let Err(err) = send(&mut stdin, &start).await {
-        outcome.error = Some(format!("failed to send start message to agent: {err}"));
+    if let Err(err) = send(&mut stdin, &start_message(case)).await {
+        state.outcome.error = Some(format!("failed to send start message to agent: {err}"));
     }
 
     let mut reader = BufReader::new(stdout);
-    let mut model: Option<ReportedModel> = None;
-    let mut seen_first = false;
-    let mut last_event = Instant::now();
-    // Call ids seen so far; ids must be unique within a case.
-    let mut call_ids: HashSet<String> = HashSet::new();
-
-    while outcome.error.is_none() {
+    while state.outcome.error.is_none() && state.outcome.final_output.is_none() {
         let line = match read_line_capped(&mut reader).await {
             Ok(Some(line)) => line,
             Ok(None) => {
-                outcome.error = Some("agent closed stdout before sending `final`".to_string());
+                state.outcome.error =
+                    Some("agent closed stdout before sending `final`".to_string());
                 break;
             }
             Err(err) => {
-                outcome.error = Some(format!("failed to read agent stdout: {err}"));
+                state.outcome.error = Some(format!("failed to read agent stdout: {err}"));
                 break;
             }
         };
@@ -225,126 +361,23 @@ pub async fn run_agent_case(
             Ok(Some(message)) => message,
             Ok(None) => continue,
             Err(err) => {
-                outcome.error = Some(err);
+                state.outcome.error = Some(err);
                 break;
             }
         };
-        let first = !seen_first;
-        seen_first = true;
-        let latency_ms = last_event.elapsed().as_millis() as u64;
-        last_event = Instant::now();
-
-        match message {
-            FromAgent::Hello {
-                protocol,
-                model: reported,
-            } => {
-                if !first {
-                    outcome.error = Some("`hello` must be the agent's first message".into());
-                } else if !protocol_compatible(&protocol) {
-                    outcome.error = Some(format!(
-                        "agent speaks protocol `{protocol}`; this agc speaks `{PROTOCOL}`"
-                    ));
-                } else {
-                    model = reported;
-                }
-            }
-            FromAgent::ToolCall { id, name, args } => {
-                outcome.tool_calls += 1;
-                if outcome.tool_calls > MAX_TOOL_CALLS {
-                    outcome.error = Some(format!(
-                        "agent made more than {MAX_TOOL_CALLS} tool calls in one case"
-                    ));
-                    break;
-                }
-                let args = args.unwrap_or_else(|| json!({}));
-                if !call_ids.insert(id.clone()) {
-                    outcome.error = Some(format!(
-                        "agent reused tool_call id `{id}`; ids must be unique within a case"
-                    ));
-                    break;
-                }
-                push_step(
-                    &mut outcome.steps,
-                    StepKind::ToolCall,
-                    Some(name.clone()),
-                    Some(args.clone()),
-                    None,
-                    latency_ms,
-                    TraceSource::Observed,
-                );
-                let (result, error) = match mock_engine.match_response(&name, &args) {
-                    Some(response) => (Some(response), None),
-                    None => {
-                        let miss = mock_engine.describe_miss(&name, &args);
-                        if mock_strict {
-                            outcome.error = Some(miss);
-                            break;
-                        }
-                        (None, Some(miss))
-                    }
-                };
-                let recorded = match (&result, &error) {
-                    (Some(value), _) => value.clone(),
-                    (None, Some(miss)) => json!({ "error": miss }),
-                    (None, None) => Value::Null,
-                };
-                push_step(
-                    &mut outcome.steps,
-                    StepKind::ToolResult,
-                    Some(name),
-                    None,
-                    Some(recorded),
-                    0,
-                    TraceSource::Mock,
-                );
-                let reply = ToAgent::ToolResult {
-                    id: &id,
-                    result: result.as_ref(),
-                    error: error.as_deref(),
-                };
+        match state.accept(message) {
+            Ok(Some(reply)) => {
                 if let Err(err) = send(&mut stdin, &reply).await {
-                    outcome.error = Some(format!("failed to send tool_result to agent: {err}"));
+                    state.outcome.error =
+                        Some(format!("failed to send tool_result to agent: {err}"));
                 }
             }
-            FromAgent::ToolResult {} => {
-                outcome.error = Some(
-                    "agent sent `tool_result`; in agc-agent/1 agc answers tool calls from mocks"
-                        .to_string(),
-                );
-                break;
-            }
-            FromAgent::Final { output, usage } => {
-                outcome.tokens_in = usage.as_ref().and_then(|u| u.input_tokens);
-                outcome.tokens_out = usage.as_ref().and_then(|u| u.output_tokens);
-                let mut step_result = json!({
-                    "provider": model.as_ref().map(|m| m.provider.as_str()).unwrap_or("unknown"),
-                    "model": model.as_ref().map(|m| m.name.as_str()).unwrap_or("unknown"),
-                    "adapter": PROTOCOL,
-                });
-                if let Some(snapshot) = model.as_ref().and_then(|m| m.snapshot.as_ref()) {
-                    step_result["snapshot"] = json!(snapshot);
-                }
-                outcome.steps.push(TraceStep {
-                    index: outcome.steps.len() as u32,
-                    kind: StepKind::LlmCall,
-                    tool: None,
-                    args: None,
-                    result: Some(step_result),
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    tokens_in: outcome.tokens_in.and_then(|v| u32::try_from(v).ok()),
-                    tokens_out: outcome.tokens_out.and_then(|v| u32::try_from(v).ok()),
-                    source: Some(TraceSource::Observed),
-                });
-                outcome.final_output = Some(output);
-                break;
-            }
-            FromAgent::Error { message } => {
-                outcome.error = Some(format!("agent reported an error: {message}"));
-            }
+            Ok(None) => {}
+            Err(error) => state.outcome.error = Some(error),
         }
     }
 
+    let mut outcome = state.outcome;
     // Close stdin so the agent sees EOF, then give it a short grace period to exit.
     drop(stdin);
     let exit = tokio::time::timeout(EXIT_GRACE, child.wait()).await;

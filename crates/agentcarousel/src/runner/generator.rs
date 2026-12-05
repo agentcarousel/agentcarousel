@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::RunnerConfig;
+use crate::providers::custom::{self, CustomError};
 use crate::providers::{
     AnthropicMessage, AnthropicRequest, AnthropicResponse, AnthropicSystemBlock, GeminiContent,
     GeminiGenerationConfig, GeminiPart, GeminiRequest, GeminiResponse, OpenAiMessage,
@@ -25,24 +26,12 @@ fn shared_client() -> &'static reqwest::Client {
     })
 }
 
-fn shared_custom_client(timeout_secs: u64) -> reqwest::Client {
-    // Return the cached client if the timeout matches the default; otherwise build a one-off.
-    // The cached client covers the common case where all cases share the same RunnerConfig timeout.
-    const DEFAULT_CUSTOM_TIMEOUT: u64 = 120;
-    if timeout_secs == DEFAULT_CUSTOM_TIMEOUT {
-        return CUSTOM_ASYNC_CLIENT
-            .get_or_init(|| {
-                crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
-                    .timeout(Duration::from_secs(DEFAULT_CUSTOM_TIMEOUT))
-                    .build()
-                    .expect("reqwest custom async client")
-            })
-            .clone();
-    }
-    crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .expect("reqwest async client")
+fn shared_custom_client() -> &'static reqwest::Client {
+    CUSTOM_ASYNC_CLIENT.get_or_init(|| {
+        crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
+            .build()
+            .expect("reqwest custom async client")
+    })
 }
 
 /// Map a request error. A refused post-quantum handshake is `Fatal`: it repeats for every case.
@@ -187,7 +176,7 @@ pub async fn generate_case_output(
             .strip_prefix("ollama/")
             .or_else(|| model.strip_prefix("custom/"))
             .filter(|s| !s.is_empty());
-        return call_custom_endpoint(endpoint, model_name, case, config.timeout_secs, max_tokens)
+        return generate_custom_model(endpoint, model_name, case, config.timeout_secs, max_tokens)
             .await;
     }
 
@@ -211,106 +200,41 @@ pub async fn generate_case_output(
     }
 }
 
-pub async fn call_custom_endpoint(
+async fn generate_custom_model(
     endpoint: &str,
     model_name: Option<&str>,
     case: &Case,
     timeout_secs: u64,
     max_tokens: Option<u32>,
 ) -> Result<GenerationResult, GeneratorError> {
-    // Ollama's /api/generate takes a single prompt string; everything else gets messages.
-    let is_ollama = endpoint.contains("/api/generate") || endpoint.contains("/api/chat");
-
-    let body = if endpoint.contains("/api/generate") {
-        let system = resolve_system_prompt(case);
-        let user = build_user_prompt(case);
-        let prompt = if system.is_empty() {
-            user
-        } else {
-            format!("{system}\n\n{user}")
-        };
-        let mut b = serde_json::json!({
-            "prompt": prompt,
-            "stream": false,
-            "think": false,
-            "keep_alive": "10m",
-        });
-        if let Some(m) = model_name {
-            b["model"] = serde_json::json!(m);
-        }
-        if let Some(n) = max_tokens {
-            b["options"] = serde_json::json!({"num_predict": n});
-        }
-        b
-    } else {
-        let messages: Vec<serde_json::Value> = case
-            .input
-            .messages
-            .iter()
-            .map(|m| {
-                let role = match m.role {
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                    Role::System => "system",
-                    Role::Tool => "tool",
-                };
-                serde_json::json!({"role": role, "content": m.content})
-            })
-            .collect();
-        let mut b = serde_json::json!({"messages": messages});
-        if is_ollama {
-            b["keep_alive"] = serde_json::json!("10m");
-        }
-        if let Some(m) = model_name {
-            b["model"] = serde_json::json!(m);
-        }
-        if let Some(n) = max_tokens {
-            b["max_tokens"] = serde_json::json!(n);
-        }
-        b
-    };
-
-    let client = shared_custom_client(timeout_secs);
-    let response = client
-        .post(endpoint)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            if let Some(hint) = crate::core::tls::pq_failure_hint(&e) {
-                return GeneratorError::Fatal(format!("custom endpoint request failed: {hint}"));
-            }
-            let msg = if e.is_connect() {
-                format!("custom endpoint request failed: {e}. Ensure the model server at {endpoint} is running and reachable.")
-            } else if e.is_timeout() {
-                format!("custom endpoint request failed: {e}. The request timed out (timeout: {timeout_secs}s).")
+    let body = custom::request_body(
+        endpoint,
+        model_name,
+        max_tokens,
+        json!(case.input.messages),
+        || {
+            let system = resolve_system_prompt(case);
+            let user = build_user_prompt(case);
+            if system.is_empty() {
+                user
             } else {
-                format!("custom endpoint request failed: {e}")
-            };
-            GeneratorError::Transient(msg)
-        })?;
-    let status = response.status();
-    if !status.is_success() {
-        let body_text = response.text().await.unwrap_or_default();
-        return Err(GeneratorError::Transient(format!(
-            "custom endpoint returned {status}: {body_text}"
-        )));
-    }
-    let json: serde_json::Value = response.json().await.map_err(|e| {
-        GeneratorError::Transient(format!("custom endpoint response parse failed: {e}"))
+                format!("{system}\n\n{user}")
+            }
+        },
+    );
+    let output = custom::generate(
+        shared_custom_client(),
+        endpoint,
+        &body,
+        Duration::from_secs(timeout_secs),
+    )
+    .await
+    .map_err(|err| match err {
+        CustomError::TlsPolicy(message) => GeneratorError::Fatal(message),
+        CustomError::Connection(message)
+        | CustomError::Unavailable(message)
+        | CustomError::InvalidOutput(message) => GeneratorError::Transient(message),
     })?;
-    // Accept OpenAI-compat, Ollama /api/generate ("response"), or generic ("output").
-    let output = json["choices"][0]["message"]["content"]
-        .as_str()
-        .or_else(|| json["response"].as_str())
-        .or_else(|| json["output"].as_str())
-        .ok_or_else(|| {
-            GeneratorError::Transient(
-                "custom endpoint response missing 'choices[0].message.content', 'response', or 'output'"
-                    .to_string(),
-            )
-        })?
-        .to_string();
     Ok(GenerationResult {
         output,
         tokens_in: None,
@@ -1058,10 +982,10 @@ mod tests {
             severity: None,
         };
 
-        let result = call_custom_endpoint(endpoint, Some("test-model"), &case, 5, None).await;
+        let result = generate_custom_model(endpoint, Some("test-model"), &case, 5, None).await;
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
-        assert!(err_msg.contains("Ensure the model server at"));
-        assert!(err_msg.contains(endpoint));
+        assert!(err_msg.contains("check that the model server is reachable"));
+        assert!(!err_msg.contains(endpoint));
     }
 }

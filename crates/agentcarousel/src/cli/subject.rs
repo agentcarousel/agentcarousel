@@ -84,9 +84,20 @@ fn portable_path(arg: &str, cwd: Option<&Path>) -> String {
 /// Record the adapter command, with digests of every argument that names a regular file, so
 /// two runs of different agent code don't look like the same configuration.
 fn adapter_identity(adapter: &AgentAdapterConfig) -> AgentAdapterIdentity {
+    let command = match adapter {
+        AgentAdapterConfig::Http(http) => {
+            let digest = Sha256::digest(http.endpoint().as_bytes());
+            return AgentAdapterIdentity {
+                protocol: AGENT_PROTOCOL.into(),
+                command: Vec::new(),
+                files: Vec::new(),
+                endpoint_sha256: Some(format!("sha256:{}", hex_lower(digest.as_ref()))),
+            };
+        }
+        AgentAdapterConfig::Stdio { command } => command,
+    };
     let cwd = std::env::current_dir().ok();
-    let files = adapter
-        .command
+    let files = command
         .iter()
         .map(Path::new)
         .filter(|path| path.is_file())
@@ -98,12 +109,12 @@ fn adapter_identity(adapter: &AgentAdapterConfig) -> AgentAdapterIdentity {
         .collect();
     AgentAdapterIdentity {
         protocol: AGENT_PROTOCOL.to_string(),
-        command: adapter
-            .command
+        command: command
             .iter()
             .map(|arg| portable_path(&SecretScrubber.scrub_string(arg).0, cwd.as_deref()))
             .collect(),
         files,
+        endpoint_sha256: None,
     }
 }
 

@@ -57,10 +57,8 @@ async fn run_case_inner(
 
     if let (Some(adapter), GenerationMode::Live) = (config.agent.as_ref(), config.generation_mode) {
         // Agent adapter: the agent's own tool calls are the trace. Nothing is synthesized
-        // from expected.tool_sequence, and the child gets its env directly (no global
-        // Sandbox mutation).
-        // The eval path has no outer per-case timeout, so enforce it here. Dropping the
-        // future drops the child process, which is spawned with kill_on_drop.
+        // from expected.tool_sequence. This deadline covers the entire adapter exchange.
+        // Dropping the future cancels HTTP I/O or kills the subprocess.
         let limit =
             std::time::Duration::from_secs(case.timeout_secs.unwrap_or(config.timeout_secs));
         let outcome = match tokio::time::timeout(
@@ -72,6 +70,7 @@ async fn run_case_inner(
             Ok(outcome) => outcome,
             Err(_) => return timeout_result(case.id, input, case.tags),
         };
+        trace.redacted = outcome.redacted;
         trace.steps = outcome.steps;
         trace.final_output = outcome.final_output;
         metrics.tool_calls = outcome.tool_calls;
