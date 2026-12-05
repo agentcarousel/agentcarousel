@@ -531,6 +531,7 @@ fn assertion_json(rs: &agentcarousel_core::RubricScore, evaluator: &str, passed:
         ("golden", "golden") => "golden_diff",
         (_, "process") => "process",
         ("rules", "deterministic") => "x-rule-set",
+        ("forbidden_tools", "deterministic") => "x-forbidden-tools",
         _ => "rubric",
     };
     let outcome = if rs.needs_human_review() {

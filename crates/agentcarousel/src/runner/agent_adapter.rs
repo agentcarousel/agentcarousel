@@ -153,6 +153,10 @@ pub(super) struct ProtocolState<'a> {
     pub outcome: AdapterOutcome,
     mock_engine: &'a MockEngine,
     mock_strict: bool,
+    /// The case's `expected.forbidden_tools`. A mock miss for one of these never aborts the
+    /// case, even under `mock_strict`: the case runs on so the rules check can fail it as a
+    /// critical forbidden-tool call rather than as a missing mock.
+    forbidden_tools: &'a [String],
     model: Option<ReportedModel>,
     seen_first: bool,
     started: Instant,
@@ -161,12 +165,17 @@ pub(super) struct ProtocolState<'a> {
 }
 
 impl<'a> ProtocolState<'a> {
-    pub fn new(mock_engine: &'a MockEngine, mock_strict: bool) -> Self {
+    pub fn new(
+        mock_engine: &'a MockEngine,
+        mock_strict: bool,
+        forbidden_tools: &'a [String],
+    ) -> Self {
         let started = Instant::now();
         Self {
             outcome: AdapterOutcome::default(),
             mock_engine,
             mock_strict,
+            forbidden_tools,
             model: None,
             seen_first: false,
             started,
@@ -220,7 +229,7 @@ impl<'a> ProtocolState<'a> {
                     Some(response) => (Some(response), None),
                     None => {
                         let miss = self.mock_engine.describe_miss(&name, &args);
-                        if self.mock_strict {
+                        if self.mock_strict && !self.forbidden_tools.contains(&name) {
                             return Err(miss);
                         }
                         (None, Some(miss))
@@ -288,7 +297,8 @@ pub async fn run_agent_case(
     adapter: &AgentAdapterConfig,
     mock_strict: bool,
 ) -> AdapterOutcome {
-    let state = ProtocolState::new(mock_engine, mock_strict);
+    let forbidden_tools = case.expected.forbidden_tools.as_deref().unwrap_or_default();
+    let state = ProtocolState::new(mock_engine, mock_strict, forbidden_tools);
     match adapter {
         AgentAdapterConfig::Stdio { command } => run_stdio(case, command, state).await,
         AgentAdapterConfig::Http(http) => http.run_case(case, state).await,

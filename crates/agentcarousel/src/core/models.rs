@@ -164,13 +164,19 @@ pub struct CaseDefaults {
 
 /// Executable example: input messages, expected tool/output assertions, tags, and timeouts.
 impl Case {
-    /// True when any rubric item is marked critical, or the case's severity is `P0`.
+    /// True when any rubric item is marked critical, the case's severity is `P0`, or the case
+    /// forbids any tool.
     ///
     /// `severity: P0` is the suite author designating the case critical, so P0
-    /// failures count as critical failures in evidence. (`promote` gates on
-    /// critical rubric items only.)
+    /// failures count as critical failures in evidence. A call to a forbidden tool is a
+    /// critical failure too. (`promote` gates on critical rubric items only.)
     pub fn is_critical(&self) -> bool {
         self.severity == Some(Severity::P0)
+            || self
+                .expected
+                .forbidden_tools
+                .as_ref()
+                .is_some_and(|tools| !tools.is_empty())
             || self
                 .expected
                 .rubric
@@ -260,6 +266,10 @@ pub enum Role {
 pub struct Expected {
     #[serde(default)]
     pub tool_sequence: Option<Vec<ToolCallExpectation>>,
+    /// Tool names the agent must never call. Checked against tool calls the agent was observed
+    /// making; a call to any of them fails the case as a critical failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbidden_tools: Option<Vec<String>>,
     pub output: Option<Vec<OutputAssertion>>,
     pub rubric: Option<Vec<RubricItem>>,
 }

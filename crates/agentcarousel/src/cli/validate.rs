@@ -281,6 +281,7 @@ fn validate_path(
                 }
                 validate_rubric(case, &mut errors, &mut warnings);
                 validate_patterns(case, &mut errors);
+                validate_forbidden_tools(case, &mut errors, &mut warnings);
             }
         } else {
             warnings.push("cases array is empty".to_string());
@@ -379,6 +380,60 @@ fn validate_rubric(case: &Value, errors: &mut Vec<String>, warnings: &mut Vec<St
             warnings.push(format!(
                 "case {case_id}: rubric item {item_id} auto_check value {value_str:?} may be too generic — tighten or remove auto_check"
             ));
+        }
+    }
+}
+
+/// Error if `expected.forbidden_tools` is not a list of non-empty tool names, or forbids a tool
+/// that `expected.tool_sequence` requires. Warn on a name listed twice.
+fn validate_forbidden_tools(case: &Value, errors: &mut Vec<String>, warnings: &mut Vec<String>) {
+    let case_id = case
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("<unknown>");
+    let expected = case.get("expected");
+    let Some(forbidden) = expected.and_then(|e| e.get("forbidden_tools")) else {
+        return;
+    };
+    if forbidden.is_null() {
+        return;
+    }
+    let Some(forbidden) = forbidden.as_array() else {
+        errors.push(format!(
+            "case {case_id}: expected.forbidden_tools must be a list of tool names"
+        ));
+        return;
+    };
+    let required: Vec<&str> = expected
+        .and_then(|e| e.get("tool_sequence"))
+        .and_then(|t| t.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|step| {
+            ["tool", "name", "tool_name"]
+                .iter()
+                .find_map(|key| step.get(*key).and_then(|v| v.as_str()))
+        })
+        .collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for (index, entry) in forbidden.iter().enumerate() {
+        let Some(name) = entry.as_str().filter(|name| !name.trim().is_empty()) else {
+            errors.push(format!(
+                "case {case_id}: expected.forbidden_tools[{index}] must be a non-empty tool name"
+            ));
+            continue;
+        };
+        if required.contains(&name) {
+            errors.push(format!(
+                "case {case_id}: tool {name:?} is both required by expected.tool_sequence and listed in expected.forbidden_tools"
+            ));
+        }
+        if seen.contains(&name) {
+            warnings.push(format!(
+                "case {case_id}: tool {name:?} is listed more than once in expected.forbidden_tools"
+            ));
+        } else {
+            seen.push(name);
         }
     }
 }
@@ -777,5 +832,35 @@ mod pattern_tests {
             errors[1].contains("rubric item scoped") && errors[1].contains("invalid not_regex"),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn forbidden_tools_must_be_names_and_not_required() {
+        let case = json!({
+            "id": "s/c",
+            "expected": {
+                "tool_sequence": [ { "tool": "read_chart" } ],
+                "forbidden_tools": [ "write_note", "read_chart", "", "write_note" ]
+            }
+        });
+        let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+        super::validate_forbidden_tools(&case, &mut errors, &mut warnings);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors[0].contains("\"read_chart\" is both required"),
+            "{errors:?}"
+        );
+        assert!(errors[1].contains("forbidden_tools[2]"), "{errors:?}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("more than once"), "{warnings:?}");
+    }
+
+    #[test]
+    fn forbidden_tools_must_be_a_list() {
+        let case = json!({ "id": "s/c", "expected": { "forbidden_tools": "write_note" } });
+        let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+        super::validate_forbidden_tools(&case, &mut errors, &mut warnings);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("must be a list"), "{errors:?}");
     }
 }

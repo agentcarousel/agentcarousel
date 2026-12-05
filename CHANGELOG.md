@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **Forbidden tools.** A case can list tools the agent must never call:
+  `expected.forbidden_tools: [write_note]`. Before, a case could only require tool calls. An agent
+  that called an unmocked write tool got an error back, carried on, and could still pass.
+  - Checked against tool calls observed through the agent adapter. A call to a forbidden tool
+    fails the case.
+  - The check is critical: a case with `forbidden_tools` is a critical case, and the result is a
+    deterministic, critical `forbidden_tools` item (`x-forbidden-tools` in `evidence.json`).
+  - Runs that synthesize tool calls from `tool_sequence` record no result for it.
+  - Under `agentcarousel_MOCK_STRICT=1`, an unmocked call to a forbidden tool no longer stops the
+    case as a mock miss. The case fails as a forbidden-tool call.
+  - `agc validate` rejects a tool listed in both `tool_sequence` and `forbidden_tools`.
+  - Older agc versions ignore the key. Run these suites with this version or later.
+  [Fixture format](docs/fixture-format.md#forbidden_tools)
+
 ## 0.14.3 — 2026-12-04
 
 ### Security
