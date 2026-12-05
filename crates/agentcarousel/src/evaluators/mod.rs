@@ -16,6 +16,7 @@ pub use golden::{
 pub use judge::{JudgeEvaluator, JUDGE_TEMPERATURE};
 pub use process::ProcessEvaluator;
 pub use rules::{
-    evaluate_case, failed_rules, gate_on_rules, RuleEvaluation, RulesEvaluator, RULES_RUBRIC_ID,
+    evaluate_case, failed_rules, forbidden_tools_score, gate_on_rules, RuleEvaluation,
+    RulesEvaluator, FORBIDDEN_TOOLS_RUBRIC_ID, RULES_RUBRIC_ID,
 };
 pub use trait_def::{Evaluator, EvaluatorError, EvaluatorKind};

@@ -133,6 +133,7 @@ mod tests {
             },
             expected: Expected {
                 tool_sequence: None,
+                forbidden_tools: None,
                 output: None,
                 rubric: None,
             },

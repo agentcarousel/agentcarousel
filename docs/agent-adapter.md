@@ -2,7 +2,7 @@
 
 By default `agc eval --execution-mode live` sends a case's messages and the skill's `prompt.md` to a model API and scores the reply. That tests a prompt on a model. The agent adapter tests the agent itself: agc sends the case to a subprocess or HTTP endpoint and records the tool calls the agent makes.
 
-Tool calls captured this way are `observed` in the run trace and in `evidence.json`. `expected.tool_sequence` is then checked against what the agent did, not against the fixture's own expectation, and the evidence carries no `tool_calls_not_observed` limitation.
+Tool calls captured this way are `observed` in the run trace and in `evidence.json`. `expected.tool_sequence` is then checked against what the agent did, not against the fixture's own expectation, and the evidence carries no `tool_calls_not_observed` limitation. [`expected.forbidden_tools`](fixture-format.md#forbidden_tools) is checked against these calls too: an agent that calls a forbidden tool fails the case as a critical failure.
 
 ## Running it
 
@@ -13,7 +13,7 @@ agc eval fixtures/my-agent/ --execution-mode live --agent-cmd "python agent.py"
 - `--agent-cmd` takes a shell-quoted string. It is the only way to name the agent: no config file, fixture or bundle can, so agc only ever runs a command you typed. To avoid retyping it, put the command in a Makefile or script.
 - Both transports require `--execution-mode live`. Select one with `--agent-cmd` or `--agent-url`.
 - agc answers every tool call from the mocks directory (`mocks/*.json`, matched on tool name and `args_match`). agc supplies mock results through the protocol. Run a trusted adapter that routes its tool calls through that protocol. The evidence records this with an `x-tool_results_mocked` limitation.
-- When no mock matches a call, agc returns an error `tool_result` to the agent and the case continues. An agent that calls the wrong tool or passes the wrong arguments should get a chance to recover. With `agentcarousel_MOCK_STRICT=1`, a miss fails the case as an error instead.
+- When no mock matches a call, agc returns an error `tool_result` to the agent and the case continues. An agent that calls the wrong tool or passes the wrong arguments should get a chance to recover. With `agentcarousel_MOCK_STRICT=1`, a miss fails the case as an error instead. A miss on a tool the case lists in `forbidden_tools` is the exception: the agent still gets the error and the case continues, so it fails as a forbidden-tool call rather than as a missing mock.
 
 A suite from someone else isn't automatically safe to run. A case's `process` evaluator (`evaluator_config.process_cmd`) runs an executable shipped with the suite, so review suites before you run them.
 
@@ -159,6 +159,7 @@ Use the [Quickstart fixture and Python adapter recipe](getting-started.md#run-yo
   - Code that the entry file imports isn't covered by the digest. Pin it with `source_revision`, the git SHA, which is recorded automatically in a git checkout.
 - `subject.configuration.system_prompt` is left out, because agc didn't send `prompt.md`, and `disclosure.system_prompt` is `not_applicable`.
 - `cases[].trace_sources.tool_calls` is `observed` for cases where the agent made tool calls, and `none` for cases where it made none.
+- A case with `forbidden_tools` is critical. Its `forbidden_tools` assertion has kind `x-forbidden-tools`, is `deterministic` and `critical`, and fails when the agent called a forbidden tool.
 
 ## Not in version 1
 

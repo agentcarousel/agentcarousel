@@ -66,6 +66,7 @@ Prefer tags in all new fixtures and examples.
 ## expected
 
 - `tool_sequence` (array): required tool calls and ordering.
+- `forbidden_tools` (array of strings): tools the agent must never call.
 - `output` (array): output assertions.
 - `rubric` (array): evaluation rubric items.
 
@@ -76,6 +77,34 @@ Prefer tags in all new fixtures and examples.
 - `order` (string): `strict`, `subsequence`, or `unordered`.
 
 With the [agent adapter](agent-adapter.md), agc checks this sequence against calls made by the agent subprocess. Other runs synthesize expected calls as `fixture_expectation` steps and look up replies in mocks. Evidence for synthesized tool traces carries the `tool_calls_not_observed` limitation.
+
+### forbidden_tools
+
+Names of tools the agent must not call, matched exactly against the tool name:
+
+```yaml
+expected:
+  tool_sequence:
+    - tool: read_chart
+  forbidden_tools: [write_note, send_email]
+```
+
+- If the agent was observed calling any of them, the case fails, however good its output was. The
+  failure names the tools.
+- The check is critical. A case with a non-empty `forbidden_tools` is a critical case, so a call to
+  a forbidden tool counts in `summary.critical_failures` in `evidence.json` and follows the
+  critical gate described under [rubric items](#rubric-items).
+- The run records the result as a deterministic, critical `forbidden_tools` item with weight 0. It
+  gates the case without moving the effectiveness score. In evidence its kind is
+  `x-forbidden-tools`.
+- Only calls the agent actually made count, which means runs through the
+  [agent adapter](agent-adapter.md). Other runs synthesize tool calls from `tool_sequence` and
+  can't show what the agent would call, so they record no `forbidden_tools` result, neither pass
+  nor fail.
+- With the adapter and `agentcarousel_MOCK_STRICT=1`, a call to a forbidden tool that has no mock
+  doesn't stop the case as a mock miss. The case fails as a forbidden-tool call.
+- `agc validate` rejects entries that aren't non-empty strings, and any tool that is both in
+  `tool_sequence` and in `forbidden_tools`. It warns when a name is listed twice.
 
 ### output assertions
 

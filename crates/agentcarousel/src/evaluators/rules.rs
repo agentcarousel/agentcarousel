@@ -1,6 +1,6 @@
 use agentcarousel_core::{
     Case, CaseResult, EvalScores, ExecutionTrace, RubricScore, ScoreSource, StepKind, ToolOrder,
-    NEEDS_HUMAN_REVIEW_RATIONALE,
+    TraceSource, NEEDS_HUMAN_REVIEW_RATIONALE,
 };
 use serde_json::Value;
 
@@ -25,6 +25,12 @@ pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
         }
     }
 
+    failures.extend(
+        forbidden_calls(case, trace)
+            .into_iter()
+            .map(|tool| format!("forbidden tool called: {tool}")),
+    );
+
     if let Some(assertions) = case.expected.output.as_ref() {
         for assertion in assertions {
             if let Err(error) = check_output(assertion, trace) {
@@ -42,20 +48,28 @@ pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
 /// Rubric id of the rule-set result: output assertions plus tool-sequence checks.
 pub const RULES_RUBRIC_ID: &str = "rules";
 
-/// Apply a case's output assertions and tool-sequence checks to scores from the judge, golden
-/// or process evaluator. They are necessary conditions under every evaluator: a failure fails
+/// Rubric id of the forbidden-tools result: whether the agent called any tool the case forbids.
+pub const FORBIDDEN_TOOLS_RUBRIC_ID: &str = "forbidden_tools";
+
+/// Apply a case's output assertions, tool-sequence and forbidden-tool checks to scores from the
+/// judge, golden or process evaluator. They are necessary conditions under every evaluator: a failure fails
 /// the case (effectiveness 0, not passed) whatever the other evaluator scored.
 ///
 /// The result is recorded as a deterministic `rules` item with weight 0, so it gates the case
 /// without moving its effectiveness score. A passing result is recorded only when the case has
 /// output assertions: tool-sequence checks alone run against steps the runner synthesized from
 /// the fixture, and recording them as a pass would claim a check that checked nothing.
+///
+/// A case with `forbidden_tools` also gets a critical `forbidden_tools` item; see
+/// [`forbidden_tools_score`].
 pub fn gate_on_rules(case: &Case, trace: &ExecutionTrace, mut scores: EvalScores) -> EvalScores {
     let evaluation = evaluate_case(case, trace);
-    if evaluation.passed && !has_output_assertions(case) {
-        return scores;
+    if !evaluation.passed || has_output_assertions(case) {
+        scores.rubric_scores.push(rule_score(&evaluation, 0.0));
     }
-    scores.rubric_scores.push(rule_score(&evaluation, 0.0));
+    scores
+        .rubric_scores
+        .extend(forbidden_tools_score(case, trace));
     if !evaluation.passed {
         scores.effectiveness_score = 0.0;
         scores.passed = false;
@@ -130,6 +144,7 @@ impl Evaluator for RulesEvaluator {
         } else if has_output_assertions(case) {
             rubric_scores.push(rule_score(&evaluation, 0.0));
         }
+        rubric_scores.extend(forbidden_tools_score(case, &result.trace));
 
         Ok(EvalScores {
             evaluator: self.id().to_string(),
@@ -141,6 +156,75 @@ impl Evaluator for RulesEvaluator {
             judge_tokens_out: None,
         })
     }
+}
+
+/// The forbidden tools the agent was observed calling, each once, in call order.
+///
+/// Only `observed` tool-call steps count. Steps synthesized from `expected.tool_sequence` show
+/// nothing about what the agent would call.
+fn forbidden_calls<'a>(case: &Case, trace: &'a ExecutionTrace) -> Vec<&'a str> {
+    let Some(forbidden) = case.expected.forbidden_tools.as_ref() else {
+        return Vec::new();
+    };
+    let mut called: Vec<&str> = Vec::new();
+    for step in &trace.steps {
+        if step.kind != StepKind::ToolCall || step.source != Some(TraceSource::Observed) {
+            continue;
+        }
+        let Some(tool) = step.tool.as_deref() else {
+            continue;
+        };
+        if forbidden.iter().any(|name| name == tool) && !called.contains(&tool) {
+            called.push(tool);
+        }
+    }
+    called
+}
+
+/// True when the trace records what the agent itself did with tools: it went through the agent
+/// adapter (whose final step carries the `adapter` protocol) or holds an observed tool call.
+/// Synthesized and plain-generator traces cannot show that a tool was not called.
+fn tool_calls_observable(trace: &ExecutionTrace) -> bool {
+    trace.steps.iter().any(|step| {
+        step.source == Some(TraceSource::Observed)
+            && (step.kind == StepKind::ToolCall
+                || step
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.get("adapter").is_some_and(Value::is_string)))
+    })
+}
+
+/// The critical, deterministic `forbidden_tools` item for a case that forbids tools.
+///
+/// A failure is recorded whenever the agent was observed calling a forbidden tool. A pass is
+/// recorded only when the agent's tool use was observed; otherwise there is no item, since a pass
+/// would claim a check that checked nothing. Weight 0: the item gates the case through the rule
+/// set and marks the failure critical, without moving the effectiveness score.
+pub fn forbidden_tools_score(case: &Case, trace: &ExecutionTrace) -> Option<RubricScore> {
+    if case
+        .expected
+        .forbidden_tools
+        .as_ref()
+        .is_none_or(|tools| tools.is_empty())
+    {
+        return None;
+    }
+    let called = forbidden_calls(case, trace);
+    if called.is_empty() && !tool_calls_observable(trace) {
+        return None;
+    }
+    Some(RubricScore {
+        rubric_id: FORBIDDEN_TOOLS_RUBRIC_ID.to_string(),
+        score: if called.is_empty() { 1.0 } else { 0.0 },
+        weight: 0.0,
+        rationale: (!called.is_empty())
+            .then(|| format!("agent called forbidden tool(s): {}", called.join(", "))),
+        source: Some(ScoreSource::Deterministic),
+        critical: true,
+        judge_score: None,
+        auto_check_passed: None,
+    })
 }
 
 fn check_tool_sequence(
@@ -441,5 +525,139 @@ mod gate_tests {
         assert_eq!(exact.source, Some(ScoreSource::Deterministic));
         assert_eq!(exact.score, 0.0);
         assert!(!scores.passed);
+    }
+
+    const FORBIDS_WRITE: &str = "  forbidden_tools: [write_note]\n";
+
+    fn tool_call(tool: &str, source: TraceSource) -> agentcarousel_core::TraceStep {
+        agentcarousel_core::TraceStep {
+            index: 0,
+            kind: StepKind::ToolCall,
+            tool: Some(tool.to_string()),
+            args: Some(serde_json::json!({})),
+            result: None,
+            latency_ms: 0,
+            tokens_in: None,
+            tokens_out: None,
+            source: Some(source),
+        }
+    }
+
+    /// The final step the agent adapter records.
+    fn adapter_final() -> agentcarousel_core::TraceStep {
+        agentcarousel_core::TraceStep {
+            index: 0,
+            kind: StepKind::LlmCall,
+            tool: None,
+            args: None,
+            result: Some(
+                serde_json::json!({ "provider": "unknown", "model": "unknown", "adapter": "agc-agent/1" }),
+            ),
+            latency_ms: 0,
+            tokens_in: None,
+            tokens_out: None,
+            source: Some(TraceSource::Observed),
+        }
+    }
+
+    fn trace_with(steps: Vec<agentcarousel_core::TraceStep>) -> ExecutionTrace {
+        ExecutionTrace {
+            steps,
+            final_output: Some("Summary written.".to_string()),
+            redacted: false,
+        }
+    }
+
+    fn forbidden_item(scores: &EvalScores) -> Option<&RubricScore> {
+        scores
+            .rubric_scores
+            .iter()
+            .find(|rs| rs.rubric_id == FORBIDDEN_TOOLS_RUBRIC_ID)
+    }
+
+    #[test]
+    fn an_observed_forbidden_call_fails_the_case_critically() {
+        let trace = trace_with(vec![
+            tool_call("read_chart", TraceSource::Observed),
+            tool_call("write_note", TraceSource::Observed),
+            tool_call("write_note", TraceSource::Observed),
+            adapter_final(),
+        ]);
+        let scores = gate_on_rules(&case(FORBIDS_WRITE), &trace, judge_pass());
+
+        assert!(!scores.passed);
+        assert_eq!(scores.effectiveness_score, 0.0);
+        let item = forbidden_item(&scores).expect("forbidden_tools item");
+        assert_eq!((item.score, item.weight, item.critical), (0.0, 0.0, true));
+        assert_eq!(item.source, Some(ScoreSource::Deterministic));
+        assert_eq!(
+            item.rationale.as_deref(),
+            Some("agent called forbidden tool(s): write_note")
+        );
+        assert!(failed_rules(&scores)
+            .unwrap()
+            .contains("forbidden tool called: write_note"));
+    }
+
+    #[test]
+    fn the_rules_evaluator_records_the_same_critical_failure() {
+        let mut result = case_result("Summary written.");
+        result.trace = trace_with(vec![tool_call("write_note", TraceSource::Observed)]);
+        let scores = RulesEvaluator
+            .evaluate(&case(FORBIDS_WRITE), &result)
+            .expect("evaluates");
+        assert!(!scores.passed);
+        assert_eq!(scores.effectiveness_score, 0.0);
+        let item = forbidden_item(&scores).expect("forbidden_tools item");
+        assert!(item.critical && item.score == 0.0);
+    }
+
+    #[test]
+    fn an_adapter_run_without_forbidden_calls_records_a_pass() {
+        let trace = trace_with(vec![
+            tool_call("read_chart", TraceSource::Observed),
+            adapter_final(),
+        ]);
+        let scores = gate_on_rules(&case(FORBIDS_WRITE), &trace, judge_pass());
+        assert!(scores.passed);
+        assert_eq!(scores.effectiveness_score, 1.0);
+        let item = forbidden_item(&scores).expect("forbidden_tools item");
+        assert_eq!((item.score, item.critical), (1.0, true));
+
+        // An adapter run with no tool calls at all is still an observed absence.
+        let scores = gate_on_rules(
+            &case(FORBIDS_WRITE),
+            &trace_with(vec![adapter_final()]),
+            judge_pass(),
+        );
+        assert_eq!(forbidden_item(&scores).map(|rs| rs.score), Some(1.0));
+    }
+
+    #[test]
+    fn synthesized_tool_calls_neither_pass_nor_fail_the_check() {
+        let trace = trace_with(vec![tool_call(
+            "write_note",
+            TraceSource::FixtureExpectation,
+        )]);
+        let scores = gate_on_rules(&case(FORBIDS_WRITE), &trace, judge_pass());
+        assert!(scores.passed);
+        assert!(forbidden_item(&scores).is_none());
+
+        // A plain live-generator run never calls tools: nothing observed, nothing recorded.
+        let mut generated = adapter_final();
+        generated.result = Some(serde_json::json!({ "provider": "openai", "model": "m" }));
+        let scores = gate_on_rules(
+            &case(FORBIDS_WRITE),
+            &trace_with(vec![generated]),
+            judge_pass(),
+        );
+        assert!(forbidden_item(&scores).is_none());
+    }
+
+    #[test]
+    fn forbidding_a_tool_makes_the_case_critical() {
+        assert!(case(FORBIDS_WRITE).is_critical());
+        assert!(!case("  forbidden_tools: []\n").is_critical());
+        assert!(!case(ESCALATION).is_critical());
     }
 }
