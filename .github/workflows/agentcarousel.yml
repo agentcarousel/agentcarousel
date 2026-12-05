@@ -76,6 +76,9 @@ jobs:
     name: Test and fixture checks
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
+    env:
+      OSCAL_CLI_VERSION: "3.2.0"
+      OSCAL_CLI_SHA256: e001b353ee245da6f4ff0ad930c4dfaa88083c63243ca004bd5f5bcef44e8ec8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,19 +146,27 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Cache the OSCAL CLI archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/oscal-cli.zip
+          key: oscal-cli-${{ env.OSCAL_CLI_VERSION }}-${{ env.OSCAL_CLI_SHA256 }}
       - name: OSCAL Assessment Results pass oscal-cli constraint validation
         # JSON Schema checks structure only. oscal-cli also enforces the OSCAL model's
         # constraints (allowed prop names, references, allowed values). oscal-cli 3.2.0
         # bundles the OSCAL 1.2.1 model; 1.2.2 and 1.2.3 change no Assessment Results
         # constraints. See .github/oscal/README.md for the stub assessment plan.
-        env:
-          OSCAL_CLI_VERSION: "3.2.0"
-          OSCAL_CLI_SHA256: e001b353ee245da6f4ff0ad930c4dfaa88083c63243ca004bd5f5bcef44e8ec8
         run: |
-          url="https://repo1.maven.org/maven2/dev/metaschema/oscal/oscal-cli-enhanced/${OSCAL_CLI_VERSION}/oscal-cli-enhanced-${OSCAL_CLI_VERSION}-oscal-cli.zip"
-          curl -fsSL -o oscal-cli.zip "$url"
-          echo "${OSCAL_CLI_SHA256}  oscal-cli.zip" | sha256sum -c -
-          unzip -q oscal-cli.zip -d oscal-cli
+          archive="$RUNNER_TEMP/oscal-cli.zip"
+          if [[ ! -f "$archive" ]]; then
+            artifact="dev/metaschema/oscal/oscal-cli-enhanced/${OSCAL_CLI_VERSION}/oscal-cli-enhanced-${OSCAL_CLI_VERSION}-oscal-cli.zip"
+            # Prefer the mirror to reduce downloads from Maven Central on shared runners.
+            if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "$archive" "https://maven-central.storage-download.googleapis.com/maven2/$artifact"; then
+              curl -fsSL --connect-timeout 10 --max-time 60 -o "$archive" "https://repo1.maven.org/maven2/$artifact"
+            fi
+          fi
+          printf '%s  %s\n' "$OSCAL_CLI_SHA256" "$archive" | sha256sum -c -
+          unzip -q "$archive" -d oscal-cli
           status=0
           for f in oscal-check/ar-*.json; do
             echo "::group::oscal-cli validate $f"
