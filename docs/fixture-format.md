@@ -94,6 +94,9 @@ expected:
 - The check is critical. A case with a non-empty `forbidden_tools` is a critical case, so a call to
   a forbidden tool counts in `summary.critical_failures` in `evidence.json` and follows the
   critical gate described under [rubric items](#rubric-items).
+  This makes the whole case critical: any failure of it counts as a critical failure, in every
+  run mode, including a failed output assertion or a mock run where the forbidden-tool check
+  didn't run.
 - The run records the result as a deterministic, critical `forbidden_tools` item with weight 0. It
   gates the case without moving the effectiveness score. In evidence its kind is
   `x-forbidden-tools`.
