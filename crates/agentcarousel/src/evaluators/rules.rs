@@ -51,30 +51,36 @@ pub const RULES_RUBRIC_ID: &str = "rules";
 /// output assertions: tool-sequence checks alone run against steps the runner synthesized from
 /// the fixture, and recording them as a pass would claim a check that checked nothing.
 pub fn gate_on_rules(case: &Case, trace: &ExecutionTrace, mut scores: EvalScores) -> EvalScores {
-    let has_output_assertions = case
-        .expected
-        .output
-        .as_ref()
-        .is_some_and(|assertions| !assertions.is_empty());
     let evaluation = evaluate_case(case, trace);
-    if evaluation.passed && !has_output_assertions {
+    if evaluation.passed && !has_output_assertions(case) {
         return scores;
     }
-    scores.rubric_scores.push(RubricScore {
-        rubric_id: RULES_RUBRIC_ID.to_string(),
-        score: if evaluation.passed { 1.0 } else { 0.0 },
-        weight: 0.0,
-        rationale: (!evaluation.passed).then(|| evaluation.failures.join("; ")),
-        source: Some(ScoreSource::Deterministic),
-        critical: false,
-        judge_score: None,
-        auto_check_passed: None,
-    });
+    scores.rubric_scores.push(rule_score(&evaluation, 0.0));
     if !evaluation.passed {
         scores.effectiveness_score = 0.0;
         scores.passed = false;
     }
     scores
+}
+
+fn has_output_assertions(case: &Case) -> bool {
+    case.expected
+        .output
+        .as_ref()
+        .is_some_and(|assertions| !assertions.is_empty())
+}
+
+fn rule_score(evaluation: &RuleEvaluation, weight: f32) -> RubricScore {
+    RubricScore {
+        rubric_id: RULES_RUBRIC_ID.to_string(),
+        score: if evaluation.passed { 1.0 } else { 0.0 },
+        weight,
+        rationale: (!evaluation.passed).then(|| evaluation.failures.join("; ")),
+        source: Some(ScoreSource::Deterministic),
+        critical: false,
+        judge_score: None,
+        auto_check_passed: None,
+    }
 }
 
 /// The failures of a failed rule set in these scores, if any.
@@ -103,19 +109,6 @@ impl Evaluator for RulesEvaluator {
         let evaluation = evaluate_case(case, &result.trace);
         let mut rubric_scores = score_rubric(case, &result.trace);
 
-        if !evaluation.passed {
-            rubric_scores.push(RubricScore {
-                rubric_id: RULES_RUBRIC_ID.to_string(),
-                score: 0.0,
-                weight: 1.0,
-                rationale: Some(evaluation.failures.join("; ")),
-                source: Some(ScoreSource::Deterministic),
-                critical: false,
-                judge_score: None,
-                auto_check_passed: None,
-            });
-        }
-
         let effectiveness_score = if !evaluation.passed {
             0.0
         } else if rubric_scores.is_empty() {
@@ -131,6 +124,12 @@ impl Evaluator for RulesEvaluator {
                 .iter()
                 .filter(|score| !score.needs_human_review())
                 .all(|score| score.score >= 1.0);
+
+        if !evaluation.passed {
+            rubric_scores.push(rule_score(&evaluation, 1.0));
+        } else if has_output_assertions(case) {
+            rubric_scores.push(rule_score(&evaluation, 0.0));
+        }
 
         Ok(EvalScores {
             evaluator: self.id().to_string(),

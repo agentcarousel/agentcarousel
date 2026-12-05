@@ -21,6 +21,19 @@ fn main() {
     }
     let tests: &[(&str, fn())] = &[
         (
+            "http_turns_run_rules_and_scrub_credentials",
+            http_turns_run_rules_and_scrub_credentials,
+        ),
+        (
+            "http_response_errors_are_sanitized",
+            http_response_errors_are_sanitized,
+        ),
+        (
+            "http_destination_policy_blocks_redirects",
+            http_destination_policy_blocks_redirects,
+        ),
+        ("http_timeout_does_not_retry", http_timeout_does_not_retry),
+        (
             "observed_tool_calls_drive_tool_sequence",
             observed_tool_calls_drive_tool_sequence,
         ),
@@ -625,4 +638,240 @@ fn timeout_kills_the_agents_children() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert!(!alive, "grandchild {pid} outlived the timed-out case");
+}
+
+const HTTP_CASE: &str = "adapter-demo/looks-up-patient";
+const HTTP_TOKEN: &str = "synthetic-adapter-token.7";
+
+fn http_eval_command(ws: &Workspace, url: &str) -> Command {
+    let mut cmd = ws.agc();
+    cmd.env("AGC_TEST_HTTP_TOKEN", HTTP_TOKEN).args([
+        "eval",
+        "fixtures/adapter-demo/cases.yaml",
+        "--execution-mode",
+        "live",
+        "--agent-url",
+        url,
+        "--agent-token-env",
+        "AGC_TEST_HTTP_TOKEN",
+        "--filter",
+        HTTP_CASE,
+        "--json",
+    ]);
+    cmd
+}
+
+fn http_eval(ws: &Workspace, url: &str, extra: &[&str]) -> Value {
+    let out = http_eval_command(ws, url)
+        .arg("--allow-loopback-agent-http")
+        .args(extra)
+        .output()
+        .unwrap();
+    for bytes in [&out.stdout, &out.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains(HTTP_TOKEN));
+    }
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "eval json ({err}): stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let run = &envelope["data"];
+    assert!(!run.to_string().contains(url));
+    assert!(!run.to_string().contains("AGC_TEST_HTTP_TOKEN"));
+    run.clone()
+}
+
+fn http_mock(server: &mut mockito::Server) -> mockito::Mock {
+    server
+        .mock("POST", "/agent")
+        .match_header("content-type", "application/json")
+        .match_header("authorization", format!("Bearer {HTTP_TOKEN}").as_str())
+        .with_header("content-type", "application/json")
+}
+
+fn http_turns_run_rules_and_scrub_credentials() {
+    let ws = Workspace::new();
+    let suite = CASES.replace(
+        "      messages:",
+        "      context: { locale: en-GB }\n      env_overrides: { AGC_TEST_HTTP_TOKEN: fixture-override }\n      messages:",
+    );
+    fs::write(ws.root().join("fixtures/adapter-demo/cases.yaml"), suite).unwrap();
+
+    for (reply, expected_status, expected_score) in
+        [("Ada", "passed", 1.0), ("Grace", "failed", 0.0)]
+    {
+        let mut server = mockito::Server::new();
+        let first_id = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let capture_id = first_id.clone();
+        let start = http_mock(&mut server)
+            .match_body(mockito::Matcher::Json(json!({
+                "type": "start",
+                "protocol": "agc-agent/1",
+                "case": {
+                    "id": HTTP_CASE,
+                    "messages": [{"role": "user", "content": "Who is patient p1?"}],
+                    "context": {"locale": "en-GB"}
+                }
+            })))
+            .with_body_from_request(move |req| {
+                let id = req.header("agc-invocation-id")[0].to_str().unwrap();
+                assert!(!id.is_empty());
+                *capture_id.lock().unwrap() = Some(id.to_string());
+                serde_json::to_vec(&json!([
+                    {"type":"hello", "protocol":"agc-agent/1",
+                     "model":{"provider":"fixture", "name": HTTP_TOKEN}},
+                    {"type":"tool_call", "id":"c1", "name":"lookup_patient", "args":{"id":"p1"}}
+                ]))
+                .unwrap()
+            })
+            .create();
+        let continuation = http_mock(&mut server)
+            .match_body(mockito::Matcher::Json(json!({
+                "type": "tool_result", "id": "c1", "result": {"name": "Ada"}
+            })))
+            .with_body_from_request(move |req| {
+                let id = req.header("agc-invocation-id")[0].to_str().unwrap();
+                assert_eq!(first_id.lock().unwrap().as_deref(), Some(id));
+                serde_json::to_vec(&json!([
+                    {"type":"final", "output": format!("Patient {reply} ({HTTP_TOKEN})")}
+                ]))
+                .unwrap()
+            })
+            .create();
+        let run = http_eval(&ws, &format!("{}/agent", server.url()), &[]);
+        start.assert();
+        continuation.assert();
+        let result = case(&run, HTTP_CASE);
+        assert_eq!(result["status"], expected_status, "{result}");
+        assert_eq!(
+            result["trace"]["final_output"],
+            format!("Patient {reply} ([REDACTED])")
+        );
+        assert_eq!(result["trace"]["redacted"], true);
+        assert_eq!(result["trace"]["steps"][0]["source"], "observed");
+        assert_eq!(result["trace"]["steps"][1]["source"], "mock");
+        assert_eq!(result["trace"]["steps"][2]["result"]["model"], "[REDACTED]");
+        assert_eq!(
+            result["eval_scores"]["rubric_scores"][0]["rubric_id"],
+            "rules"
+        );
+        assert_eq!(
+            result["eval_scores"]["rubric_scores"][0]["score"],
+            expected_score
+        );
+        if expected_status == "failed" {
+            assert!(result["eval_scores"]["rubric_scores"][0]["rationale"]
+                .as_str()
+                .unwrap()
+                .contains("Ada"));
+        } else {
+            let bundle = export(&ws, run["id"].as_str().unwrap());
+            let evidence = read_json(&bundle.join("evidence.json"));
+            let config = &evidence["subject"]["configuration"];
+            let adapter = &config["x-agent_adapter"];
+            assert_eq!(adapter["transport"], "http");
+            assert_eq!(adapter["protocol"], "agc-agent/1");
+            assert!(adapter["endpoint_sha256"]
+                .as_str()
+                .unwrap()
+                .starts_with("sha256:"));
+            assert!(!evidence.to_string().contains(HTTP_TOKEN));
+            assert!(!evidence.to_string().contains(&server.url()));
+        }
+    }
+}
+
+fn http_response_errors_are_sanitized() {
+    let ws = Workspace::new();
+    let mut server = mockito::Server::new();
+    let url = format!("{}/agent", server.url());
+    let body_with_secret = json!([{"type":"final","output": HTTP_TOKEN}]).to_string();
+    for (status, body, reason) in [
+        (502, body_with_secret.as_str(), "HTTP 502"),
+        (200, HTTP_TOKEN, "malformed"),
+        (
+            200,
+            r#"[{"type":"hello","protocol":"agc-agent/1"}]"#,
+            "incomplete",
+        ),
+    ] {
+        let mock = http_mock(&mut server)
+            .with_status(status)
+            .with_body(body)
+            .create();
+        assert_http_error(&http_eval(&ws, &url, &[]), reason);
+        mock.assert();
+        mock.remove();
+    }
+
+    let oversized = http_mock(&mut server)
+        .with_chunked_body(|writer| {
+            let chunk = vec![b' '; 1024 * 1024];
+            for _ in 0..17 {
+                writer.write_all(&chunk)?;
+            }
+            Ok(())
+        })
+        .create();
+    assert_http_error(&http_eval(&ws, &url, &[]), "16 MiB");
+    oversized.assert();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    assert_http_error(
+        &http_eval(&ws, &format!("http://{addr}/agent"), &[]),
+        "connection failed",
+    );
+}
+
+fn assert_http_error(run: &Value, reason: &str) {
+    let result = case(run, HTTP_CASE);
+    assert_eq!(result["status"], "error", "{result}");
+    assert!(
+        result["error"].as_str().unwrap().contains(reason),
+        "{result}"
+    );
+    assert!(result["trace"]["final_output"].is_null(), "{result}");
+    assert!(result["eval_scores"].is_null(), "{result}");
+}
+
+fn http_destination_policy_blocks_redirects() {
+    let ws = Workspace::new();
+    let mut server = mockito::Server::new();
+    let mut sink = mockito::Server::new();
+    let url = format!("{}/agent", server.url());
+    let response = http_mock(&mut server)
+        .with_status(307)
+        .with_header("location", &format!("{}/elsewhere", sink.url()))
+        .create();
+    let destination = sink.mock("POST", "/elsewhere").expect(0).create();
+    http_eval_command(&ws, &url).assert().failure().code(3);
+    http_eval_command(&ws, &format!("{url}?token=forbidden-query"))
+        .arg("--allow-loopback-agent-http")
+        .assert()
+        .failure()
+        .code(3);
+    assert_http_error(&http_eval(&ws, &url, &[]), "redirects are forbidden");
+    response.assert();
+    destination.assert();
+}
+
+fn http_timeout_does_not_retry() {
+    let ws = Workspace::new();
+    let mut server = mockito::Server::new();
+    let ambiguous = http_mock(&mut server)
+        .with_chunked_body(|writer| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            writer.write_all(br#"[{"type":"final","output":"Ada"}]"#)
+        })
+        .expect(1)
+        .create();
+    let run = http_eval(&ws, &format!("{}/agent", server.url()), &["--timeout", "1"]);
+    let result = case(&run, HTTP_CASE);
+    assert_eq!(result["status"], "timed_out", "{result}");
+    assert!(result["trace"]["final_output"].is_null(), "{result}");
+    ambiguous.assert();
 }

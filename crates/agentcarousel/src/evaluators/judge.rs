@@ -11,6 +11,7 @@ use super::assertions::check_output;
 use super::trait_def::{Evaluator, EvaluatorError, EvaluatorKind};
 use serde::Deserialize;
 
+use crate::providers::custom::{self, CustomError};
 use crate::providers::{
     AnthropicMessage, AnthropicRequest, AnthropicResponse, AnthropicSystemBlock, GeminiContent,
     GeminiGenerationConfig, GeminiPart, GeminiRequest, GeminiResponse, GeminiSystemInstruction,
@@ -29,13 +30,6 @@ fn shared_blocking_client() -> &'static reqwest::blocking::Client {
             .build()
             .expect("reqwest blocking client")
     })
-}
-
-fn custom_blocking_client(timeout_secs: u64) -> reqwest::blocking::Client {
-    crate::core::tls::blocking_client_builder(crate::core::tls::Policy::RequirePq)
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .expect("reqwest blocking client")
 }
 
 struct JudgeCallOutput {
@@ -751,78 +745,25 @@ fn call_custom_judge_blocking(
         .filter(|s| !s.is_empty())
         .unwrap_or(model);
 
-    let is_ollama = endpoint.contains("/api/generate") || endpoint.contains("/api/chat");
-
-    let body = if endpoint.contains("/api/generate") {
-        let combined = format!("{system_prompt}\n\n{user_prompt}");
-        let mut b = serde_json::json!({
-            "model": model_name,
-            "prompt": combined,
-            "stream": false,
-            "think": false,
-            // Keep the model warm across consecutive case judgements.
-            "keep_alive": "10m",
-        });
-        if let Some(n) = max_tokens {
-            b["options"] = serde_json::json!({"num_predict": n});
-        }
-        b
-    } else {
-        let mut b = serde_json::json!({
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        });
-        if is_ollama {
-            b["keep_alive"] = serde_json::json!("10m");
-        }
-        if let Some(n) = max_tokens {
-            b["max_tokens"] = serde_json::json!(n);
-        }
-        b
-    };
-
-    let client = custom_blocking_client(timeout_secs);
-    let response =
-        client.post(endpoint).json(&body).send().map_err(|e| {
-            if let Some(hint) = crate::core::tls::pq_failure_hint(&e) {
-                return EvaluatorError::JudgeFailed(format!("custom judge request failed: {hint}"));
+    let body = custom::request_body(
+        endpoint,
+        Some(model_name),
+        max_tokens,
+        serde_json::json!([
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]),
+        || format!("{system_prompt}\n\n{user_prompt}"),
+    );
+    let text = custom::judge(endpoint, &body, Duration::from_secs(timeout_secs)).map_err(
+        |err| match err {
+            CustomError::Connection(message) | CustomError::TlsPolicy(message) => {
+                EvaluatorError::JudgeFailed(message)
             }
-            let msg = if e.is_connect() {
-                format!("custom judge request failed: {e}. Ensure the model server at {endpoint} is running and reachable.")
-            } else if e.is_timeout() {
-                format!("custom judge request failed: {e}. The request timed out.")
-            } else {
-                format!("custom judge request failed: {e}")
-            };
-            EvaluatorError::JudgeFailed(msg)
-        })?;
-
-    let status = response.status();
-    if !status.is_success() {
-        let body_text = response.text().unwrap_or_default();
-        return Err(EvaluatorError::JudgeUnavailable(format!(
-            "custom judge returned {status}: {body_text}"
-        )));
-    }
-
-    let json: serde_json::Value = response
-        .json()
-        .map_err(|e| EvaluatorError::InvalidOutput(format!("custom judge parse failed: {e}")))?;
-
-    let text = json["choices"][0]["message"]["content"]
-        .as_str()
-        .or_else(|| json["response"].as_str())
-        .or_else(|| json["output"].as_str())
-        .ok_or_else(|| {
-            EvaluatorError::InvalidOutput(
-                "custom judge response missing 'choices[0].message.content', 'response', or 'output'"
-                    .to_string(),
-            )
-        })?
-        .to_string();
+            CustomError::Unavailable(message) => EvaluatorError::JudgeUnavailable(message),
+            CustomError::InvalidOutput(message) => EvaluatorError::InvalidOutput(message),
+        },
+    )?;
 
     Ok(JudgeCallOutput {
         text,

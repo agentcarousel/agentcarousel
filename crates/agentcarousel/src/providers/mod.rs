@@ -176,3 +176,5 @@ pub struct AnthropicContent {
     pub block_type: Option<String>,
     pub text: Option<String>,
 }
+
+pub(crate) mod custom;
