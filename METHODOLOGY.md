@@ -1,6 +1,6 @@
 # Methodology
 
-This document describes AgentCarousel CLI 0.14.2. It explains how `agc` scores agent behavior, what the results mean, and what an evidence bundle does and does not establish. Evidence exported by this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
+This document describes AgentCarousel CLI 0.14.3. It explains how `agc` scores agent behavior, what the results mean, and what an evidence bundle does and does not establish. Evidence exported by this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
 
 ## Scoring
 
