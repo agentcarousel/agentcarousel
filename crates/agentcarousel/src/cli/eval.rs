@@ -8,7 +8,7 @@ use crate::runner::{
     flatten_cases, run_eval, submit_batch_only, AgentAdapterConfig, EvalConfig, GenerationMode,
     GeneratorProvider, HttpAgentConfig, RunnerConfig,
 };
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use console::style;
 use std::io::{stderr, IsTerminal};
 use std::path::PathBuf;
@@ -20,14 +20,6 @@ use super::fixture_utils::{
 };
 use super::output::JsonOutput;
 use super::GlobalOptions;
-
-#[derive(Debug, Clone, ValueEnum)]
-enum EvalExecutionMode {
-    Mock,
-    Live,
-    /// Submit all cases to the provider's async batch API (~50% cost saving).
-    Batch,
-}
 
 /// Run a suite against a live model or your own agent, and score the results.
 #[derive(Debug, Parser)]
@@ -66,8 +58,8 @@ pub struct EvalArgs {
     #[arg(help_heading = "Judge", short = 'J', long)]
     judge_model: Option<String>,
     /// `mock` replays recorded responses, `live` calls the model or agent, `batch` uses the provider's async batch API.
-    #[arg(help_heading = "Generation", short = 'x', long, value_enum, default_value_t = EvalExecutionMode::Mock)]
-    execution_mode: EvalExecutionMode,
+    #[arg(help_heading = "Generation", short = 'x', long, value_enum, default_value_t = GenerationMode::MockOnly)]
+    execution_mode: GenerationMode,
     /// Generator model name (overrides config `generator.model`).
     #[arg(help_heading = "Generation", short = 'm', long)]
     model: Option<String>,
@@ -136,7 +128,7 @@ pub struct EvalArgs {
 
 fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, String> {
     if (args.agent_url.is_some() || args.agent_cmd.is_some())
-        && !matches!(args.execution_mode, EvalExecutionMode::Live)
+        && !matches!(args.execution_mode, GenerationMode::Live)
     {
         return Err("agent adapters require --execution-mode live".into());
     }
@@ -244,7 +236,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
     }
     if matches!(
         args.execution_mode,
-        EvalExecutionMode::Live | EvalExecutionMode::Batch
+        GenerationMode::Live | GenerationMode::Batch
     ) && agent_adapter.is_none()
         && !matches!(generator_provider, GeneratorProvider::Custom)
         && resolve_generator_key(generator_provider).is_none()
@@ -257,11 +249,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
         );
         return ExitCode::ConfigError.as_i32();
     }
-    let generation_mode = match args.execution_mode {
-        EvalExecutionMode::Mock => GenerationMode::MockOnly,
-        EvalExecutionMode::Live => GenerationMode::Live,
-        EvalExecutionMode::Batch => GenerationMode::Batch,
-    };
+    let generation_mode = args.execution_mode;
 
     if globals.verbose > 0 {
         eprintln!(
@@ -290,7 +278,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
     let total_cases_for_hint: usize = fixtures.iter().map(|f| f.cases.len()).sum();
     if !globals.quiet
         && config.output.format != "json"
-        && matches!(args.execution_mode, EvalExecutionMode::Live)
+        && matches!(args.execution_mode, GenerationMode::Live)
         && agent_adapter.is_none()
         && total_cases_for_hint > 50
     {
@@ -417,11 +405,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     let subject = super::subject::build_run_subject(
         &fixture_paths,
         &fixtures,
-        match args.execution_mode {
-            EvalExecutionMode::Mock => "mock",
-            EvalExecutionMode::Live => "live",
-            EvalExecutionMode::Batch => "batch",
-        },
+        args.execution_mode.as_str(),
         judge_enabled.then_some(judge_model.as_str()),
         agent_adapter.as_ref(),
     );

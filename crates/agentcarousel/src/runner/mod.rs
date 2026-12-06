@@ -43,14 +43,34 @@ pub use sandbox::SandboxError;
 pub use tracer::{scrub_case_results, SecretScrubber};
 
 /// How synthetic traces are produced for each case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// - `MockOnly` (`mock` on the command line): use only [`crate::fixtures::MockEngine`] stubs
+///   (offline-friendly).
+/// - `Live` (`live`): call the configured generator provider or agent (may require API keys).
+/// - `Batch` (`batch`): submit all cases to the provider's async batch API.
+///
+/// This is also the `agc eval --execution-mode` value. Variant doc comments become CLI help, so
+/// per-variant docs live here, not on the variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum GenerationMode {
-    /// Use only [`crate::fixtures::MockEngine`] stubs (offline-friendly).
+    #[value(name = "mock")]
     MockOnly,
-    /// Call the configured generator provider (live; may require API keys).
+    #[value(name = "live")]
     Live,
-    /// Submit all cases to the provider's async batch API (50% cost saving, async).
+    /// Submit all cases to the provider's async batch API (~50% cost saving).
+    #[value(name = "batch")]
     Batch,
+}
+
+impl GenerationMode {
+    /// The command-line name: `mock`, `live` or `batch`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GenerationMode::MockOnly => "mock",
+            GenerationMode::Live => "live",
+            GenerationMode::Batch => "batch",
+        }
+    }
 }
 
 /// Tunables for [`run_fixtures`] (concurrency, timeouts, mocks directory, offline mode, etc.).
