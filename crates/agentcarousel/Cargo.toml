@@ -28,7 +28,7 @@ dashboard = ["dep:axum", "dep:tokio-stream", "tokio/net"]
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 oscal = "0.2.0"
-clap = { version = "4", features = ["derive", "string", "wrap_help"] }
+clap = { version = "4", features = ["derive", "wrap_help"] }
 clap_complete = { version = "4", features = ["unstable-dynamic"] }
 console = "0.16.3"
 flate2 = "1"
