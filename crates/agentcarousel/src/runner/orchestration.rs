@@ -1,11 +1,11 @@
-use agentcarousel_core::{
+use crate::core::{
     Case, CaseDefaults, CaseResult, CaseStatus, EvalScores, EvaluatorConfig, FixtureFile, RunId,
 };
-use agentcarousel_evaluators::{
+use crate::evaluators::{
     failed_rules, gate_on_rules, Evaluator, EvaluatorError, EvaluatorKind, GoldenEvaluator,
     JudgeEvaluator, ProcessEvaluator, RulesEvaluator,
 };
-use agentcarousel_fixtures::MockEngine;
+use crate::fixtures::MockEngine;
 use indicatif::{ProgressBar, ProgressStyle};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -168,8 +168,8 @@ pub(super) async fn run_sequential(
 }
 
 fn make_error_result(
-    case_id: agentcarousel_core::CaseId,
-    input: Vec<agentcarousel_core::Message>,
+    case_id: crate::core::CaseId,
+    input: Vec<crate::core::Message>,
     tags: Vec<String>,
     error: String,
 ) -> CaseResult {
@@ -177,12 +177,12 @@ fn make_error_result(
         case_id,
         status: CaseStatus::Error,
         error: Some(error),
-        trace: agentcarousel_core::ExecutionTrace {
+        trace: crate::core::ExecutionTrace {
             steps: Vec::new(),
             final_output: None,
             redacted: false,
         },
-        metrics: agentcarousel_core::Metrics::default(),
+        metrics: crate::core::Metrics::default(),
         eval_scores: None,
         input,
         discrimination_score: None,
@@ -201,7 +201,7 @@ pub(super) async fn run_parallel(
 ) -> Vec<CaseResult> {
     let concurrency = std::cmp::max(1, config.concurrency);
     let semaphore = Arc::new(Semaphore::new(concurrency));
-    let mut handles: Vec<(agentcarousel_core::CaseId, _)> = Vec::new();
+    let mut handles: Vec<(crate::core::CaseId, _)> = Vec::new();
 
     for case in cases {
         let permit = semaphore
@@ -250,7 +250,7 @@ pub(super) async fn run_parallel(
 /// Saves a rich [`BatchStateRecord`] (including fixture paths and judge config) so
 /// `agc batch fetch` can reconstruct the full eval pipeline later. Returns the batch ID.
 pub async fn submit_batch_only(
-    cases: &[agentcarousel_core::Case],
+    cases: &[crate::core::Case],
     config: &super::RunnerConfig,
     fixture_paths: Vec<String>,
     judge_model: Option<String>,
@@ -314,10 +314,10 @@ pub async fn submit_batch_only(
 /// Map a batch dispatch result to `Vec<CaseResult>`, falling back to Error for failures.
 fn map_batch_results(
     dispatch_result: Result<Vec<super::batch::BatchCaseResult>, super::batch::BatchError>,
-    cases: Vec<agentcarousel_core::Case>,
-    case_map: std::collections::HashMap<String, (Vec<agentcarousel_core::Message>, Vec<String>)>,
-) -> Vec<agentcarousel_core::CaseResult> {
-    use agentcarousel_core::{CaseResult, CaseStatus, ExecutionTrace, Metrics};
+    cases: Vec<crate::core::Case>,
+    case_map: std::collections::HashMap<String, (Vec<crate::core::Message>, Vec<String>)>,
+) -> Vec<crate::core::CaseResult> {
+    use crate::core::{CaseResult, CaseStatus, ExecutionTrace, Metrics};
     match dispatch_result {
         Ok(batch_results) => batch_results
             .into_iter()
@@ -363,9 +363,9 @@ fn map_batch_results(
 }
 
 pub(super) async fn run_batch(
-    cases: Vec<agentcarousel_core::Case>,
+    cases: Vec<crate::core::Case>,
     config: &super::RunnerConfig,
-) -> Vec<agentcarousel_core::CaseResult> {
+) -> Vec<crate::core::CaseResult> {
     use super::batch::{
         AnthropicBatch, BatchDispatcher, BatchStateStore, CaseBatchItem, OpenAiBatch,
     };
@@ -515,12 +515,7 @@ pub(super) async fn run_batch(
             eprintln!(
                 "warn: batch mode is not supported for {provider:?}; falling back to parallel live generation"
             );
-            return run_parallel(
-                cases,
-                &agentcarousel_fixtures::MockEngine::default(),
-                config,
-            )
-            .await;
+            return run_parallel(cases, &crate::fixtures::MockEngine::default(), config).await;
         }
     };
 
@@ -554,12 +549,12 @@ pub(super) async fn run_eval_cases(
                     case_id: case.id.clone(),
                     status: CaseStatus::Error,
                     error: Some("batch result missing for case".to_string()),
-                    trace: agentcarousel_core::ExecutionTrace {
+                    trace: crate::core::ExecutionTrace {
                         steps: Vec::new(),
                         final_output: None,
                         redacted: false,
                     },
-                    metrics: agentcarousel_core::Metrics::default(),
+                    metrics: crate::core::Metrics::default(),
                     eval_scores: None,
                     input: case.input.messages.clone(),
                     discrimination_score: None,
@@ -610,7 +605,7 @@ pub(super) async fn run_eval_cases(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let judge_unavailable = Arc::new(AtomicBool::new(false));
     let generator_unavailable = Arc::new(AtomicBool::new(false));
-    let mut handles: Vec<(agentcarousel_core::CaseId, _)> = Vec::new();
+    let mut handles: Vec<(crate::core::CaseId, _)> = Vec::new();
 
     for case in cases {
         let permit = semaphore
@@ -917,7 +912,7 @@ mod judge_cache_tests {
 #[cfg(test)]
 mod settle_status_tests {
     use super::*;
-    use agentcarousel_core::{CaseId, ExecutionTrace, Metrics, RubricScore, ScoreSource};
+    use crate::core::{CaseId, ExecutionTrace, Metrics, RubricScore, ScoreSource};
 
     fn result() -> CaseResult {
         CaseResult {

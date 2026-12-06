@@ -1,4 +1,4 @@
-use agentcarousel_reporters::{fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run};
+use crate::reporters::{fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run};
 use clap::{Parser, Subcommand};
 use console::style;
 use serde::Serialize;
@@ -157,7 +157,7 @@ fn resolve_current_run(
     run_id: Option<&str>,
     latest: bool,
     globals: &GlobalOptions,
-) -> Result<agentcarousel_core::Run, i32> {
+) -> Result<crate::core::Run, i32> {
     if let Some(id) = run_id {
         fetch_run(id).map_err(|err| {
             emit_error(
@@ -219,9 +219,9 @@ fn resolve_current_run(
 
 fn resolve_baseline(
     baseline_arg: &Option<String>,
-    current: &agentcarousel_core::Run,
+    current: &crate::core::Run,
     globals: &GlobalOptions,
-) -> Result<agentcarousel_core::Run, i32> {
+) -> Result<crate::core::Run, i32> {
     // Resolution order: explicit --baseline, named tag, auto (previous run for same skill)
     let baseline_id: Option<String> = if let Some(ref spec) = baseline_arg {
         if fetch_run(spec).is_ok() {
@@ -291,14 +291,14 @@ fn resolve_baseline(
 }
 
 fn build_compare_result(
-    baseline: &agentcarousel_core::Run,
-    current: &agentcarousel_core::Run,
+    baseline: &crate::core::Run,
+    current: &crate::core::Run,
     threshold: f32,
     significance: f32,
 ) -> CompareResult {
     use std::collections::HashMap;
 
-    let baseline_cases: HashMap<&str, &agentcarousel_core::CaseResult> = baseline
+    let baseline_cases: HashMap<&str, &crate::core::CaseResult> = baseline
         .cases
         .iter()
         .map(|c| (c.case_id.0.as_str(), c))

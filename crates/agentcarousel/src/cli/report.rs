@@ -1,5 +1,5 @@
-use agentcarousel_core::Run;
-use agentcarousel_reporters::{fetch_run, list_runs, print_json, print_terminal, RunListing};
+use crate::core::Run;
+use crate::reporters::{fetch_run, list_runs, print_json, print_terminal, RunListing};
 use clap::{Parser, Subcommand};
 use std::fs;
 use std::path::{Path, PathBuf};

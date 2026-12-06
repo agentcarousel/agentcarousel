@@ -4,7 +4,7 @@
 //!
 //! Every value in the evidence is derived from the run record alone (spec INV-5); nothing is
 //! read from local history or the environment at export time.
-use agentcarousel_core::{CaseResult, CaseStatus, Run, ScoreSource, StepKind, TraceSource};
+use crate::core::{CaseResult, CaseStatus, Run, ScoreSource, StepKind, TraceSource};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -525,7 +525,7 @@ fn evaluator_class(source: Option<ScoreSource>, evaluator: &str) -> &'static str
     }
 }
 
-fn assertion_json(rs: &agentcarousel_core::RubricScore, evaluator: &str, passed: bool) -> Value {
+fn assertion_json(rs: &crate::core::RubricScore, evaluator: &str, passed: bool) -> Value {
     let class = evaluator_class(rs.source, evaluator);
     let kind = match (rs.rubric_id.as_str(), class) {
         ("golden", "golden") => "golden_diff",
@@ -1205,7 +1205,7 @@ mod tests {
             "case_id": "s/old",
             "status": "passed",
             "trace": { "steps": [], "final_output": "ok", "redacted": false },
-            "metrics": serde_json::to_value(agentcarousel_core::Metrics::default()).unwrap(),
+            "metrics": serde_json::to_value(crate::core::Metrics::default()).unwrap(),
             "eval_scores": {
                 "evaluator": "rules",
                 "rubric_scores": [

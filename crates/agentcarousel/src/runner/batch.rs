@@ -37,10 +37,10 @@ fn sanitize_custom_id(raw: &str) -> String {
 
 /// One unit of work submitted to a batch dispatcher.
 pub struct CaseBatchItem {
-    pub case_id: agentcarousel_core::CaseId,
+    pub case_id: crate::core::CaseId,
     pub system: String,
     /// Conversation turns from the fixture (system turns are carried in `system`).
-    pub messages: Vec<agentcarousel_core::Message>,
+    pub messages: Vec<crate::core::Message>,
     /// Optional structured context from the fixture's `input.context`.
     pub context: Option<serde_json::Value>,
     pub model: String,
@@ -52,7 +52,7 @@ pub struct CaseBatchItem {
 
 /// The outcome of a single case returned by a batch dispatcher.
 pub struct BatchCaseResult {
-    pub case_id: agentcarousel_core::CaseId,
+    pub case_id: crate::core::CaseId,
     pub output: Option<String>,
     pub tokens_in: Option<u64>,
     pub tokens_out: Option<u64>,
@@ -200,7 +200,7 @@ impl AnthropicBatch {
         items: &[CaseBatchItem],
         client: &reqwest::Client,
     ) -> Result<(String, Vec<String>), BatchError> {
-        let id_map: HashMap<String, agentcarousel_core::CaseId> = items
+        let id_map: HashMap<String, crate::core::CaseId> = items
             .iter()
             .map(|item| (sanitize_custom_id(&item.case_id.0), item.case_id.clone()))
             .collect();
@@ -290,14 +290,9 @@ impl AnthropicBatch {
         total: usize,
     ) -> Result<Vec<BatchCaseResult>, BatchError> {
         // Rebuild id_map from stored original IDs.
-        let id_map: HashMap<String, agentcarousel_core::CaseId> = case_ids
+        let id_map: HashMap<String, crate::core::CaseId> = case_ids
             .iter()
-            .map(|id| {
-                (
-                    sanitize_custom_id(id),
-                    agentcarousel_core::CaseId(id.clone()),
-                )
-            })
+            .map(|id| (sanitize_custom_id(id), crate::core::CaseId(id.clone())))
             .collect();
 
         let pb = ProgressBar::new(total as u64);
@@ -400,7 +395,7 @@ impl AnthropicBatch {
             let case_id = id_map
                 .get(&custom_id)
                 .cloned()
-                .unwrap_or(agentcarousel_core::CaseId(custom_id));
+                .unwrap_or(crate::core::CaseId(custom_id));
             let result = &line["result"];
             let result_type = result["type"].as_str().unwrap_or("");
 
@@ -518,7 +513,7 @@ impl BatchDispatcher for OpenAiBatch {
             // ── Phase 1: Serialize items as JSONL and upload to Files API ─────
 
             // Build sanitized-id → original-CaseId map for result recovery.
-            let id_map: HashMap<String, agentcarousel_core::CaseId> = items
+            let id_map: HashMap<String, crate::core::CaseId> = items
                 .iter()
                 .map(|item| (sanitize_custom_id(&item.case_id.0), item.case_id.clone()))
                 .collect();
@@ -746,7 +741,7 @@ impl BatchDispatcher for OpenAiBatch {
                 let case_id = id_map
                     .get(&custom_id)
                     .cloned()
-                    .unwrap_or(agentcarousel_core::CaseId(custom_id));
+                    .unwrap_or(crate::core::CaseId(custom_id));
 
                 // Check for a top-level error field first.
                 if let Some(err_msg) = line["error"]["message"].as_str() {

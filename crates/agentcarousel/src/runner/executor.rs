@@ -1,11 +1,11 @@
 use super::sandbox::Sandbox;
 use super::tracer::{SecretScrubber, Tracer};
 use super::{agent_adapter, generator, GenerationMode, RunnerConfig};
-use agentcarousel_core::{
+use crate::core::{
     Case, CaseResult, CaseStatus, ExecutionTrace, Metrics, StepKind, TraceSource, TraceStep,
 };
-use agentcarousel_evaluators::evaluate_case;
-use agentcarousel_fixtures::MockEngine;
+use crate::evaluators::evaluate_case;
+use crate::fixtures::MockEngine;
 use serde_json::json;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -252,7 +252,7 @@ async fn run_case_inner(
 #[allow(clippy::too_many_arguments)]
 fn finish_case(
     case: Case,
-    input: Vec<agentcarousel_core::Message>,
+    input: Vec<crate::core::Message>,
     mut trace: ExecutionTrace,
     mut metrics: Metrics,
     mut status: CaseStatus,
@@ -292,8 +292,8 @@ fn finish_case(
 }
 
 pub fn timeout_result(
-    case_id: agentcarousel_core::CaseId,
-    input: Vec<agentcarousel_core::Message>,
+    case_id: crate::core::CaseId,
+    input: Vec<crate::core::Message>,
     tags: Vec<String>,
 ) -> CaseResult {
     CaseResult {

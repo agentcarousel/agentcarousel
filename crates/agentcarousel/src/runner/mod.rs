@@ -28,8 +28,8 @@ pub use batch::{
 pub use orchestration::flatten_cases;
 pub use orchestration::submit_batch_only;
 
-use agentcarousel_core::{new_run_id, FixtureFile, Run};
-use agentcarousel_fixtures::MockEngine;
+use crate::core::{new_run_id, FixtureFile, Run};
+use crate::fixtures::MockEngine;
 use chrono::Utc;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -97,7 +97,7 @@ pub struct EvalConfig {
     pub progress: bool,
 }
 
-fn planned_case_ids(cases: &[agentcarousel_core::Case]) -> Vec<aggregation::PlannedCase> {
+fn planned_case_ids(cases: &[crate::core::Case]) -> Vec<aggregation::PlannedCase> {
     cases
         .iter()
         .map(|case| {
@@ -118,7 +118,7 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
     let run_id = config
         .run_id
         .as_ref()
-        .map(|id| agentcarousel_core::RunId(id.clone()))
+        .map(|id| crate::core::RunId(id.clone()))
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);
@@ -169,7 +169,7 @@ pub async fn run_eval(fixtures: Vec<FixtureFile>, config: EvalConfig) -> Run {
         .runner
         .run_id
         .as_ref()
-        .map(|id| agentcarousel_core::RunId(id.clone()))
+        .map(|id| crate::core::RunId(id.clone()))
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.runner.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);

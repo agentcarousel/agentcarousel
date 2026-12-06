@@ -1,4 +1,4 @@
-use agentcarousel_reporters::{list_full_runs, list_full_runs_by_skill};
+use crate::reporters::{list_full_runs, list_full_runs_by_skill};
 use clap::{Parser, Subcommand};
 use console::style;
 use std::path::PathBuf;
@@ -134,7 +134,7 @@ fn load_runs(
     skill: Option<&str>,
     limit: usize,
     globals: &GlobalOptions,
-) -> Result<Vec<agentcarousel_core::Run>, i32> {
+) -> Result<Vec<crate::core::Run>, i32> {
     let result = match skill {
         Some(s) => list_full_runs_by_skill(s, limit),
         None => list_full_runs(limit),
@@ -161,7 +161,7 @@ fn filter_label(model_filter: Option<&str>, skill: Option<&str>) -> String {
 /// When a model filter is active, verify that at least one loaded run matches it.
 /// Returns `Err(exit_code)` with a human-readable error (or JSON error) if not.
 fn check_model_coverage(
-    runs: &[agentcarousel_core::Run],
+    runs: &[crate::core::Run],
     model_filter: Option<&str>,
     globals: &GlobalOptions,
 ) -> Result<(), i32> {

@@ -1,4 +1,4 @@
-use agentcarousel_core::{AssertionKind, ExecutionTrace, OutputAssertion};
+use crate::core::{AssertionKind, ExecutionTrace, OutputAssertion};
 use regex::Regex;
 use serde_json::Value;
 

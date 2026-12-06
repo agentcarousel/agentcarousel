@@ -3,7 +3,7 @@ use super::agent_adapter::{
     parse_message, start_message, AdapterOutcome, FromAgent, ProtocolState,
 };
 use crate::core::tls::{self, Policy};
-use agentcarousel_core::Case;
+use crate::core::Case;
 use reqwest::{
     header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE},
     redirect, Client, Response, Url,

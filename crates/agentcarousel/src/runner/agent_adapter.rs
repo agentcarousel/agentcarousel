@@ -6,8 +6,8 @@
 //! wire format is documented in `docs/agent-adapter.md`.
 use super::agent_http::HttpAgentConfig;
 use super::tracer::SecretScrubber;
-use agentcarousel_core::{Case, Message, StepKind, TraceSource, TraceStep};
-use agentcarousel_fixtures::MockEngine;
+use crate::core::{Case, Message, StepKind, TraceSource, TraceStep};
+use crate::fixtures::MockEngine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -580,7 +580,7 @@ mod tests {
     #[test]
     fn start_message_shape() {
         let messages = vec![Message {
-            role: agentcarousel_core::Role::User,
+            role: crate::core::Role::User,
             content: "hi".into(),
         }];
         let start = ToAgent::Start {

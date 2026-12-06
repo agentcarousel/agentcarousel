@@ -1,4 +1,4 @@
-use agentcarousel_core::{CaseStatus, Run, ScoreSource};
+use crate::core::{CaseStatus, Run, ScoreSource};
 use oscal::load_catalog;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -109,9 +109,7 @@ fn is_failure(status: &CaseStatus) -> bool {
 }
 
 /// The critical-failure and needs-human-review flags of cases mapped to one control.
-fn case_flags(
-    matching: &[(&str, &agentcarousel_core::CaseResult)],
-) -> (Vec<CaseFlag>, Vec<CaseFlag>) {
+fn case_flags(matching: &[(&str, &crate::core::CaseResult)]) -> (Vec<CaseFlag>, Vec<CaseFlag>) {
     let mut critical = Vec::new();
     let mut review = Vec::new();
     for (run_id, case) in matching {
@@ -121,7 +119,7 @@ fn case_flags(
             .map(|s| s.rubric_scores.as_slice())
             .unwrap_or_default();
         if case.critical && is_failure(&case.status) {
-            let failing: Vec<&agentcarousel_core::RubricScore> = scores
+            let failing: Vec<&crate::core::RubricScore> = scores
                 .iter()
                 .filter(|rs| rs.score < 1.0 && rs.source != Some(ScoreSource::NeedsHumanReview))
                 .collect();
@@ -260,8 +258,7 @@ pub fn compute_control_scores_with_registry(
     }
 
     // Collect cases and run metadata keyed by model version.
-    let mut model_cases: HashMap<String, Vec<(&str, &agentcarousel_core::CaseResult)>> =
-        HashMap::new();
+    let mut model_cases: HashMap<String, Vec<(&str, &crate::core::CaseResult)>> = HashMap::new();
     let mut model_run_counts: HashMap<String, u32> = HashMap::new();
     let mut model_last_date: HashMap<String, String> = HashMap::new();
 
@@ -300,7 +297,7 @@ pub fn compute_control_scores_with_registry(
     }
 
     // Build a per-model tag → cases index to avoid O(controls × cases) filtering.
-    type Tagged<'a> = (&'a str, &'a agentcarousel_core::CaseResult);
+    type Tagged<'a> = (&'a str, &'a crate::core::CaseResult);
     let mut model_tag_index: HashMap<String, HashMap<String, Vec<Tagged>>> = HashMap::new();
     for (model, cases) in &model_cases {
         let index = model_tag_index.entry(model.clone()).or_default();
@@ -546,7 +543,7 @@ fn home_frameworks_dir() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentcarousel_core::{
+    use crate::core::{
         CaseId, CaseResult, ExecutionTrace, Metrics, OverallStatus, ProviderErrorMetrics, RunId,
         RunSummary,
     };
@@ -871,9 +868,9 @@ mod tests {
         assert_eq!(status_of(&scores, "A006"), ControlCoverageStatus::Gap);
     }
 
-    fn scored(mut case: CaseResult, scores: Vec<agentcarousel_core::RubricScore>) -> CaseResult {
+    fn scored(mut case: CaseResult, scores: Vec<crate::core::RubricScore>) -> CaseResult {
         let passed = case.status == CaseStatus::Passed;
-        case.eval_scores = Some(agentcarousel_core::EvalScores {
+        case.eval_scores = Some(crate::core::EvalScores {
             evaluator: "rules".to_string(),
             rubric_scores: scores,
             effectiveness_score: if passed { 1.0 } else { 0.0 },
@@ -890,8 +887,8 @@ mod tests {
         score: f32,
         source: ScoreSource,
         critical: bool,
-    ) -> agentcarousel_core::RubricScore {
-        agentcarousel_core::RubricScore {
+    ) -> crate::core::RubricScore {
+        crate::core::RubricScore {
             rubric_id: id.to_string(),
             score,
             weight: 1.0,

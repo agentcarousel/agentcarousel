@@ -1,5 +1,5 @@
-use agentcarousel_fixtures::load_fixture;
-use agentcarousel_reporters::fetch_run;
+use crate::fixtures::load_fixture;
+use crate::reporters::fetch_run;
 use clap::Parser;
 use console::style;
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub fn run_promote(args: PromoteArgs, globals: &GlobalOptions) -> i32 {
 
     // 2. Load fixture cases so we have rubric + golden_path metadata.
     let fixture_paths = collect_fixture_paths(&args.paths);
-    let mut case_map: HashMap<String, agentcarousel_core::Case> = HashMap::new();
+    let mut case_map: HashMap<String, crate::core::Case> = HashMap::new();
     let mut case_file_map: HashMap<String, PathBuf> = HashMap::new();
     for path in fixture_paths {
         match load_fixture(&path) {
@@ -215,8 +215,8 @@ struct BootstrapEntry {
 }
 
 fn bootstrap_golden_cases(
-    run: &agentcarousel_core::Run,
-    case_map: &HashMap<String, agentcarousel_core::Case>,
+    run: &crate::core::Run,
+    case_map: &HashMap<String, crate::core::Case>,
     case_file_map: &HashMap<String, PathBuf>,
     globals: &GlobalOptions,
 ) -> i32 {

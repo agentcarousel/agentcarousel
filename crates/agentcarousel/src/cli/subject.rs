@@ -2,12 +2,12 @@
 //! system prompt, golden references, judge, and declared agent were evaluated, bound by
 //! SHA-256 content digests.
 use crate::core::hex_util::hex_lower;
-use agentcarousel_core::{
+use crate::core::{
     AgentAdapterIdentity, AgentDescriptor, Case, FileDigest, FixtureFile, JudgeSettings, Role,
     RunSubject,
 };
-use agentcarousel_evaluators::JUDGE_TEMPERATURE;
-use agentcarousel_runner::{AgentAdapterConfig, SecretScrubber, AGENT_PROTOCOL};
+use crate::evaluators::JUDGE_TEMPERATURE;
+use crate::runner::{AgentAdapterConfig, SecretScrubber, AGENT_PROTOCOL};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

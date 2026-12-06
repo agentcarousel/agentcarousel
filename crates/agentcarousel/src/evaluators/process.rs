@@ -1,4 +1,4 @@
-use agentcarousel_core::{Case, CaseResult, EvalScores, RubricScore, ScoreSource};
+use crate::core::{Case, CaseResult, EvalScores, RubricScore, ScoreSource};
 use serde::Deserialize;
 use std::io::Write;
 use std::process::{Command, Stdio};

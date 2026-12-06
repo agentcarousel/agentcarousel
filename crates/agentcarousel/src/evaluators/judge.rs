@@ -1,4 +1,4 @@
-use agentcarousel_core::{
+use crate::core::{
     compute_backoff_ms, is_retryable_status, judge_key_candidates, judge_provider_from_model,
     retry_policy, Case, CaseResult, EvalScores, ExecutionTrace, JudgeProvider, RubricItem,
     RubricScore, ScoreSource, NEEDS_HUMAN_REVIEW_RATIONALE,
@@ -903,8 +903,8 @@ fn escape_literal_control_chars(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentcarousel_core::CaseStatus;
-    use agentcarousel_core::{CaseId, ExecutionTrace, Metrics};
+    use crate::core::CaseStatus;
+    use crate::core::{CaseId, ExecutionTrace, Metrics};
 
     const TAIL_SENTINEL: &str = "TAIL-SENTINEL-SIGNOFF";
 

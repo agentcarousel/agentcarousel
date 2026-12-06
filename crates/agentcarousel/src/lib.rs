@@ -55,10 +55,3 @@ pub use evaluators::*;
 pub use fixtures::*;
 pub use reporters::*;
 pub use runner::*;
-
-extern crate self as agentcarousel_cli;
-extern crate self as agentcarousel_core;
-extern crate self as agentcarousel_evaluators;
-extern crate self as agentcarousel_fixtures;
-extern crate self as agentcarousel_reporters;
-extern crate self as agentcarousel_runner;

@@ -1,4 +1,4 @@
-use agentcarousel_core::{Case, FixtureFile};
+use crate::core::{Case, FixtureFile};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -116,7 +116,7 @@ fn load_ignore_set(ignore_file: Option<&Path>) -> Option<GlobSet> {
 #[cfg(test)]
 mod tests {
     use super::{apply_tag_filter, is_kebab_case};
-    use agentcarousel_core::{Case, CaseId, CaseInput, Expected, FixtureFile, Message, Role};
+    use crate::core::{Case, CaseId, CaseInput, Expected, FixtureFile, Message, Role};
 
     fn sample_case(id: &str, tags: &[&str]) -> Case {
         Case {

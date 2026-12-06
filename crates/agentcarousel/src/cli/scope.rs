@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agentcarousel_core::FixtureFile;
-use agentcarousel_fixtures::load_fixture;
+use crate::core::FixtureFile;
+use crate::fixtures::load_fixture;
 use clap::{Parser, Subcommand};
 use console::style;
 use serde::{Deserialize, Serialize};

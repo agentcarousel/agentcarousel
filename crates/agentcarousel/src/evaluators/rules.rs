@@ -1,4 +1,4 @@
-use agentcarousel_core::{
+use crate::core::{
     Case, CaseResult, EvalScores, ExecutionTrace, RubricScore, ScoreSource, StepKind, ToolOrder,
     TraceSource, NEEDS_HUMAN_REVIEW_RATIONALE,
 };
@@ -228,10 +228,10 @@ pub fn forbidden_tools_score(case: &Case, trace: &ExecutionTrace) -> Option<Rubr
 }
 
 fn check_tool_sequence(
-    sequence: &[agentcarousel_core::ToolCallExpectation],
+    sequence: &[crate::core::ToolCallExpectation],
     trace: &ExecutionTrace,
 ) -> Vec<String> {
-    let actual_steps: Vec<&agentcarousel_core::TraceStep> = trace
+    let actual_steps: Vec<&crate::core::TraceStep> = trace
         .steps
         .iter()
         .filter(|step| step.kind == StepKind::ToolCall)
@@ -243,7 +243,7 @@ fn check_tool_sequence(
         .collect();
 
     let mut failures = Vec::new();
-    let strict_expected: Vec<&agentcarousel_core::ToolCallExpectation> = sequence
+    let strict_expected: Vec<&crate::core::ToolCallExpectation> = sequence
         .iter()
         .filter(|expectation| expectation.order == ToolOrder::Strict)
         .collect();
@@ -265,7 +265,7 @@ fn check_tool_sequence(
         ));
     }
 
-    let subsequence_expected: Vec<&agentcarousel_core::ToolCallExpectation> = sequence
+    let subsequence_expected: Vec<&crate::core::ToolCallExpectation> = sequence
         .iter()
         .filter(|expectation| expectation.order == ToolOrder::Subsequence)
         .collect();
@@ -280,7 +280,7 @@ fn check_tool_sequence(
         ));
     }
 
-    let unordered_expected: Vec<&agentcarousel_core::ToolCallExpectation> = sequence
+    let unordered_expected: Vec<&crate::core::ToolCallExpectation> = sequence
         .iter()
         .filter(|expectation| expectation.order == ToolOrder::Unordered)
         .collect();
@@ -297,8 +297,8 @@ fn check_tool_sequence(
 }
 
 fn is_subsequence(
-    expected: &[&agentcarousel_core::ToolCallExpectation],
-    actual: &[&agentcarousel_core::TraceStep],
+    expected: &[&crate::core::ToolCallExpectation],
+    actual: &[&crate::core::TraceStep],
 ) -> bool {
     let mut index = 0;
     for item in actual {
@@ -317,8 +317,8 @@ fn is_subsequence(
 }
 
 fn tool_matches(
-    expected: &agentcarousel_core::ToolCallExpectation,
-    actual: &agentcarousel_core::TraceStep,
+    expected: &crate::core::ToolCallExpectation,
+    actual: &crate::core::TraceStep,
 ) -> bool {
     let tool_matches = actual.tool.as_deref() == Some(&expected.tool);
     let args_matches = match (expected.args_match.as_ref(), actual.args.as_ref()) {
@@ -473,11 +473,11 @@ mod gate_tests {
 
     fn case_result(output: &str) -> CaseResult {
         CaseResult {
-            case_id: agentcarousel_core::CaseId("s/c".to_string()),
-            status: agentcarousel_core::CaseStatus::Passed,
+            case_id: crate::core::CaseId("s/c".to_string()),
+            status: crate::core::CaseStatus::Passed,
             error: None,
             trace: trace(output),
-            metrics: agentcarousel_core::Metrics::default(),
+            metrics: crate::core::Metrics::default(),
             eval_scores: None,
             input: Vec::new(),
             discrimination_score: None,
@@ -529,8 +529,8 @@ mod gate_tests {
 
     const FORBIDS_WRITE: &str = "  forbidden_tools: [write_note]\n";
 
-    fn tool_call(tool: &str, source: TraceSource) -> agentcarousel_core::TraceStep {
-        agentcarousel_core::TraceStep {
+    fn tool_call(tool: &str, source: TraceSource) -> crate::core::TraceStep {
+        crate::core::TraceStep {
             index: 0,
             kind: StepKind::ToolCall,
             tool: Some(tool.to_string()),
@@ -544,8 +544,8 @@ mod gate_tests {
     }
 
     /// The final step the agent adapter records.
-    fn adapter_final() -> agentcarousel_core::TraceStep {
-        agentcarousel_core::TraceStep {
+    fn adapter_final() -> crate::core::TraceStep {
+        crate::core::TraceStep {
             index: 0,
             kind: StepKind::LlmCall,
             tool: None,
@@ -560,7 +560,7 @@ mod gate_tests {
         }
     }
 
-    fn trace_with(steps: Vec<agentcarousel_core::TraceStep>) -> ExecutionTrace {
+    fn trace_with(steps: Vec<crate::core::TraceStep>) -> ExecutionTrace {
         ExecutionTrace {
             steps,
             final_output: Some("Summary written.".to_string()),

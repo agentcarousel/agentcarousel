@@ -150,11 +150,11 @@ pub async fn api_compare(Query(q): Query<CompareQuery>) -> impl IntoResponse {
     Json(result).into_response()
 }
 
-fn build_compare(baseline: &agentcarousel_core::Run, current: &agentcarousel_core::Run) -> Value {
+fn build_compare(baseline: &crate::core::Run, current: &crate::core::Run) -> Value {
     use std::collections::HashMap;
     let threshold = 0.05_f32;
 
-    let baseline_map: HashMap<&str, &agentcarousel_core::CaseResult> = baseline
+    let baseline_map: HashMap<&str, &crate::core::CaseResult> = baseline
         .cases
         .iter()
         .map(|c| (c.case_id.0.as_str(), c))
