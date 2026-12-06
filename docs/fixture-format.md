@@ -56,7 +56,9 @@ Prefer tags in all new fixtures and examples.
 
 - `messages` (array, required): ordered message list.
 - `context` (object): arbitrary structured context.
-- `env_overrides` (object): non-secret environment variable overrides.
+- `env_overrides` (object): non-secret environment variable overrides for this case. The agent
+  adapter passes them to the agent process, and the generator checks them for its API key. They
+  never change the agc process environment, so concurrent cases don't see each other's values.
 
 `messages` entries include:
 

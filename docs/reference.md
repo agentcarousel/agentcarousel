@@ -604,7 +604,6 @@ The [example configuration](../agentcarousel.example.toml) contains example valu
 | `AGENTCAROUSEL_RETRY_JITTER_MS` | integer | `150` | No | Upper bound for added retry jitter, in milliseconds. |
 | `GITHUB_SHA` | string | unset | No | Source revision. Outside GitHub Actions, agc can resolve it from the Git checkout. |
 | `GITHUB_REF`, `GITHUB_RUN_ID` | string | unset | No | GitHub Actions metadata included in the export environment fingerprint when present. |
-| `AGENTCAROUSEL_OFFLINE` | string | unset | No | Runner sets this to `1` in its offline environment. Select mock generation through the CLI. |
 | `AGC_AGENT_PROTOCOL`, `AGC_CASE_ID` | string | set by adapter | No | Protocol version and case ID passed to agent subprocesses. |
 | `COMPLETE` | shell name | unset | No | Used by shell completion registration. |
 | `AGC_ALLOW_CLASSICAL_TLS` | string | unset | No | Set to `1` for the same effect as `--allow-classical-tls`. |

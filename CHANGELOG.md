@@ -19,6 +19,10 @@
   - Older agc versions ignore the key. Run these suites with this version or later.
   [Fixture format](docs/fixture-format.md#forbidden_tools)
 
+### Fixed
+
+- **Concurrent cases no longer share environment changes.** agc used to set a case's `env_overrides` on its own process for the duration of the case, and hid secret-looking variables while it ran. Cases run in parallel, so one case could see another's values. agc now passes overrides only to that case's agent process and generator key lookup, and never modifies its own environment. agc no longer sets `AGENTCAROUSEL_OFFLINE`; nothing read it.
+
 ## 0.14.3 — 2026-12-04
 
 ### Security
