@@ -13,7 +13,6 @@ The crate's other modules are public so the `agc` binary and the library can sha
 | Mocks | `MockEngine`, `MockStub`, `MockError` |
 | One-case generation | `generate_case_output`, `GenerationResult`, `GeneratorError` |
 | Configuration | `load_config`, `ResolvedConfig` and its settings structs, `ConfigError`, `GlobalOptions` |
-| Your own `agc` with extra commands | `run_with`, `run_with_args`, `run`, `CliOptions`, `CliExtension`, `ExtensionContext`, `ConfigArg`, `AgentArgs` |
 | Pricing and scrubbing | `prefetch_pricing`, `lookup_pricing`, `ModelPricing`, `scrub_case_results`, `SecretScrubber` |
 
 ## Example
@@ -66,42 +65,3 @@ fn main() {
 `run_eval` returns the run and does not write it to the history database. Save it yourself if you want `agc report` or `agc compare` to see it.
 
 `tests/embed_api.rs` runs the same steps and is kept in sync with this API.
-
-## Adding commands
-
-A program can build its own `agc` binary with extra top-level commands. Only the stock entry point registers the upstream self-updater. An embedding program can register its own `update` extension. Command names and aliases must be unique.
-
-```rust
-use agentcarousel::embed::{run_with, AgentArgs, CliExtension, CliOptions, ConfigArg, ExtensionContext};
-use clap::{ArgMatches, Args, FromArgMatches};
-
-struct Hello;
-
-impl CliExtension for Hello {
-    fn command(&self) -> clap::Command {
-        let cmd = ConfigArg::augment_args(clap::Command::new("hello"));
-        AgentArgs::augment_args(cmd).about("Say hello to the agent under test")
-    }
-    fn help_group(&self) -> &'static str {
-        "Extras"
-    }
-    fn run(&self, matches: &ArgMatches, context: &ExtensionContext<'_>) -> i32 {
-        let agent = AgentArgs::from_arg_matches(matches).unwrap();
-        if !context.globals.quiet {
-            println!("agent: {:?}, timeout: {}s", agent.agent_cmd, context.config.runner.timeout_secs);
-        }
-        0
-    }
-}
-
-fn main() {
-    let options = CliOptions::new().extension(Hello).version_suffix("hello 1.0");
-    std::process::exit(run_with(options));
-}
-```
-
-- `help_group` names the `agc --help` group to list the command under. A built-in group name ("Write a suite", "Run it", "Results", "Evidence", "Maintenance") joins that group; any other name adds a group after them.
-- agc loads the config before calling `run`. When the command has an argument with id `config` (flatten or add `ConfigArg`), the file it names is loaded instead of `agentcarousel.toml`.
-- `AgentArgs` gives a command the same `--agent-cmd`, `--agent-url`, `--agent-token-env` and `--allow-loopback-agent-http` flags as `agc eval`, and `AgentArgs::adapter_config` checks and builds the adapter.
-- Set the command's `about` after adding `ConfigArg` or `AgentArgs`, as above.
-- These types use `clap` 4. Depend on the same major version.

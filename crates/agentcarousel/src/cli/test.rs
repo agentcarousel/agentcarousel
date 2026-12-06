@@ -21,8 +21,9 @@ pub struct TestArgs {
     /// Fixture files or dirs (default: fixtures).
     #[arg(value_name = "PATHS", default_value = "fixtures")]
     paths: Vec<PathBuf>,
-    #[command(flatten)]
-    pub config: super::ConfigArg,
+    /// Config file path (default: agentcarousel.toml in the current directory).
+    #[arg(long)]
+    pub config: Option<PathBuf>,
     /// Override the run id stored in the history DB for this run.
     #[arg(long)]
     pub run_id: Option<String>,
