@@ -37,7 +37,7 @@ use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::CompleteEnv;
 use std::io::IsTerminal;
 
-use config::{apply_history_db_env, load_config};
+use config::load_config;
 
 pub use agent_args::AgentArgs;
 pub use extension::{CliExtension, CliOptions, ConfigArg, ExtensionContext};
@@ -63,12 +63,14 @@ fn styles() -> Styles {
     about = "Write a test suite for an AI agent, run it, and export evidence someone else can verify.",
     styles = styles(),
 )]
-pub struct Cli {
+pub struct CommandLine<C: Subcommand> {
     #[command(flatten)]
     globals: GlobalArgs,
     #[command(subcommand)]
-    command: Command,
+    command: C,
 }
+
+pub type Cli = CommandLine<StockCommand>;
 
 /// Flags that apply to every command.
 #[derive(Debug, clap::Args)]
@@ -104,7 +106,15 @@ pub struct GlobalOptions {
 }
 
 #[derive(Debug, Subcommand)]
-enum Command {
+pub enum StockCommand {
+    #[command(flatten)]
+    Builtin(Command),
+    /// Check for a newer release and install it
+    Update(update::UpdateArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
     /// Check that suite files are well formed, without running anything
     Validate(validate::ValidateArgs),
     /// Run a suite offline against recorded mock responses (no API keys)
@@ -128,8 +138,6 @@ enum Command {
     Verify(verify::VerifyArgs),
     /// Print a shell completion script
     Completions(completions::CompletionsArgs),
-    /// Check for a newer release and install it
-    Update(update::UpdateArgs),
     /// Diagnose environment, config and suite problems
     Doctor(doctor::DoctorArgs),
     /// Measure injection resistance, drift, coverage and score calibration across runs
@@ -142,38 +150,60 @@ enum Command {
     Compare(compare::CompareArgs),
 }
 
-fn cli_command(options: &CliOptions) -> clap::Command {
-    let mut cmd = Cli::command();
+fn cli_command(options: &CliOptions, stock: bool) -> clap::error::Result<clap::Command> {
+    let mut cmd = if stock {
+        Cli::command()
+    } else {
+        CommandLine::<Command>::command()
+    };
     if let Some(suffix) = &options.version_suffix {
         cmd = cmd.version(format!("{} ({suffix})", env!("CARGO_PKG_VERSION")));
     }
-    for extension in &options.extensions {
-        cmd = cmd.subcommand(extension.command());
+    let mut groups = help_groups(&cmd);
+    let mut registered = std::collections::HashSet::from(["help".to_owned()]);
+    for sub in cmd.get_subcommands() {
+        registered.extend(
+            std::iter::once(sub.get_name())
+                .chain(sub.get_all_aliases())
+                .map(str::to_owned),
+        );
     }
-    let template = help_template(&cmd, &help_groups(options));
-    cmd.help_template(template)
-}
-
-/// [`HELP_GROUPS`] plus each extension's command, in its own group or a built-in one.
-fn help_groups(options: &CliOptions) -> Vec<(String, Vec<String>)> {
-    let mut groups: Vec<(String, Vec<String>)> = HELP_GROUPS
-        .iter()
-        .map(|(group, names)| {
-            (
-                (*group).to_owned(),
-                names.iter().map(|name| (*name).to_owned()).collect(),
-            )
-        })
-        .collect();
     for extension in &options.extensions {
-        let name = extension.command().get_name().to_owned();
+        let sub = extension.command();
+        for name in std::iter::once(sub.get_name()).chain(sub.get_all_aliases()) {
+            if !registered.insert(name.to_owned()) {
+                return Err(cmd.error(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    format!("extension command name or alias '{name}' is already registered"),
+                ));
+            }
+        }
         let group = extension.help_group();
+        let name = sub.get_name().to_owned();
         match groups.iter_mut().find(|(existing, _)| existing == group) {
             Some((_, names)) => names.push(name),
             None => groups.push((group.to_owned(), vec![name])),
         }
+        cmd = cmd.subcommand(sub);
     }
-    groups
+    let template = help_template(&cmd, &groups);
+    Ok(cmd.help_template(template))
+}
+
+fn help_groups(cmd: &clap::Command) -> Vec<(String, Vec<String>)> {
+    HELP_GROUPS
+        .iter()
+        .map(|(group, names)| {
+            (
+                (*group).to_owned(),
+                names
+                    .iter()
+                    .filter(|name| cmd.find_subcommand(**name).is_some())
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 /// Top-level command groups, in the order they appear in `agc --help`.
@@ -250,13 +280,26 @@ fn help_template(cmd: &clap::Command, groups: &[(String, Vec<String>)]) -> Strin
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
-    run_with(CliOptions::default())
+    run_process(CliOptions::default(), true)
 }
 
 /// [`run`] with extra commands and options, for programs that build their own `agc`.
 pub fn run_with(options: CliOptions) -> i32 {
-    CompleteEnv::with_factory(|| cli_command(&options)).complete();
-    run_with_args(options, std::env::args_os())
+    run_process(options, false)
+}
+
+fn diagnostic(error: clap::Error) -> i32 {
+    let _ = error.print();
+    error.exit_code()
+}
+
+fn run_process(options: CliOptions, stock: bool) -> i32 {
+    let cmd = match cli_command(&options, stock) {
+        Ok(cmd) => cmd,
+        Err(err) => return diagnostic(err),
+    };
+    CompleteEnv::with_factory(|| cmd.clone()).complete();
+    dispatch(options, cmd, std::env::args_os().collect())
 }
 
 /// [`run_with`] on the given arguments instead of the process's. The first item is the
@@ -267,14 +310,27 @@ where
     T: Into<std::ffi::OsString> + Clone,
 {
     let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    match cli_command(&options, false) {
+        Ok(cmd) => dispatch(options, cmd, args),
+        Err(err) => diagnostic(err),
+    }
+}
+
+fn dispatch(options: CliOptions, mut cmd: clap::Command, argv: Vec<std::ffi::OsString>) -> i32 {
     let stdout_is_tty = std::io::stdout().is_terminal();
-    if !stdout_is_tty && args.len() == 1 {
-        let _ = cli_command(&options).print_help();
+    if !stdout_is_tty && argv.len() == 1 {
+        let _ = cmd.print_help();
         return exit_codes::ExitCode::Ok.as_i32();
     }
 
-    let matches = cli_command(&options).get_matches_from(args);
-    let global_args = GlobalArgs::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let matches = match cmd.try_get_matches_from(&argv) {
+        Ok(m) => m,
+        Err(e) => return diagnostic(e),
+    };
+    let global_args = match GlobalArgs::from_arg_matches(&matches) {
+        Ok(args) => args,
+        Err(e) => return diagnostic(e),
+    };
     let extension = matches.subcommand_name().and_then(|name| {
         options
             .extensions
@@ -316,46 +372,55 @@ where
     };
     local_profile.apply_to(&mut config);
 
-    apply_history_db_env(&config);
-    if json_mode {
-        console::set_colors_enabled(false);
-    } else {
-        apply_color_settings(&config, global_args.no_color);
-    }
-    let globals = GlobalOptions {
-        quiet: global_args.quiet,
-        verbose: global_args.verbose,
-        json: json_mode,
-    };
-    if let Some(extension) = extension {
-        let (_, sub_matches) = matches.subcommand().expect("extension subcommand matched");
-        let context = ExtensionContext {
-            config: &config,
-            globals: &globals,
+    let history_db = config
+        .report
+        .history_db
+        .as_deref()
+        .map(config::expand_tilde);
+    crate::reporters::HISTORY_DB.sync_scope(history_db, || {
+        if json_mode {
+            console::set_colors_enabled(false);
+        } else {
+            apply_color_settings(&config, global_args.no_color);
+        }
+        let globals = GlobalOptions {
+            quiet: global_args.quiet,
+            verbose: global_args.verbose,
+            json: json_mode,
         };
-        return extension.run(sub_matches, &context);
-    }
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    match cli.command {
-        Command::Validate(args) => validate::run_validate(args, &config, &globals),
-        Command::Test(args) => test::run_test(args, &config, &globals),
-        Command::Eval(args) => eval::run_eval_command(args, &config, &globals),
-        Command::Batch(args) => batch_cmd::run_batch_command(args, &config, &globals),
-        Command::Report(args) => report::run_report(args, &config, &globals),
-        #[cfg(feature = "dashboard")]
-        Command::Dashboard(args) => dashboard::run_dashboard(args, &globals),
-        Command::Bundle(args) => bundle::run_bundle(args, &globals),
-        Command::Promote(args) => promote::run_promote(args, &globals),
-        Command::Export(args) => export::run_export(args, &globals),
-        Command::Verify(args) => verify::run_verify(args, &globals),
-        Command::Completions(args) => completions::run_completions(args),
-        Command::Update(args) => update::run_update(args),
-        Command::Doctor(args) => doctor::run_doctor(args, &config),
-        Command::Metrics(args) => metrics::run_metrics(args, &globals),
-        Command::Compliance(args) => compliance::run_compliance(args, &globals, &config),
-        Command::Scope(args) => scope::run_scope(args, &globals),
-        Command::Compare(args) => compare::run_compare(args, &globals),
-    }
+        if let Some(extension) = extension {
+            let (_, sub_matches) = matches.subcommand().expect("extension subcommand matched");
+            let context = ExtensionContext {
+                config: &config,
+                globals: &globals,
+            };
+            return extension.run(sub_matches, &context);
+        }
+        let command = match StockCommand::from_arg_matches(&matches) {
+            Ok(StockCommand::Builtin(command)) => command,
+            Ok(StockCommand::Update(args)) => return update::run_update(args),
+            Err(e) => return diagnostic(e),
+        };
+        match command {
+            Command::Validate(args) => validate::run_validate(args, &config, &globals),
+            Command::Test(args) => test::run_test(args, &config, &globals),
+            Command::Eval(args) => eval::run_eval_command(args, &config, &globals, &argv),
+            Command::Batch(args) => batch_cmd::run_batch_command(args, &config, &globals),
+            Command::Report(args) => report::run_report(args, &config, &globals),
+            #[cfg(feature = "dashboard")]
+            Command::Dashboard(args) => dashboard::run_dashboard(args, &globals),
+            Command::Bundle(args) => bundle::run_bundle(args, &globals),
+            Command::Promote(args) => promote::run_promote(args, &globals),
+            Command::Export(args) => export::run_export(args, &globals),
+            Command::Verify(args) => verify::run_verify(args, &globals),
+            Command::Completions(args) => completions::run_completions(args),
+            Command::Doctor(args) => doctor::run_doctor(args, &config),
+            Command::Metrics(args) => metrics::run_metrics(args, &globals),
+            Command::Compliance(args) => compliance::run_compliance(args, &globals, &config),
+            Command::Scope(args) => scope::run_scope(args, &globals),
+            Command::Compare(args) => compare::run_compare(args, &globals),
+        }
+    })
 }
 
 fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
@@ -398,7 +463,7 @@ mod tests {
     #[test]
     fn help_lists_each_visible_command_with_its_about() {
         let cmd = Cli::command();
-        let template = help_template(&cmd, &help_groups(&CliOptions::default()));
+        let template = help_template(&cmd, &help_groups(&cmd));
         for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
             if sub.get_name() == "help" {
                 continue;
@@ -446,7 +511,10 @@ mod tests {
     #[test]
     fn extensions_are_listed_in_their_help_groups() {
         console::set_colors_enabled(false);
-        let help = cli_command(&options()).render_help().to_string();
+        let help = cli_command(&options(), false)
+            .unwrap()
+            .render_help()
+            .to_string();
         let run_it = help.find("Run it:").expect("Run it group");
         let results = help.find("Results:").expect("Results group");
         let probe = help.find("  probe ").expect("probe listed");
@@ -464,27 +532,33 @@ mod tests {
     }
 
     #[test]
-    fn every_extension_command_is_in_exactly_one_help_group() {
-        let options = options();
-        let groups = help_groups(&options);
-        for extension in &options.extensions {
-            let name = extension.command().get_name().to_owned();
-            let hits = groups
-                .iter()
-                .filter(|(_, names)| names.contains(&name))
-                .count();
-            assert_eq!(hits, 1, "{name}");
-        }
+    fn embedded_command_tree_excludes_stock_updater_and_rejects_collisions() {
+        assert!(cli_command(&options(), false)
+            .unwrap()
+            .find_subcommand("update")
+            .is_none());
+        let colliding = options().extension(Dummy {
+            name: "eval",
+            group: "Extras",
+        });
+        assert!(cli_command(&colliding, false)
+            .unwrap_err()
+            .to_string()
+            .contains("already registered"));
     }
 
     #[test]
     fn version_suffix_is_shown() {
-        let version = cli_command(&options()).render_version().to_string();
+        let version = cli_command(&options(), false)
+            .unwrap()
+            .render_version()
+            .to_string();
         assert_eq!(
             version.trim(),
             format!("agc {} (extra 1.0)", env!("CARGO_PKG_VERSION"))
         );
-        let plain = cli_command(&CliOptions::default())
+        let plain = cli_command(&CliOptions::default(), true)
+            .unwrap()
             .render_version()
             .to_string();
         assert_eq!(plain.trim(), format!("agc {}", env!("CARGO_PKG_VERSION")));
@@ -493,7 +567,9 @@ mod tests {
     #[test]
     fn config_path_is_found_by_id_in_any_command() {
         let find = |args: &[&str]| {
-            let matches = cli_command(&options()).get_matches_from(args);
+            let matches = cli_command(&options(), false)
+                .unwrap()
+                .get_matches_from(args);
             extension::config_path(&matches)
         };
         let path = |p: &str| Some(std::path::PathBuf::from(p));

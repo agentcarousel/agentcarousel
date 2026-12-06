@@ -214,13 +214,6 @@ pub fn resolve_schema_path(config: &ResolvedConfig) -> PathBuf {
         .join("skill-definition.schema.json")
 }
 
-pub fn apply_history_db_env(config: &ResolvedConfig) {
-    if let Some(path) = &config.report.history_db {
-        let expanded = expand_tilde(path);
-        env::set_var("AGENTCAROUSEL_HISTORY_DB", expanded);
-    }
-}
-
 pub fn expand_tilde(path: &Path) -> PathBuf {
     let path_str = path.to_string_lossy();
     if let Some(stripped) = path_str.strip_prefix("~/") {

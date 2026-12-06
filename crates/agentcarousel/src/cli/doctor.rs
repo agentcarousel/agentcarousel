@@ -35,7 +35,7 @@ pub fn run_doctor(args: DoctorArgs, config: &ResolvedConfig) -> i32 {
     let checks = vec![
         check_api_keys(),
         check_config_file(),
-        check_history_db(config),
+        check_history_db(),
         check_fixtures_dir(),
         check_schema_file(config),
     ];
@@ -180,8 +180,8 @@ fn check_config_file() -> Check {
     }
 }
 
-fn check_history_db(config: &ResolvedConfig) -> Check {
-    let db_path = history_db_path(config);
+fn check_history_db() -> Check {
+    let db_path = crate::reporters::history_path();
     if let Some(parent) = db_path.parent() {
         if let Err(err) = std::fs::create_dir_all(parent) {
             return Check {
@@ -247,20 +247,5 @@ fn check_schema_file(config: &ResolvedConfig) -> Check {
                 schema_path.display()
             ),
         }
-    }
-}
-
-fn history_db_path(config: &ResolvedConfig) -> std::path::PathBuf {
-    if let Ok(path) = std::env::var("AGENTCAROUSEL_HISTORY_DB") {
-        return std::path::PathBuf::from(path);
-    }
-    if let Some(ref path) = config.report.history_db {
-        return super::config::expand_tilde(path);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    if cfg!(target_os = "macos") {
-        std::path::PathBuf::from(home).join("Library/Application Support/agentcarousel/history.db")
-    } else {
-        std::path::PathBuf::from(home).join(".local/share/agentcarousel/history.db")
     }
 }

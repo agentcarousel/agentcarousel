@@ -3,7 +3,7 @@
 //! A program that embeds agc builds its own `agc` with [`run_with`](super::run_with) and a
 //! list of [`CliExtension`]s. Each extension contributes one top-level subcommand. It is
 //! listed in `agc --help` under its own group, parsed with the built-in commands, and run with
-//! the loaded configuration and global options. Built-in commands behave exactly as in `agc`.
+//! the loaded configuration and global options. The stock self-updater is available only through the stock entry point.
 use clap::ArgMatches;
 use std::path::PathBuf;
 
@@ -79,9 +79,9 @@ pub(super) fn config_path(matches: &ArgMatches) -> Option<PathBuf> {
         .and_then(|(_, sub_matches)| config_path(sub_matches));
     nested.or_else(|| {
         matches
-            .try_get_one::<PathBuf>("config")
+            .try_get_raw("config")
             .ok()
             .flatten()
-            .cloned()
+            .and_then(|mut values| values.next().map(PathBuf::from))
     })
 }

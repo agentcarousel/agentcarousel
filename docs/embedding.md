@@ -69,7 +69,7 @@ fn main() {
 
 ## Adding commands
 
-A program can build its own `agc` binary with extra top-level commands. Built-in commands are unchanged.
+A program can build its own `agc` binary with extra top-level commands. Only the stock entry point registers the upstream self-updater. An embedding program can register its own `update` extension. Command names and aliases must be unique.
 
 ```rust
 use agentcarousel::embed::{run_with, AgentArgs, CliExtension, CliOptions, ConfigArg, ExtensionContext};

@@ -256,8 +256,15 @@ fn open_connection() -> Result<Connection, HistoryError> {
     Connection::open(path.clone()).map_err(|source| HistoryError::ConnectError { path, source })
 }
 
-fn history_path() -> PathBuf {
-    if let Ok(path) = env::var("AGENTCAROUSEL_HISTORY_DB") {
+tokio::task_local! {
+    pub(crate) static HISTORY_DB: Option<PathBuf>;
+}
+
+pub(crate) fn history_path() -> PathBuf {
+    if let Ok(Some(path)) = HISTORY_DB.try_with(Clone::clone) {
+        return path;
+    }
+    if let Some(path) = env::var_os("AGENTCAROUSEL_HISTORY_DB") {
         return PathBuf::from(path);
     }
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());

@@ -114,7 +114,12 @@ fn adapter_reported_model(run: &crate::core::Run) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
+pub fn run_eval_command(
+    args: EvalArgs,
+    config: &ResolvedConfig,
+    globals: &GlobalOptions,
+    argv: &[std::ffi::OsString],
+) -> i32 {
     if globals.verbose >= 2 {
         std::env::set_var("AGENTCAROUSEL_DEBUG_JUDGE", "1");
     }
@@ -382,7 +387,9 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     } else {
         None
     };
-    run.summary.command_line = Some(recorded_command_line(std::env::args()));
+    run.summary.command_line = Some(recorded_command_line(
+        argv.iter().map(|arg| arg.to_string_lossy().into_owned()),
+    ));
 
     let _ = persist_run(&run);
 
