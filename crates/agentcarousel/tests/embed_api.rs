@@ -5,13 +5,14 @@
 //! removes or changes the signature of an embed item, this file stops compiling. Update
 //! `docs/embedding.md` and the CHANGELOG with any intentional change.
 use agentcarousel::embed::{
-    generate_case_output, load_config, load_fixture, lookup_pricing, prefetch_pricing, run_eval,
-    scrub_case_results, AgentAdapterConfig, AgentDescriptor, Case, CaseResult, CaseStatus,
-    ConfigError, EvalConfig, EvalSettings, ExecutionTrace, FixtureFile, FixtureLoadError,
-    GenerationMode, GenerationResult, GeneratorError, GeneratorSettings, GlobalOptions,
-    HttpAgentConfig, JudgeSettings, MockEngine, MockError, MockStub, ModelPricing, OutputSettings,
-    ReportSettings, ResolvedConfig, Run, RunnerConfig, RunnerSettings, SecretScrubber, TraceSource,
-    TraceStep, ValidateSettings,
+    generate_case_output, load_config, load_fixture, lookup_pricing, prefetch_pricing, run,
+    run_eval, run_with, run_with_args, scrub_case_results, AgentAdapterConfig, AgentArgs,
+    AgentDescriptor, Case, CaseResult, CaseStatus, CliExtension, CliOptions, ConfigArg,
+    ConfigError, EvalConfig, EvalSettings, ExecutionTrace, ExtensionContext, FixtureFile,
+    FixtureLoadError, GenerationMode, GenerationResult, GeneratorError, GeneratorSettings,
+    GlobalOptions, HttpAgentConfig, JudgeSettings, MockEngine, MockError, MockStub, ModelPricing,
+    OutputSettings, ReportSettings, ResolvedConfig, Run, RunnerConfig, RunnerSettings,
+    SecretScrubber, TraceSource, TraceStep, ValidateSettings,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -169,6 +170,13 @@ fn signatures_are_stable() {
         OutputSettings,
     )> = None;
     let _: Option<(MockStub, HttpAgentConfig, SecretScrubber)> = None;
+    let _: fn() -> i32 = run;
+    let _: fn(CliOptions) -> i32 = run_with;
+    let _: fn(CliOptions, Vec<String>) -> i32 = run_with_args::<Vec<String>, String>;
+    let _: Option<(AgentArgs, ConfigArg)> = None;
+    let _: Option<&dyn CliExtension> = None;
+    let _: Option<&ExtensionContext<'_>> = None;
+    let _ = CliOptions::new().version_suffix("x").extensions.len();
     let _ = GlobalOptions {
         quiet: true,
         verbose: 0,

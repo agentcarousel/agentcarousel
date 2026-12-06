@@ -5,8 +5,8 @@ use crate::core::{
 use crate::fixtures::load_fixture;
 use crate::reporters::{persist_run, print_json, print_terminal};
 use crate::runner::{
-    flatten_cases, run_eval, submit_batch_only, AgentAdapterConfig, EvalConfig, GenerationMode,
-    GeneratorProvider, HttpAgentConfig, RunnerConfig,
+    flatten_cases, run_eval, submit_batch_only, EvalConfig, GenerationMode, GeneratorProvider,
+    RunnerConfig,
 };
 use clap::Parser;
 use console::style;
@@ -99,56 +99,8 @@ pub struct EvalArgs {
         value_name = "P0|P1|P2|P3"
     )]
     fail_on_severity: Option<crate::core::Severity>,
-    /// Run the agent under test as a subprocess speaking the `agc-agent/1` JSON-lines
-    /// protocol, instead of sending the prompt to a model. Tool calls the agent makes are
-    /// recorded as observed and answered from the mocks directory. Requires
-    /// --execution-mode live. Quoted like a shell command: --agent-cmd "python agent.py".
-    #[arg(help_heading = "Agent", long = "agent-cmd", value_name = "CMD")]
-    agent_cmd: Option<String>,
-    /// POST agc-agent/1 messages to this exact URL. Requires --execution-mode live.
-    #[arg(
-        help_heading = "Agent",
-        long,
-        value_name = "URL",
-        conflicts_with = "agent_cmd"
-    )]
-    agent_url: Option<String>,
-    /// Environment variable containing the HTTP agent bearer token.
-    #[arg(
-        help_heading = "Agent",
-        long,
-        value_name = "VAR",
-        requires = "agent_url"
-    )]
-    agent_token_env: Option<String>,
-    /// Permit cleartext HTTP to a literal loopback IP for a local agent.
-    #[arg(help_heading = "Agent", long, requires = "agent_url")]
-    allow_loopback_agent_http: bool,
-}
-
-fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, String> {
-    if (args.agent_url.is_some() || args.agent_cmd.is_some())
-        && !matches!(args.execution_mode, GenerationMode::Live)
-    {
-        return Err("agent adapters require --execution-mode live".into());
-    }
-    if let Some(endpoint) = &args.agent_url {
-        let http = HttpAgentConfig::new(
-            endpoint,
-            args.agent_token_env.as_deref(),
-            args.allow_loopback_agent_http,
-        )?;
-        return Ok(Some(AgentAdapterConfig::Http(http)));
-    }
-    let Some(raw) = args.agent_cmd.as_deref() else {
-        return Ok(None);
-    };
-    let command =
-        shlex::split(raw).ok_or_else(|| format!("--agent-cmd could not be parsed: {raw}"))?;
-    if command.is_empty() || command[0].trim().is_empty() {
-        return Err("agent command is empty".to_string());
-    }
-    Ok(Some(AgentAdapterConfig::Stdio { command }))
+    #[command(flatten)]
+    pub agent: super::agent_args::AgentArgs,
 }
 
 /// The model named in the first adapter step that reported one.
@@ -215,7 +167,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
         return ExitCode::ConfigError.as_i32();
     }
     let judge_enabled = args.judge && judge_selected;
-    let agent_adapter = match resolve_agent_adapter(&args) {
+    let agent_adapter = match args.agent.adapter_config(args.execution_mode) {
         Ok(adapter) => adapter,
         Err(err) => {
             eprintln!("error: {err}");

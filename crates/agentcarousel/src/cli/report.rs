@@ -2,7 +2,7 @@ use crate::core::Run;
 use crate::reporters::{fetch_run, list_runs, print_json, print_terminal, RunListing};
 use clap::{Parser, Subcommand};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::config::ResolvedConfig;
 use super::exit_codes::ExitCode;
@@ -14,9 +14,8 @@ use super::GlobalOptions;
 /// Every run from agc eval is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
 #[derive(Debug, Parser)]
 pub struct ReportArgs {
-    /// Config file path (default: agentcarousel.toml in the current directory).
-    #[arg(long)]
-    pub config: Option<PathBuf>,
+    #[command(flatten)]
+    pub config: super::ConfigArg,
     #[command(subcommand)]
     command: ReportCommand,
 }

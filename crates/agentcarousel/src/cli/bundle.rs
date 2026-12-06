@@ -23,9 +23,8 @@ use super::GlobalOptions;
     after_help = "Examples:\n  agc bundle pack fixtures/customer-support          # create a versioned bundle archive\n  agc bundle verify fixtures/customer-support        # verify bundle integrity"
 )]
 pub struct BundleArgs {
-    /// Config file path (default: agentcarousel.toml in the current directory).
-    #[arg(long)]
-    pub config: Option<PathBuf>,
+    #[command(flatten)]
+    pub config: super::ConfigArg,
     #[command(subcommand)]
     command: BundleCommand,
 }
