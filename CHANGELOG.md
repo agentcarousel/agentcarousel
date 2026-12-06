@@ -5,6 +5,7 @@
 ### Added
 
 - **`agentcarousel::embed`.** A small, stable API for programs that embed agc. It covers the fixture and run model, `run_eval`, mocks, single-case generation, configuration, pricing, and secret scrubbing. Changes to it will be listed here. [Embedding agc](docs/embedding.md)
+- **Extension commands for embedding programs.** `embed::run_with(CliOptions)` builds `agc` with extra top-level commands (`CliExtension`), each listed in `agc --help` under its own group and given the loaded config and global options, plus an optional `--version` suffix. `ConfigArg` and `AgentArgs` share the `--config` and agent-selection flags, so new commands parse them exactly like `agc eval`. [Embedding agc](docs/embedding.md#adding-commands)
 - **Forbidden tools.** A case can list tools the agent must never call:
   `expected.forbidden_tools: [write_note]`. Before, a case could only require tool calls. An agent
   that called an unmocked write tool got an error back, carried on, and could still pass.

@@ -10,6 +10,7 @@ pub use history::{
     fetch_run, find_previous_run, find_tagged_run, list_full_runs, list_full_runs_by_skill,
     list_runs, persist_run, tag_run, HistoryError, RunListing,
 };
+pub(crate) use history::{history_path, HISTORY_DB};
 pub use terminal::{print_terminal, print_terminal_summary};
 
 pub fn print_json(run: &crate::core::Run) {

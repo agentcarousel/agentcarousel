@@ -43,11 +43,6 @@ pub fn run_dashboard(args: DashboardArgs, globals: &GlobalOptions) -> i32 {
         }
     };
 
-    // Set the DB env var if --db was supplied.
-    if let Some(ref db) = args.db {
-        std::env::set_var("AGENTCAROUSEL_HISTORY_DB", db);
-    }
-
     let port = args.port;
     let dev = args.dev;
 

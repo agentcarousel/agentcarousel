@@ -31,6 +31,11 @@ pub use crate::cli::config::{
 };
 pub use crate::cli::GlobalOptions;
 
+// Building your own agc with extra commands.
+pub use crate::cli::{
+    run, run_with, run_with_args, AgentArgs, CliExtension, CliOptions, ConfigArg, ExtensionContext,
+};
+
 // Pricing and secret scrubbing.
 pub use crate::core::{lookup_pricing, prefetch_pricing, ModelPricing};
 pub use crate::runner::{scrub_case_results, SecretScrubber};

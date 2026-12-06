@@ -11,7 +11,7 @@ use api::AppState;
 
 pub use api::ReviewAnnotation;
 
-pub async fn serve(port: u16, _db_path: Option<PathBuf>, dev_mode: bool) -> Result<(), String> {
+pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Result<(), String> {
     let (tx, _rx) = broadcast::channel::<String>(32);
     let tx = Arc::new(tx);
 
@@ -28,7 +28,8 @@ pub async fn serve(port: u16, _db_path: Option<PathBuf>, dev_mode: bool) -> Resu
         });
     }
 
-    let reviews_path = reviews_path();
+    let db = db_path.unwrap_or_else(crate::reporters::history_path);
+    let reviews_path = db.with_file_name("reviews.jsonl");
     let state = Arc::new(AppState {
         event_tx: tx,
         reviews_path,
@@ -51,7 +52,12 @@ pub async fn serve(port: u16, _db_path: Option<PathBuf>, dev_mode: bool) -> Resu
             "/api/reviews",
             get(api::api_get_reviews).post(api::api_save_review),
         )
-        .with_state(state);
+        .with_state(state)
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                crate::reporters::HISTORY_DB.scope(Some(db.clone()), next.run(request))
+            },
+        ));
 
     let addr = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&addr)
@@ -64,17 +70,4 @@ pub async fn serve(port: u16, _db_path: Option<PathBuf>, dev_mode: bool) -> Resu
     axum::serve(listener, app)
         .await
         .map_err(|e| format!("server error: {e}"))
-}
-
-fn reviews_path() -> PathBuf {
-    if let Ok(db) = std::env::var("AGENTCAROUSEL_HISTORY_DB") {
-        let p = PathBuf::from(db);
-        return p.parent().unwrap_or(&p).join("reviews.jsonl");
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    if cfg!(target_os = "macos") {
-        PathBuf::from(home).join("Library/Application Support/agentcarousel/reviews.jsonl")
-    } else {
-        PathBuf::from(home).join(".local/share/agentcarousel/reviews.jsonl")
-    }
 }
