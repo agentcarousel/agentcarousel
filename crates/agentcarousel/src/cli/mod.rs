@@ -108,7 +108,7 @@ pub struct GlobalOptions {
 #[derive(Debug, Subcommand)]
 pub enum StockCommand {
     #[command(flatten)]
-    Builtin(Command),
+    Builtin(Box<Command>),
     /// Check for a newer release and install it
     Update(update::UpdateArgs),
 }
@@ -397,7 +397,7 @@ fn dispatch(options: CliOptions, mut cmd: clap::Command, argv: Vec<std::ffi::OsS
             return extension.run(sub_matches, &context);
         }
         let command = match StockCommand::from_arg_matches(&matches) {
-            Ok(StockCommand::Builtin(command)) => command,
+            Ok(StockCommand::Builtin(command)) => *command,
             Ok(StockCommand::Update(args)) => return update::run_update(args),
             Err(e) => return diagnostic(e),
         };
@@ -545,6 +545,21 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("already registered"));
+    }
+
+    #[cfg(not(feature = "dashboard"))]
+    #[test]
+    fn dashboard_extension_only_appears_in_its_own_group() {
+        let options = options().extension(Dummy {
+            name: "dashboard",
+            group: "Extras",
+        });
+        let help = cli_command(&options, false)
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert_eq!(help.matches("dashboard").count(), 1);
+        assert!(help.split_once("Extras:").unwrap().1.contains("dashboard"));
     }
 
     #[test]

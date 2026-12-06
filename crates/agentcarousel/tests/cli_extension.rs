@@ -1,7 +1,7 @@
 //! A program that builds its own agc with `run_with` gets its extension commands parsed,
 //! dispatched and given the config file named by their `--config`.
 use agentcarousel::embed::{
-    run_with_args, AgentArgs, CliExtension, CliOptions, ConfigArg, ExtensionContext, GenerationMode,
+    run_with_args, AgentArgs, CliExtension, CliOptions, ExtensionContext, GenerationMode,
 };
 use clap::{ArgMatches, Args, FromArgMatches};
 use std::fs;
@@ -19,7 +19,7 @@ struct Probe(Arc<Mutex<Seen>>);
 
 impl CliExtension for Probe {
     fn command(&self) -> clap::Command {
-        let cmd = ConfigArg::augment_args(clap::Command::new("probe"));
+        let cmd = clap::Command::new("probe").arg(clap::Arg::new("config").long("config"));
         AgentArgs::augment_args(cmd).about("Record what the extension receives")
     }
     fn help_group(&self) -> &'static str {
@@ -42,9 +42,6 @@ fn extension_is_dispatched_with_its_config_and_shared_agent_flags() {
     fs::create_dir_all(&dir).unwrap();
     let config = dir.join("custom.toml");
     fs::write(&config, "[runner]\ntimeout_secs = 77\n").unwrap();
-    // Keep history writes (if any) out of the user's database.
-    std::env::set_var("AGENTCAROUSEL_HISTORY_DB", dir.join("history.db"));
-
     let seen = Arc::new(Mutex::new(Seen::default()));
     let options = CliOptions::new()
         .extension(Probe(seen.clone()))
@@ -72,4 +69,61 @@ fn extension_is_dispatched_with_its_config_and_shared_agent_flags() {
         seen.adapter_error.as_deref(),
         Some("agent adapters require --execution-mode live")
     );
+}
+
+#[test]
+fn parser_returns_to_host() {
+    // A clap process exit on help would otherwise end the entire test binary successfully.
+    const CHILD: &str = "AGC_TEST_EMBEDDED_PARSER";
+    if std::env::var_os(CHILD).is_some() {
+        for (arg, code) in [("--help", 0), ("--version", 0), ("--unknown", 2)] {
+            assert_eq!(run_with_args(CliOptions::default(), ["host", arg]), code);
+        }
+        println!("host resumed after parsing");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "parser_returns_to_host", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("host resumed after parsing"));
+}
+
+#[test]
+fn eval_persists_supplied_arguments_in_its_configured_database() {
+    let previous = std::env::var_os("AGENTCAROUSEL_HISTORY_DB");
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("custom.db");
+    let config = temp.path().join("config.toml");
+    fs::write(
+        &config,
+        format!("[report]\nhistory_db = '{}'\n", db.display()),
+    )
+    .unwrap();
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/example-skill.yaml");
+    let argv = [
+        "host",
+        "eval",
+        fixture.to_str().unwrap(),
+        "--execution-mode",
+        "mock",
+        "--filter",
+        "example-skill/positive",
+        "--config",
+        config.to_str().unwrap(),
+    ];
+    assert_eq!(run_with_args(CliOptions::default(), argv), 0);
+    let run: String = rusqlite::Connection::open(db)
+        .unwrap()
+        .query_row("SELECT run_json FROM runs", [], |row| row.get(0))
+        .unwrap();
+    let run: serde_json::Value = serde_json::from_str(&run).unwrap();
+    assert_eq!(
+        run["summary"]["command_line"],
+        format!("agc {}", argv[1..].join(" "))
+    );
+    assert_eq!(std::env::var_os("AGENTCAROUSEL_HISTORY_DB"), previous);
 }
