@@ -1,10 +1,12 @@
+//! Per-case environment.
+//!
+//! A case's `env_overrides` apply to that case only. Earlier versions set them on the agc
+//! process with `set_var` for the duration of the case and restored them afterwards. Cases run
+//! concurrently on a multi-threaded runtime, so one case could see another's values, and an
+//! interrupted case could leave them behind. [`CaseEnv`] keeps the overrides as data instead:
+//! in-process lookups go through [`CaseEnv::var`], and the agent adapter passes them to its
+//! child process with `Command::envs`. The agc process environment is never modified.
 use std::collections::HashMap;
-use std::env;
-
-#[derive(Debug)]
-pub struct SandboxGuard {
-    previous: HashMap<String, Option<String>>,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
@@ -12,84 +14,53 @@ pub enum SandboxError {
     ApplyError,
 }
 
-pub struct Sandbox;
-
-impl Sandbox {
-    pub fn apply(overrides: &Option<HashMap<String, String>>, offline: bool) -> SandboxGuard {
-        let mut previous = HashMap::new();
-        scrub_secrets(overrides.as_ref(), &mut previous);
-        if let Some(overrides) = overrides {
-            for (key, value) in overrides {
-                previous.insert(key.clone(), env::var(key).ok());
-                env::set_var(key, value);
-            }
-        }
-        if offline {
-            previous.insert(
-                "AGENTCAROUSEL_OFFLINE".to_string(),
-                env::var("AGENTCAROUSEL_OFFLINE").ok(),
-            );
-            env::set_var("AGENTCAROUSEL_OFFLINE", "1");
-        }
-        SandboxGuard { previous }
-    }
+/// The environment one case sees: the agc process environment plus the case's overrides.
+#[derive(Debug, Clone, Default)]
+pub struct CaseEnv {
+    overrides: HashMap<String, String>,
 }
 
-impl Drop for SandboxGuard {
-    fn drop(&mut self) {
-        for (key, value) in &self.previous {
-            match value {
-                Some(value) => env::set_var(key, value),
-                None => env::remove_var(key),
-            }
+impl CaseEnv {
+    /// The process environment with no overrides.
+    pub fn process() -> Self {
+        Self::default()
+    }
+
+    /// The environment for a case with these `env_overrides`.
+    pub fn with_overrides(overrides: Option<&HashMap<String, String>>) -> Self {
+        Self {
+            overrides: overrides.cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Look up `key`: the case's override if it has one, else the process environment.
+    pub fn var(&self, key: &str) -> Option<String> {
+        match self.overrides.get(key) {
+            Some(value) => Some(value.clone()),
+            None => std::env::var(key).ok(),
         }
     }
 }
 
-fn scrub_secrets(
-    overrides: Option<&HashMap<String, String>>,
-    previous: &mut HashMap<String, Option<String>>,
-) {
-    let override_keys = overrides
-        .map(|map| {
-            map.keys()
-                .map(|key| key.to_ascii_uppercase())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let secret_markers = ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"];
-    let keys: Vec<String> = env::vars().map(|(key, _)| key).collect();
-    for key in keys {
-        let upper_key = key.to_ascii_uppercase();
-        if should_preserve_runtime_secret(&upper_key) {
-            continue;
-        }
-        if secret_markers
-            .iter()
-            .any(|marker| upper_key.contains(marker))
-            && !override_keys
-                .iter()
-                .any(|override_key| override_key == &upper_key)
-        {
-            previous.insert(key.clone(), env::var(&key).ok());
-            env::remove_var(key);
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn should_preserve_runtime_secret(upper_key: &str) -> bool {
-    const PRESERVED_SECRET_KEYS: [&str; 9] = [
-        "AGENTCAROUSEL_JUDGE_KEY",
-        "AGENTCAROUSEL_GENERATOR_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "OPENROUTER_API_KEY",
-        "agentcarousel_JUDGE_KEY",
-        "agentcarousel_GENERATOR_KEY",
-    ];
-    PRESERVED_SECRET_KEYS
-        .iter()
-        .any(|candidate| upper_key == candidate.to_ascii_uppercase())
+    const KEY: &str = "AGC_CASE_ENV_TEST_VALUE";
+
+    fn env_for(value: &str) -> CaseEnv {
+        CaseEnv::with_overrides(Some(&HashMap::from([(KEY.to_string(), value.to_string())])))
+    }
+
+    #[test]
+    fn overrides_win_and_fall_back_to_the_process_environment() {
+        let env = env_for("case");
+        assert_eq!(env.var(KEY).as_deref(), Some("case"));
+        assert_eq!(CaseEnv::process().var(KEY), None);
+        assert_eq!(
+            CaseEnv::process().var("PATH"),
+            std::env::var("PATH").ok(),
+            "lookups without an override read the process environment"
+        );
+    }
 }

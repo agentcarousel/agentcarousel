@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use super::sandbox::CaseEnv;
 use super::RunnerConfig;
 use crate::providers::custom::{self, CustomError};
 use crate::providers::{
@@ -178,7 +179,8 @@ pub async fn generate_case_output(
             .await;
     }
 
-    let key = resolve_generator_key(provider)?;
+    let case_env = CaseEnv::with_overrides(case.input.env_overrides.as_ref());
+    let key = resolve_generator_key_in(provider, &case_env)?;
     let system = resolve_system_prompt(case);
     let turns = build_message_turns(case);
     match provider {
@@ -241,10 +243,18 @@ async fn generate_custom_model(
 }
 
 pub(super) fn resolve_generator_key(provider: GeneratorProvider) -> Result<String, GeneratorError> {
+    resolve_generator_key_in(provider, &CaseEnv::process())
+}
+
+/// Find the generator key in a case's environment (its overrides, then the process).
+fn resolve_generator_key_in(
+    provider: GeneratorProvider,
+    env: &CaseEnv,
+) -> Result<String, GeneratorError> {
     let key = provider
         .key_candidates()
         .iter()
-        .find_map(|k| std::env::var(k).ok())
+        .find_map(|k| env.var(k))
         .ok_or_else(|| {
             GeneratorError::Fatal(format!(
                 "missing generator API key; set one of {}",

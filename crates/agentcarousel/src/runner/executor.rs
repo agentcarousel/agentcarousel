@@ -1,4 +1,3 @@
-use super::sandbox::Sandbox;
 use super::tracer::{SecretScrubber, Tracer};
 use super::{agent_adapter, generator, GenerationMode, RunnerConfig};
 use crate::core::{
@@ -94,8 +93,6 @@ async fn run_case_inner(
             start,
         );
     }
-
-    let _sandbox = Sandbox::apply(&case.input.env_overrides, config.offline);
 
     if let Some(tool_sequence) = case.expected.tool_sequence.as_ref() {
         for expectation in tool_sequence {
