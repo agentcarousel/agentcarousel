@@ -15,7 +15,7 @@ mod agent_http;
 mod aggregation;
 mod batch;
 mod executor;
-mod generator;
+pub(crate) mod generator;
 mod git_revision;
 mod orchestration;
 mod sandbox;
