@@ -1,7 +1,7 @@
-use agentcarousel_core::{annotate_run_cost, CaseStatus};
-use agentcarousel_fixtures::load_fixture;
-use agentcarousel_reporters::{persist_run, print_terminal_summary};
-use agentcarousel_runner::{run_eval, BatchStateStore, EvalConfig, GenerationMode, RunnerConfig};
+use crate::core::{annotate_run_cost, CaseStatus};
+use crate::fixtures::load_fixture;
+use crate::reporters::{persist_run, print_terminal_summary};
+use crate::runner::{run_eval, BatchStateStore, EvalConfig, GenerationMode, RunnerConfig};
 use clap::{Parser, Subcommand};
 use console::style;
 use std::path::PathBuf;

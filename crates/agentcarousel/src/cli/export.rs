@@ -1,6 +1,6 @@
 use crate::core::hex_util::hex_lower;
-use agentcarousel_core::{CaseStatus, Role, Run};
-use agentcarousel_reporters::{fetch_run, list_runs};
+use crate::core::{CaseStatus, Role, Run};
+use crate::reporters::{fetch_run, list_runs};
 use chrono::Utc;
 use clap::Parser;
 use flate2::write::GzEncoder;

@@ -1,6 +1,6 @@
-use agentcarousel_fixtures::load_fixture;
-use agentcarousel_reporters::{persist_run, print_json, print_terminal};
-use agentcarousel_runner::{run_fixtures, GenerationMode, RunnerConfig};
+use crate::fixtures::load_fixture;
+use crate::reporters::{persist_run, print_json, print_terminal};
+use crate::runner::{run_fixtures, GenerationMode, RunnerConfig};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -63,7 +63,7 @@ pub struct TestArgs {
     /// (P0 most severe). Failures below it are reported but don't fail the run;
     /// failures in cases without a severity still fail it. Default: any failure fails.
     #[arg(long = "fail-on-severity", value_name = "P0|P1|P2|P3")]
-    fail_on_severity: Option<agentcarousel_core::Severity>,
+    fail_on_severity: Option<crate::core::Severity>,
 }
 
 pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
@@ -151,7 +151,7 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
             "json" => print_json(&run),
             _ => {
                 if globals.quiet {
-                    agentcarousel_reporters::print_terminal_summary(&run);
+                    crate::reporters::print_terminal_summary(&run);
                 } else {
                     print_terminal(&run, globals.verbose > 0);
                 }

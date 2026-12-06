@@ -1,6 +1,6 @@
 //! Severity tallies and the `--fail-on-severity` gate for `agc eval` / `agc test`.
 
-use agentcarousel_core::{CaseResult, CaseStatus, Severity};
+use crate::core::{CaseResult, CaseStatus, Severity};
 
 /// Failed cases counted by severity. `unrated` counts failures whose case has no severity.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -142,7 +142,7 @@ mod tests {
 
 #[cfg(test)]
 mod case_tests {
-    use agentcarousel_core::{Case, Severity};
+    use crate::core::{Case, Severity};
 
     fn case_yaml(extra: &str) -> Case {
         serde_yaml::from_str(&format!(

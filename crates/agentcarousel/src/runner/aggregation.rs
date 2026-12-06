@@ -1,8 +1,8 @@
-use agentcarousel_core::{
+use crate::core::{
     Case, CaseId, CaseResult, CaseStatus, EvalScores, ExecutionTrace, Metrics, OverallStatus,
     ProviderErrorMetrics, RubricScore, RunSummary, Severity,
 };
-use agentcarousel_evaluators::EvaluatorKind;
+use crate::evaluators::EvaluatorKind;
 use std::collections::{HashMap, HashSet};
 
 /// Not-tested placeholder for a suite case that produced no result (assurance spec INV-1).
@@ -339,7 +339,7 @@ fn aggregate_eval_scores(
         weight: f32,
         count: u32,
         rationale: Option<String>,
-        source: Option<agentcarousel_core::ScoreSource>,
+        source: Option<crate::core::ScoreSource>,
         critical: bool,
         judge_sum: f32,
         judge_count: u32,
@@ -575,10 +575,10 @@ fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
 /// Combine the score provenance of one rubric item across repetitions. When methods differ,
 /// an LLM judge anywhere makes the averaged score judge-derived (assurance spec INV-4).
 fn merge_score_source(
-    current: Option<agentcarousel_core::ScoreSource>,
-    next: Option<agentcarousel_core::ScoreSource>,
-) -> Option<agentcarousel_core::ScoreSource> {
-    use agentcarousel_core::ScoreSource;
+    current: Option<crate::core::ScoreSource>,
+    next: Option<crate::core::ScoreSource>,
+) -> Option<crate::core::ScoreSource> {
+    use crate::core::ScoreSource;
     match (current, next) {
         (None, other) | (other, None) => other,
         (Some(a), Some(b)) if a == b => Some(a),
@@ -623,7 +623,7 @@ mod aggregate_status_tests {
 #[cfg(test)]
 mod score_source_tests {
     use super::merge_score_source;
-    use agentcarousel_core::ScoreSource::*;
+    use crate::core::ScoreSource::*;
 
     #[test]
     fn judge_anywhere_dominates_mixed_sources() {

@@ -1,4 +1,4 @@
-use agentcarousel_core::FixtureFile;
+use crate::core::FixtureFile;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::fs;

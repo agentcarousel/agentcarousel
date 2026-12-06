@@ -1,4 +1,4 @@
-use agentcarousel_fixtures::{load_fixture_value, validate_fixture_value, SchemaLocation};
+use crate::fixtures::{load_fixture_value, validate_fixture_value, SchemaLocation};
 use clap::Parser;
 use console::style;
 use serde::Serialize;
@@ -178,7 +178,7 @@ fn validate_scope_in(dir: &Path) -> Option<ValidationReport> {
         }
     };
     let fixture =
-        super::scope::fixture_in(dir).and_then(|p| agentcarousel_fixtures::load_fixture(&p).ok());
+        super::scope::fixture_in(dir).and_then(|p| crate::fixtures::load_fixture(&p).ok());
     let issues = super::scope::check_profile(&profile, fixture.as_ref());
     Some(ValidationReport {
         path,

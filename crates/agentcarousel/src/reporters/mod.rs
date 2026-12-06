@@ -12,7 +12,7 @@ pub use history::{
 };
 pub use terminal::{print_terminal, print_terminal_summary};
 
-pub fn print_json(run: &agentcarousel_core::Run) {
+pub fn print_json(run: &crate::core::Run) {
     let payload = serde_json::to_string_pretty(run).unwrap_or_else(|_| "{}".to_string());
     println!("{payload}");
 }

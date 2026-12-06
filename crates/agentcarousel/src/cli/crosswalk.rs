@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use agentcarousel_core::{CaseStatus, Run};
-use agentcarousel_reporters::{fetch_run, list_full_runs};
+use crate::core::{CaseStatus, Run};
+use crate::reporters::{fetch_run, list_full_runs};
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

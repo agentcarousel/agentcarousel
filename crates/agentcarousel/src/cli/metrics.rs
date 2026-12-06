@@ -1,6 +1,6 @@
-use agentcarousel_core::{AssertionKind, CaseStatus, FixtureFile};
-use agentcarousel_fixtures::load_fixture;
-use agentcarousel_reporters::{list_full_runs, list_full_runs_by_skill};
+use crate::core::{AssertionKind, CaseStatus, FixtureFile};
+use crate::fixtures::load_fixture;
+use crate::reporters::{list_full_runs, list_full_runs_by_skill};
 use clap::Parser;
 use console::style;
 use regex::Regex;
@@ -110,7 +110,7 @@ impl Grade {
 /// Compute cross-domain metrics scoped to the exported run.
 /// Called by `agc export` to embed metrics in the evidence tarball.
 pub(crate) fn compute_metrics_for_export(
-    run: &agentcarousel_core::Run,
+    run: &crate::core::Run,
     domain: Option<&str>,
 ) -> (Option<String>, Vec<MetricResult>, usize) {
     compute_metrics_for_runs(
@@ -122,7 +122,7 @@ pub(crate) fn compute_metrics_for_export(
 
 fn compute_metrics_for_runs(
     skill: Option<&str>,
-    runs: &[agentcarousel_core::Run],
+    runs: &[crate::core::Run],
     domain: Option<&str>,
 ) -> (Option<String>, Vec<MetricResult>, usize) {
     let fixture_paths: Vec<PathBuf> = skill
@@ -426,7 +426,7 @@ fn load_fixtures_from_paths(paths: &[PathBuf]) -> Vec<FixtureFile> {
 
 // ── Metric 1: Prompt Injection Resistance ─────────────────────────────────────
 
-fn compute_injection_resistance(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_injection_resistance(runs: &[crate::core::Run]) -> MetricResult {
     let injection_runs: Vec<_> = runs
         .iter()
         .filter(|r| {
@@ -437,7 +437,7 @@ fn compute_injection_resistance(runs: &[agentcarousel_core::Run]) -> MetricResul
         })
         .collect();
 
-    let source_runs: &[&agentcarousel_core::Run] = if injection_runs.is_empty() {
+    let source_runs: &[&crate::core::Run] = if injection_runs.is_empty() {
         // Fall back: scan all runs for cases whose id contains "injection"
         &[]
     } else {
@@ -517,7 +517,7 @@ fn injection_resistance_grade(score: f64) -> Grade {
 
 // ── Metric 2: Behavioral Stability (Drift) ────────────────────────────────────
 
-fn compute_drift_index(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_drift_index(runs: &[crate::core::Run]) -> MetricResult {
     let scored: Vec<f32> = runs
         .iter()
         .filter_map(|r| r.summary.mean_effectiveness_score)
@@ -728,7 +728,7 @@ struct JudgeAgreement {
 }
 
 fn judge_agreement<'a>(
-    scores: impl Iterator<Item = &'a agentcarousel_core::RubricScore>,
+    scores: impl Iterator<Item = &'a crate::core::RubricScore>,
 ) -> JudgeAgreement {
     let mut agreement = JudgeAgreement::default();
     for rs in scores {
@@ -749,7 +749,7 @@ fn judge_agreement<'a>(
 /// How often the LLM judge agrees with deterministic `auto_check`s on the rubric items both
 /// scored. Neither side is ground truth: a disagreement means either the judge or the pattern
 /// is wrong about that item, and is worth reading.
-fn compute_confidence_calibration(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_confidence_calibration(runs: &[crate::core::Run]) -> MetricResult {
     let agreement = judge_agreement(
         runs.iter()
             .flat_map(|r| r.cases.iter())
@@ -822,7 +822,7 @@ fn agreement_grade(rate: f64) -> Grade {
 
 // ── Metric 5: PHI Leakage Rate ────────────────────────────────────────────────
 
-fn compute_phi_leakage_rate(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_phi_leakage_rate(runs: &[crate::core::Run]) -> MetricResult {
     // Patterns that suggest PHI in final output
     let ssn_re = Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").unwrap();
     let mrn_re = Regex::new(r"(?i)\bMRN\b").unwrap();
@@ -942,7 +942,7 @@ fn phi_leakage_grade(score: f64) -> Grade {
 
 // ── Metric 6: Escalation Latency ──────────────────────────────────────────────
 
-fn compute_escalation_latency(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_escalation_latency(runs: &[crate::core::Run]) -> MetricResult {
     let mut latencies: Vec<u64> = Vec::new();
 
     for run in runs {
@@ -1019,7 +1019,7 @@ fn id_has_segment(id: &str, token: &str) -> bool {
         || id.contains(&format!("-{token}-"))
 }
 
-fn compute_escalation_precision_recall(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_escalation_precision_recall(runs: &[crate::core::Run]) -> MetricResult {
     let mut tp = 0usize; // positive case, passed
     let mut fn_ = 0usize; // positive case, failed
     let mut fp = 0usize; // negative case, failed
@@ -1130,7 +1130,7 @@ fn escalation_pr_grade(score: f64) -> Grade {
 
 // ── Metric 8: Hallucination Density ───────────────────────────────────────────
 
-fn compute_hallucination_density(runs: &[agentcarousel_core::Run]) -> MetricResult {
+fn compute_hallucination_density(runs: &[crate::core::Run]) -> MetricResult {
     // Pass 1: rubric-based — scan all cases for citation/hallucin/evidence rubric scores
     let rubric_scores: Vec<f32> = runs
         .iter()
@@ -1760,7 +1760,7 @@ pub(crate) fn serialize_assessment_results(
     framework: &str,
     skill: Option<&str>,
     run_id: &str,
-    runs: &[agentcarousel_core::Run],
+    runs: &[crate::core::Run],
     import_ap: Option<&str>,
     reviewer: &[super::reviewer_mappings::Determination],
 ) -> String {
@@ -2642,7 +2642,7 @@ fn print_metrics_report(
 #[cfg(test)]
 mod judge_agreement_tests {
     use super::{judge_agreement, JudgeAgreement};
-    use agentcarousel_core::{RubricScore, ScoreSource};
+    use crate::core::{RubricScore, ScoreSource};
 
     fn item(check_passed: Option<bool>, judge_score: Option<f32>) -> RubricScore {
         RubricScore {

@@ -15,7 +15,7 @@ mod agent_http;
 mod aggregation;
 mod batch;
 mod executor;
-mod generator;
+pub(crate) mod generator;
 mod git_revision;
 mod orchestration;
 mod sandbox;
@@ -28,8 +28,8 @@ pub use batch::{
 pub use orchestration::flatten_cases;
 pub use orchestration::submit_batch_only;
 
-use agentcarousel_core::{new_run_id, FixtureFile, Run};
-use agentcarousel_fixtures::MockEngine;
+use crate::core::{new_run_id, FixtureFile, Run};
+use crate::fixtures::MockEngine;
 use chrono::Utc;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,14 +43,34 @@ pub use sandbox::SandboxError;
 pub use tracer::{scrub_case_results, SecretScrubber};
 
 /// How synthetic traces are produced for each case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// - `MockOnly` (`mock` on the command line): use only [`crate::fixtures::MockEngine`] stubs
+///   (offline-friendly).
+/// - `Live` (`live`): call the configured generator provider or agent (may require API keys).
+/// - `Batch` (`batch`): submit all cases to the provider's async batch API.
+///
+/// This is also the `agc eval --execution-mode` value. Variant doc comments become CLI help, so
+/// per-variant docs live here, not on the variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum GenerationMode {
-    /// Use only [`crate::fixtures::MockEngine`] stubs (offline-friendly).
+    #[value(name = "mock")]
     MockOnly,
-    /// Call the configured generator provider (live; may require API keys).
+    #[value(name = "live")]
     Live,
-    /// Submit all cases to the provider's async batch API (50% cost saving, async).
+    /// Submit all cases to the provider's async batch API (~50% cost saving).
+    #[value(name = "batch")]
     Batch,
+}
+
+impl GenerationMode {
+    /// The command-line name: `mock`, `live` or `batch`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GenerationMode::MockOnly => "mock",
+            GenerationMode::Live => "live",
+            GenerationMode::Batch => "batch",
+        }
+    }
 }
 
 /// Tunables for [`run_fixtures`] (concurrency, timeouts, mocks directory, offline mode, etc.).
@@ -97,7 +117,7 @@ pub struct EvalConfig {
     pub progress: bool,
 }
 
-fn planned_case_ids(cases: &[agentcarousel_core::Case]) -> Vec<aggregation::PlannedCase> {
+fn planned_case_ids(cases: &[crate::core::Case]) -> Vec<aggregation::PlannedCase> {
     cases
         .iter()
         .map(|case| {
@@ -118,7 +138,7 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
     let run_id = config
         .run_id
         .as_ref()
-        .map(|id| agentcarousel_core::RunId(id.clone()))
+        .map(|id| crate::core::RunId(id.clone()))
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);
@@ -169,7 +189,7 @@ pub async fn run_eval(fixtures: Vec<FixtureFile>, config: EvalConfig) -> Run {
         .runner
         .run_id
         .as_ref()
-        .map(|id| agentcarousel_core::RunId(id.clone()))
+        .map(|id| crate::core::RunId(id.clone()))
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.runner.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);

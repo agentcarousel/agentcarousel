@@ -1,4 +1,4 @@
-use agentcarousel_core::{Case, CaseResult, EvalScores, RubricItem, RubricScore, ScoreSource};
+use crate::core::{Case, CaseResult, EvalScores, RubricItem, RubricScore, ScoreSource};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use similar::TextDiff;

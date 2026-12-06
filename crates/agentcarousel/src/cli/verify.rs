@@ -136,7 +136,7 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
 }
 
 pub(super) struct SignedSource {
-    pub run: agentcarousel_core::Run,
+    pub run: crate::core::Run,
     pub run_digest: String,
     pub manifest_digest: String,
     pub limitations: Option<Value>,

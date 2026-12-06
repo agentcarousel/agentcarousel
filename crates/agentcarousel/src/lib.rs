@@ -15,6 +15,7 @@
 //! |--------|------|
 //! | [`cli`] | Clap-based CLI; [`cli::run`] is the process entrypoint. |
 //! | [`core`] | Serializable models, errors, and judge provider helpers. |
+//! | [`embed`] | Stable API for programs that embed agc; see `docs/embedding.md`. |
 //! | [`runner`] | Async execution: [`runner::run_fixtures`], [`runner::run_eval`]. |
 //! | [`evaluators`] | Rules, golden, process, and LLM judge evaluators. |
 //! | [`fixtures`] | Load and validate fixtures; [`fixtures::MockEngine`] for stubbed tool/LLM responses. |
@@ -43,6 +44,7 @@
 
 pub mod cli;
 pub mod core;
+pub mod embed;
 pub mod evaluators;
 pub mod fixtures;
 pub mod providers;
@@ -55,10 +57,3 @@ pub use evaluators::*;
 pub use fixtures::*;
 pub use reporters::*;
 pub use runner::*;
-
-extern crate self as agentcarousel_cli;
-extern crate self as agentcarousel_core;
-extern crate self as agentcarousel_evaluators;
-extern crate self as agentcarousel_fixtures;
-extern crate self as agentcarousel_reporters;
-extern crate self as agentcarousel_runner;

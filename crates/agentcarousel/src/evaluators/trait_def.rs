@@ -1,4 +1,4 @@
-use agentcarousel_core::{Case, CaseResult, EvalScores};
+use crate::core::{Case, CaseResult, EvalScores};
 use std::path::PathBuf;
 use thiserror::Error;
 

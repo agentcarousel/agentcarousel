@@ -1,4 +1,4 @@
-use agentcarousel_core::{CaseResult, ExecutionTrace, TraceStep};
+use crate::core::{CaseResult, ExecutionTrace, TraceStep};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn case_errors_are_scrubbed_and_marked() {
         let mut results = vec![crate::runner::executor::timeout_result(
-            agentcarousel_core::CaseId("demo/case".to_string()),
+            crate::core::CaseId("demo/case".to_string()),
             Vec::new(),
             Vec::new(),
         )];

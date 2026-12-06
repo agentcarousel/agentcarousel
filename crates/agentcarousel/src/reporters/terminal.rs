@@ -1,4 +1,4 @@
-use agentcarousel_core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
+use crate::core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
 use console::style;
 use serde_json::Value;
 
@@ -596,7 +596,7 @@ pub fn print_terminal_summary(run: &Run) {
     }
 }
 
-fn format_provider_errors(errors: &agentcarousel_core::ProviderErrorMetrics) -> Option<String> {
+fn format_provider_errors(errors: &crate::core::ProviderErrorMetrics) -> Option<String> {
     let mut parts = Vec::new();
     if errors.status_429 > 0 {
         parts.push(format!("429={}", errors.status_429));

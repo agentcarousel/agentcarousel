@@ -1,6 +1,4 @@
-use agentcarousel_core::{
-    compute_backoff_ms, is_retryable_status, retry_policy, Case, Message, Role,
-};
+use crate::core::{compute_backoff_ms, is_retryable_status, retry_policy, Case, Message, Role};
 use serde_json::json;
 use std::fmt;
 use std::sync::OnceLock;
@@ -745,7 +743,7 @@ pub fn generation_step_result(provider: GeneratorProvider, model: &str) -> serde
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentcarousel_core::{CaseId, CaseInput, Expected};
+    use crate::core::{CaseId, CaseInput, Expected};
 
     fn message(role: Role, content: &str) -> Message {
         Message {

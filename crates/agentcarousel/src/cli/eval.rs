@@ -1,14 +1,14 @@
-use agentcarousel_core::{
+use crate::core::{
     annotate_run_cost, judge_key_candidates, judge_provider_from_model, prefetch_pricing,
     CaseStatus, JudgeProvider,
 };
-use agentcarousel_fixtures::load_fixture;
-use agentcarousel_reporters::{persist_run, print_json, print_terminal};
-use agentcarousel_runner::{
+use crate::fixtures::load_fixture;
+use crate::reporters::{persist_run, print_json, print_terminal};
+use crate::runner::{
     flatten_cases, run_eval, submit_batch_only, AgentAdapterConfig, EvalConfig, GenerationMode,
     GeneratorProvider, HttpAgentConfig, RunnerConfig,
 };
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use console::style;
 use std::io::{stderr, IsTerminal};
 use std::path::PathBuf;
@@ -20,14 +20,6 @@ use super::fixture_utils::{
 };
 use super::output::JsonOutput;
 use super::GlobalOptions;
-
-#[derive(Debug, Clone, ValueEnum)]
-enum EvalExecutionMode {
-    Mock,
-    Live,
-    /// Submit all cases to the provider's async batch API (~50% cost saving).
-    Batch,
-}
 
 /// Run a suite against a live model or your own agent, and score the results.
 #[derive(Debug, Parser)]
@@ -66,8 +58,8 @@ pub struct EvalArgs {
     #[arg(help_heading = "Judge", short = 'J', long)]
     judge_model: Option<String>,
     /// `mock` replays recorded responses, `live` calls the model or agent, `batch` uses the provider's async batch API.
-    #[arg(help_heading = "Generation", short = 'x', long, value_enum, default_value_t = EvalExecutionMode::Mock)]
-    execution_mode: EvalExecutionMode,
+    #[arg(help_heading = "Generation", short = 'x', long, value_enum, default_value_t = GenerationMode::MockOnly)]
+    execution_mode: GenerationMode,
     /// Generator model name (overrides config `generator.model`).
     #[arg(help_heading = "Generation", short = 'm', long)]
     model: Option<String>,
@@ -106,7 +98,7 @@ pub struct EvalArgs {
         long = "fail-on-severity",
         value_name = "P0|P1|P2|P3"
     )]
-    fail_on_severity: Option<agentcarousel_core::Severity>,
+    fail_on_severity: Option<crate::core::Severity>,
     /// Run the agent under test as a subprocess speaking the `agc-agent/1` JSON-lines
     /// protocol, instead of sending the prompt to a model. Tool calls the agent makes are
     /// recorded as observed and answered from the mocks directory. Requires
@@ -136,7 +128,7 @@ pub struct EvalArgs {
 
 fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, String> {
     if (args.agent_url.is_some() || args.agent_cmd.is_some())
-        && !matches!(args.execution_mode, EvalExecutionMode::Live)
+        && !matches!(args.execution_mode, GenerationMode::Live)
     {
         return Err("agent adapters require --execution-mode live".into());
     }
@@ -160,11 +152,11 @@ fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, 
 }
 
 /// The model named in the first adapter step that reported one.
-fn adapter_reported_model(run: &agentcarousel_core::Run) -> Option<String> {
+fn adapter_reported_model(run: &crate::core::Run) -> Option<String> {
     run.cases
         .iter()
         .flat_map(|case| case.trace.steps.iter())
-        .filter(|step| step.kind == agentcarousel_core::StepKind::LlmCall)
+        .filter(|step| step.kind == crate::core::StepKind::LlmCall)
         .filter_map(|step| step.result.as_ref()?.get("model")?.as_str())
         .find(|model| *model != "unknown")
         .map(str::to_string)
@@ -244,7 +236,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
     }
     if matches!(
         args.execution_mode,
-        EvalExecutionMode::Live | EvalExecutionMode::Batch
+        GenerationMode::Live | GenerationMode::Batch
     ) && agent_adapter.is_none()
         && !matches!(generator_provider, GeneratorProvider::Custom)
         && resolve_generator_key(generator_provider).is_none()
@@ -257,11 +249,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
         );
         return ExitCode::ConfigError.as_i32();
     }
-    let generation_mode = match args.execution_mode {
-        EvalExecutionMode::Mock => GenerationMode::MockOnly,
-        EvalExecutionMode::Live => GenerationMode::Live,
-        EvalExecutionMode::Batch => GenerationMode::Batch,
-    };
+    let generation_mode = args.execution_mode;
 
     if globals.verbose > 0 {
         eprintln!(
@@ -290,7 +278,7 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
     let total_cases_for_hint: usize = fixtures.iter().map(|f| f.cases.len()).sum();
     if !globals.quiet
         && config.output.format != "json"
-        && matches!(args.execution_mode, EvalExecutionMode::Live)
+        && matches!(args.execution_mode, GenerationMode::Live)
         && agent_adapter.is_none()
         && total_cases_for_hint > 50
     {
@@ -417,11 +405,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     let subject = super::subject::build_run_subject(
         &fixture_paths,
         &fixtures,
-        match args.execution_mode {
-            EvalExecutionMode::Mock => "mock",
-            EvalExecutionMode::Live => "live",
-            EvalExecutionMode::Batch => "batch",
-        },
+        args.execution_mode.as_str(),
         judge_enabled.then_some(judge_model.as_str()),
         agent_adapter.as_ref(),
     );
@@ -460,7 +444,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             "json" => print_json(&run),
             _ => {
                 if globals.quiet {
-                    agentcarousel_reporters::print_terminal_summary(&run);
+                    crate::reporters::print_terminal_summary(&run);
                 } else {
                     print_terminal(&run, globals.verbose > 0);
                 }
@@ -491,7 +475,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     }
 }
 
-fn has_eval_failures(run: &agentcarousel_core::Run, threshold: f32) -> bool {
+fn has_eval_failures(run: &crate::core::Run, threshold: f32) -> bool {
     // Not-tested cases carry no scores; they are reported, not failed.
     run.cases
         .iter()
@@ -501,7 +485,7 @@ fn has_eval_failures(run: &agentcarousel_core::Run, threshold: f32) -> bool {
 
 /// A case fails eval when its status is a failure, it is held for human review, or its
 /// effectiveness is below threshold. A held case is not a pass, so it fails the exit code.
-fn case_fails_eval(case: &agentcarousel_core::CaseResult, threshold: f32) -> bool {
+fn case_fails_eval(case: &crate::core::CaseResult, threshold: f32) -> bool {
     super::severity::is_failed_status(case)
         || case.status == CaseStatus::NeedsHumanReview
         || case
@@ -521,7 +505,7 @@ fn cli_invocation_name() -> String {
         .unwrap_or_else(|| "agc".to_string())
 }
 
-fn print_eval_saved_run_hint(run: &agentcarousel_core::Run, to_stderr: bool) {
+fn print_eval_saved_run_hint(run: &crate::core::Run, to_stderr: bool) {
     let bin = cli_invocation_name();
     let id = run.id.0.as_str();
     let line1 = format!("run id: {id}");
@@ -535,7 +519,7 @@ fn print_eval_saved_run_hint(run: &agentcarousel_core::Run, to_stderr: bool) {
     }
 }
 
-fn print_postflight_hints(run: &agentcarousel_core::Run) {
+fn print_postflight_hints(run: &crate::core::Run) {
     let provider_errors = &run.summary.provider_errors;
     if provider_errors.status_429
         + provider_errors.status_500
@@ -562,7 +546,7 @@ fn key_example(keys: &[&str]) -> String {
         .unwrap_or_else(|| "export YOUR_API_KEY=your_key_here".to_string())
 }
 
-fn is_judge_selected(args: &EvalArgs, fixtures: &[agentcarousel_core::FixtureFile]) -> bool {
+fn is_judge_selected(args: &EvalArgs, fixtures: &[crate::core::FixtureFile]) -> bool {
     if args.evaluator == "judge" {
         return true;
     }

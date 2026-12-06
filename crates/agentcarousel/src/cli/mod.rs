@@ -5,7 +5,7 @@ mod compare;
 mod completions;
 pub mod compliance;
 pub mod compliance_mappings;
-mod config;
+pub(crate) mod config;
 mod crosswalk;
 #[cfg(feature = "dashboard")]
 mod dashboard;

@@ -1,4 +1,4 @@
-use agentcarousel_core::Run;
+use crate::core::Run;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 use std::env;
@@ -218,7 +218,7 @@ fn parse_stored_run(json: &str) -> Result<Run, HistoryError> {
 /// decided by no check or judge. Hold such a case at `NeedsHumanReview` and correct the summary,
 /// so reports, metrics, OSCAL and evidence built from the run agree.
 fn hold_undecided_cases(run: &mut Run) {
-    use agentcarousel_core::{CaseStatus, OverallStatus};
+    use crate::core::{CaseStatus, OverallStatus};
     let mut held = 0;
     for case in &mut run.cases {
         let undecided = case
@@ -294,7 +294,7 @@ mod hold_tests {
             "cases": [{
                 "case_id": "s/old", "status": "passed",
                 "trace": { "steps": [], "final_output": "ok", "redacted": false },
-                "metrics": serde_json::to_value(agentcarousel_core::Metrics::default()).unwrap(),
+                "metrics": serde_json::to_value(crate::core::Metrics::default()).unwrap(),
                 "eval_scores": {
                     "evaluator": "rules",
                     "rubric_scores": [{ "rubric_id": "partial", "score": 0.0, "weight": 1.0,
@@ -308,7 +308,7 @@ mod hold_tests {
         let run = parse_stored_run(&json.to_string()).expect("old run loads");
         assert_eq!(
             run.cases[0].status,
-            agentcarousel_core::CaseStatus::NeedsHumanReview
+            crate::core::CaseStatus::NeedsHumanReview
         );
         assert_eq!(run.summary.passed, 0);
         assert_eq!(run.summary.needs_human_review, 1);
