@@ -4,7 +4,7 @@
 #[cfg(feature = "dashboard")]
 pub mod dashboard;
 mod history;
-mod terminal;
+pub(crate) mod terminal;
 
 pub use history::{
     fetch_run, find_previous_run, find_tagged_run, list_full_runs, list_full_runs_by_skill,

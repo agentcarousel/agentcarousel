@@ -4,6 +4,11 @@ use serde_json::Value;
 
 const HUMAN_ERROR_MAX: usize = 280;
 
+/// `n` and the noun in the right number: `1 case`, `2 cases`.
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// Human-oriented case id: segment after the last `/`, or the full id.
 fn case_label(case_id: &str) -> &str {
     case_id.rsplit_once('/').map(|(_, s)| s).unwrap_or(case_id)
@@ -335,8 +340,10 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     let skill = header_skill_label(run);
     let n = run.summary.total;
     println!(
-        "🎠 AgentCarousel v{} · {} · {} cases",
-        run.agentcarousel_version, skill, n
+        "🎠 AgentCarousel v{} · {} · {}",
+        run.agentcarousel_version,
+        skill,
+        count(n as usize, "case", "cases")
     );
     println!();
     println!("{}", run_subtitle(run));
@@ -550,13 +557,15 @@ pub fn print_terminal(run: &Run, verbose: bool) {
 pub fn print_terminal_summary(run: &Run) {
     let skill = header_skill_label(run);
     println!(
-        "🎠 AgentCarousel v{} · {} · {} cases",
-        run.agentcarousel_version, skill, run.summary.total
+        "🎠 AgentCarousel v{} · {} · {}",
+        run.agentcarousel_version,
+        skill,
+        count(run.summary.total as usize, "case", "cases")
     );
     println!(
-        "{} {} cases (pass rate {:.0}%)",
+        "{} {} (pass rate {:.0}%)",
         style("Run").bold(),
-        run.summary.total,
+        count(run.summary.total as usize, "case", "cases"),
         run.summary.pass_rate * 100.0
     );
     if run.summary.failed > 0 || run.summary.errored > 0 || run.summary.timed_out > 0 {

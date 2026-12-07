@@ -387,8 +387,11 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             Ok(batch_id) => {
                 let n = cases_for_batch.len();
                 eprintln!(
-                    "Batch submitted: {} ({} cases)\n  status : agc batch status {}\n  fetch  : agc batch fetch {}",
-                    batch_id, n, batch_id, batch_id
+                    "Batch submitted: {} ({})\n  status : agc batch status {}\n  fetch  : agc batch fetch {}",
+                    batch_id,
+                    crate::reporters::terminal::count(n, "case", "cases"),
+                    batch_id,
+                    batch_id
                 );
                 return ExitCode::Ok.as_i32();
             }

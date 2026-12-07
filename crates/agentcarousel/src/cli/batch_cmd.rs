@@ -167,10 +167,10 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
     if !globals.quiet {
         let n: usize = fixtures.iter().map(|f| f.cases.len()).sum();
         eprintln!(
-            "Collecting batch {} ({} cases from {} fixtures)…",
+            "Collecting batch {} ({} from {})…",
             batch_id,
-            n,
-            fixtures.len()
+            crate::reporters::terminal::count(n, "case", "cases"),
+            crate::reporters::terminal::count(fixtures.len(), "fixture", "fixtures")
         );
     }
 

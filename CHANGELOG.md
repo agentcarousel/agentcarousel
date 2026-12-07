@@ -28,6 +28,13 @@
 
 ### Fixed
 
+- **Help is readable on light terminals.** `agc --help` used fixed RGB colors: the headings
+  measured 1.22:1 against a white background and the command names 1.88:1, below the 3:1 that
+  text needs. They now use the terminal's own cyan and bold, which each theme shows in a shade
+  that reads on its background. With colors off (`--no-color`, `NO_COLOR`, or output that isn't
+  a terminal), help is plain text as before.
+- **Counts read as words.** One case is now "1 case", not "1 cases", in the run banner, the
+  quiet summary, `eval` batch submission, `batch` collection, and `scope`.
 - **Concurrent cases no longer share environment changes.** agc used to set a case's `env_overrides` on its own process for the duration of the case, and hid secret-looking variables while it ran. Cases run in parallel, so one case could see another's values. agc now passes overrides only to that case's agent process and generator key lookup, and never modifies its own environment. agc no longer sets `AGENTCAROUSEL_OFFLINE`; nothing read it.
 
 ## 0.14.3 — 2026-12-04
