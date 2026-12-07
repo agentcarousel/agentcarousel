@@ -42,6 +42,14 @@ pub struct RunnerSettings {
     pub mock_dir: PathBuf,
 }
 
+impl RunnerSettings {
+    /// The mocks directory for a run: the command's `--mock-dir` flag when given,
+    /// otherwise `runner.mock_dir` from config. Shared by `agc test` and `agc eval`.
+    pub(crate) fn resolve_mock_dir(&self, flag: Option<&Path>) -> PathBuf {
+        flag.map_or_else(|| self.mock_dir.clone(), Path::to_path_buf)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ValidateSettings {
     pub schema_dir: PathBuf,

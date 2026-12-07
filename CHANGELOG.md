@@ -18,6 +18,7 @@
   - `agc validate` rejects a tool listed in both `tool_sequence` and `forbidden_tools`.
   - Older agc versions ignore the key. Run these suites with this version or later.
   [Fixture format](docs/fixture-format.md#forbidden_tools)
+- **`agc eval --mock-dir <dir>`.** Choose the mocks directory for one eval run, as `agc test` already could. It applies to model replies in mock mode and to tool results for an agent run with `--agent-cmd` or `--agent-url`, and overrides `runner.mock_dir`. `eval` has no `-m` short form because `-m` is `--model`. [CLI reference](docs/reference.md#agc-eval)
 
 ### Fixed
 
