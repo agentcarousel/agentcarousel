@@ -57,6 +57,11 @@ fn main() {
             "mock_dir_flag_answers_tool_calls",
             mock_dir_flag_answers_tool_calls,
         ),
+        ("error_stub_reaches_the_agent", error_stub_reaches_the_agent),
+        (
+            "http_error_stub_reaches_the_agent",
+            http_error_stub_reaches_the_agent,
+        ),
         (
             "protocol_violations_error_the_case",
             protocol_violations_error_the_case,
@@ -657,6 +662,81 @@ fn mock_dir_flag_answers_tool_calls() {
     let run = ws.eval("lookup", &filter);
     let miss = case(&run, "adapter-demo/looks-up-patient");
     assert_eq!(miss["status"], "failed", "{miss}");
+}
+
+const ERROR_MOCKS: &str = r#"[
+  {"tool": "lookup_patient", "args_match": {"id": "nope"}, "error": "chart service unavailable"},
+  {"tool": "lookup_patient", "args_match": {"id": "p1"}, "error": "chart service unavailable"}
+]"#;
+
+fn error_stub_reaches_the_agent() {
+    let ws = Workspace::new();
+    fs::write(ws.root().join("mocks/adapter-demo.json"), ERROR_MOCKS).unwrap();
+    // A matched error stub is a reply, not a miss, so strict mode doesn't stop the case.
+    for strict in ["0", "1"] {
+        let out = ws
+            .agc()
+            .env("AGC_STUB_AGENT", "miss")
+            .env("agentcarousel_MOCK_STRICT", strict)
+            .args([
+                "eval",
+                "fixtures/adapter-demo/cases.yaml",
+                "--execution-mode",
+                "live",
+                "--agent-cmd",
+                &agent_cmd(),
+                "--filter",
+                "adapter-demo/looks-up-patient",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let c = case(&envelope["data"], "adapter-demo/looks-up-patient");
+        assert_eq!(c["status"], "failed", "{c}");
+        assert_eq!(
+            c["trace"]["final_output"],
+            "lookup failed: chart service unavailable"
+        );
+        let result = steps(c)
+            .into_iter()
+            .find(|s| s["kind"] == "tool_result")
+            .unwrap();
+        assert_eq!(result["source"], "mock");
+        assert_eq!(
+            result["result"],
+            json!({"error": "chart service unavailable"})
+        );
+    }
+}
+
+fn http_error_stub_reaches_the_agent() {
+    let ws = Workspace::new();
+    fs::write(ws.root().join("mocks/adapter-demo.json"), ERROR_MOCKS).unwrap();
+    let mut server = mockito::Server::new();
+    let start = http_mock(&mut server)
+        .match_body(mockito::Matcher::PartialJson(json!({"type": "start"})))
+        .with_body(
+            serde_json::to_vec(&json!([
+                {"type":"tool_call", "id":"c1", "name":"lookup_patient", "args":{"id":"p1"}}
+            ]))
+            .unwrap(),
+        )
+        .create();
+    // Exact body: an error reply carries `error` and no `result`.
+    let continuation = http_mock(&mut server)
+        .match_body(mockito::Matcher::Json(json!({
+            "type": "tool_result", "id": "c1", "error": "chart service unavailable"
+        })))
+        .with_body(
+            serde_json::to_vec(&json!([{"type":"final", "output": "chart unavailable"}])).unwrap(),
+        )
+        .create();
+    let run = http_eval(&ws, &format!("{}/agent", server.url()), &[]);
+    start.assert();
+    continuation.assert();
+    let c = case(&run, HTTP_CASE);
+    assert_eq!(c["trace"]["final_output"], "chart unavailable", "{c}");
 }
 
 fn protocol_violations_error_the_case() {

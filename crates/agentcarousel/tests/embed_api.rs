@@ -9,9 +9,9 @@ use agentcarousel::embed::{
     scrub_case_results, AgentAdapterConfig, AgentDescriptor, Case, CaseResult, CaseStatus,
     ConfigError, EvalConfig, EvalSettings, ExecutionTrace, FixtureFile, FixtureLoadError,
     GenerationMode, GenerationResult, GeneratorError, GeneratorSettings, GlobalOptions,
-    HttpAgentConfig, JudgeSettings, MockEngine, MockError, MockStub, ModelPricing, OutputSettings,
-    ReportSettings, ResolvedConfig, Run, RunnerConfig, RunnerSettings, SecretScrubber, TraceSource,
-    TraceStep, ValidateSettings,
+    HttpAgentConfig, JudgeSettings, MockEngine, MockError, MockReply, MockStub, ModelPricing,
+    OutputSettings, ReportSettings, ResolvedConfig, Run, RunnerConfig, RunnerSettings,
+    SecretScrubber, TraceSource, TraceStep, ValidateSettings,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,12 +94,14 @@ fn mock_eval_through_embed() {
     let _: Option<&AgentDescriptor> = fixture.agent.as_ref();
 
     let engine: MockEngine = MockEngine::load_dir(&dir.path().join("mocks")).unwrap();
-    assert!(engine
-        .match_response(
+    assert!(matches!(
+        engine.match_reply(
             "agent_response",
             &serde_json::json!({"case_id": "embed-demo/greets"})
-        )
-        .is_some());
+        ),
+        Some(MockReply::Result(_))
+    ));
+    let _: Option<MockReply> = Some(MockReply::Error(String::new()));
 
     let config = EvalConfig {
         runner: runner_config(dir.path().join("mocks"), GenerationMode::MockOnly),

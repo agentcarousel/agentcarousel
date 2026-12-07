@@ -4,7 +4,7 @@ use crate::core::{
     Case, CaseResult, CaseStatus, ExecutionTrace, Metrics, StepKind, TraceSource, TraceStep,
 };
 use crate::evaluators::evaluate_case;
-use crate::fixtures::MockEngine;
+use crate::fixtures::{MockEngine, MockReply};
 use serde_json::json;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -111,9 +111,13 @@ async fn run_case_inner(
             });
             metrics.tool_calls += 1;
 
-            let response = mock_engine.match_response(&expectation.tool, &args);
-            match response {
-                Some(response) => {
+            let reply = mock_engine.match_reply(&expectation.tool, &args);
+            match reply {
+                Some(reply) => {
+                    let response = match reply {
+                        MockReply::Result(value) => value,
+                        MockReply::Error(message) => json!({ "error": message }),
+                    };
                     trace.steps.push(TraceStep {
                         index: trace.steps.len() as u32,
                         kind: StepKind::ToolResult,
@@ -164,13 +168,21 @@ async fn run_case_inner(
 
         // Attempt mock lookup once; branch on the result to avoid a double call.
         let mock_response = if use_mock {
-            mock_engine.match_response("agent_response", &args)
+            mock_engine.match_reply("agent_response", &args)
         } else {
             None
         };
 
-        if let Some(response) = mock_response {
-            trace.final_output = Some(extract_output(response));
+        if let Some(reply) = mock_response {
+            match reply {
+                MockReply::Result(response) => {
+                    trace.final_output = Some(extract_output(response));
+                }
+                MockReply::Error(message) => {
+                    status = CaseStatus::Error;
+                    error = Some(format!("agent_response mock returned an error: {message}"));
+                }
+            }
         } else {
             match config.generation_mode {
                 GenerationMode::Live | GenerationMode::Batch => {

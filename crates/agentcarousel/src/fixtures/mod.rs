@@ -8,5 +8,5 @@ mod schema;
 pub use loader::{
     fuzzy_removed_message, load_fixture, load_fixture_value, FixtureLoadError, FixtureSource,
 };
-pub use mock::{MockEngine, MockError, MockStub};
+pub use mock::{MockEngine, MockError, MockReply, MockStub};
 pub use schema::{validate_fixture_value, SchemaLocation, SchemaValidationIssue};

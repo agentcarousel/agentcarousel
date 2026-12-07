@@ -10,7 +10,7 @@ The crate's other modules are public so the `agc` binary and the library can sha
 |---|---|
 | Fixtures and runs | `FixtureFile`, `Case`, `AgentDescriptor`, `Run`, `CaseResult`, `CaseStatus`, `ExecutionTrace`, `TraceStep`, `TraceSource` |
 | Running | `load_fixture`, `run_eval`, `EvalConfig`, `RunnerConfig`, `GenerationMode`, `AgentAdapterConfig`, `HttpAgentConfig` |
-| Mocks | `MockEngine`, `MockStub`, `MockError` |
+| Mocks | `MockEngine`, `MockStub`, `MockReply`, `MockError` |
 | One-case generation | `generate_case_output`, `GenerationResult`, `GeneratorError` |
 | Configuration | `load_config`, `ResolvedConfig` and its settings structs, `ConfigError`, `GlobalOptions` |
 | Pricing and scrubbing | `prefetch_pricing`, `lookup_pricing`, `ModelPricing`, `scrub_case_results`, `SecretScrubber` |

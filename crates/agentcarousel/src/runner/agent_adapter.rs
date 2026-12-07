@@ -7,7 +7,7 @@
 use super::agent_http::HttpAgentConfig;
 use super::tracer::SecretScrubber;
 use crate::core::{Case, Message, StepKind, TraceSource, TraceStep};
-use crate::fixtures::MockEngine;
+use crate::fixtures::{MockEngine, MockReply};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -225,8 +225,9 @@ impl<'a> ProtocolState<'a> {
                     latency_ms,
                     TraceSource::Observed,
                 );
-                let (result, error) = match self.mock_engine.match_response(&name, &args) {
-                    Some(response) => (Some(response), None),
+                let (result, error) = match self.mock_engine.match_reply(&name, &args) {
+                    Some(MockReply::Result(response)) => (Some(response), None),
+                    Some(MockReply::Error(message)) => (None, Some(message)),
                     None => {
                         let miss = self.mock_engine.describe_miss(&name, &args);
                         if self.mock_strict && !self.forbidden_tools.contains(&name) {
@@ -237,7 +238,7 @@ impl<'a> ProtocolState<'a> {
                 };
                 let recorded = match (&result, &error) {
                     (Some(value), _) => value.clone(),
-                    (None, Some(miss)) => json!({ "error": miss }),
+                    (None, Some(message)) => json!({ "error": message }),
                     (None, None) => Value::Null,
                 };
                 push_step(
