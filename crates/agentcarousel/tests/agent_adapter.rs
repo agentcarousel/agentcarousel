@@ -54,6 +54,10 @@ fn main() {
             mock_miss_is_returned_to_the_agent,
         ),
         (
+            "mock_dir_flag_answers_tool_calls",
+            mock_dir_flag_answers_tool_calls,
+        ),
+        (
             "protocol_violations_error_the_case",
             protocol_violations_error_the_case,
         ),
@@ -623,6 +627,36 @@ fn mock_miss_is_returned_to_the_agent() {
     let envelope: Value = serde_json::from_slice(&strict.stdout).unwrap();
     let strict_case = case(&envelope["data"], "adapter-demo/looks-up-patient");
     assert_eq!(strict_case["status"], "error", "{strict_case}");
+}
+
+fn mock_dir_flag_answers_tool_calls() {
+    let ws = Workspace::new();
+    // Move the mocks out of the config default (`mocks`) so only --mock-dir can find them.
+    fs::create_dir_all(ws.root().join("alt-mocks")).unwrap();
+    fs::rename(
+        ws.root().join("mocks/adapter-demo.json"),
+        ws.root().join("alt-mocks/adapter-demo.json"),
+    )
+    .unwrap();
+    let filter = ["--filter", "adapter-demo/looks-up-patient"];
+
+    let run = ws.eval(
+        "lookup",
+        &[&filter[..], &["--mock-dir", "alt-mocks"]].concat(),
+    );
+    let hit = case(&run, "adapter-demo/looks-up-patient");
+    assert_eq!(hit["status"], "passed", "{hit}");
+    let result = steps(hit)
+        .into_iter()
+        .find(|s| s["kind"] == "tool_result")
+        .unwrap();
+    assert_eq!(result["source"], "mock");
+    assert_eq!(result["result"], json!({"name": "Ada"}));
+
+    // Without the flag the default directory is empty, so the same call misses.
+    let run = ws.eval("lookup", &filter);
+    let miss = case(&run, "adapter-demo/looks-up-patient");
+    assert_eq!(miss["status"], "failed", "{miss}");
 }
 
 fn protocol_violations_error_the_case() {

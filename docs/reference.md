@@ -119,6 +119,7 @@ agc eval [paths] [flags]
 | `--filter-tags <tags>` | string | — | No | Comma-separated tags; keep cases having any of them (e.g. `smoke,certification`) |
 | `-c, --concurrency <n>` | integer | config | No | Maximum cases in parallel |
 | `-t, --timeout <secs>` | integer | config | No | Per-case timeout |
+| `--mock-dir <dir>` | path | config | No | Directory of mock responses: model replies in `mock` mode and tool results for `--agent-cmd`/`--agent-url`. Overrides `runner.mock_dir`. Same as `agc test -m, --mock-dir` |
 | `-s, --seed <n>` | integer | `0` | No | Random seed for mock generation |
 | `-M, --disable-max-tokens` | boolean | off | No | Omit `max_tokens` from generator requests (not supported for Anthropic models) |
 | `--fail-on-severity <P0\|P1\|P2\|P3>` | string | off | No | Exit 1 only when a failing case's `severity` is at or above this level (P0 is most severe). Failures below it are reported on stderr but don't fail the run; failures in cases without a severity still fail it. Without the flag, any failure exits 1. Also on `agc test` |

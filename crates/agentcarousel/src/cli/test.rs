@@ -94,10 +94,7 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
     } else {
         args.offline.unwrap_or(default_offline)
     };
-    let mock_dir = args
-        .mock_dir
-        .clone()
-        .unwrap_or_else(|| config.runner.mock_dir.clone());
+    let mock_dir = config.runner.resolve_mock_dir(args.mock_dir.as_deref());
     let format = config.output.format.clone();
 
     let runner_config = RunnerConfig {

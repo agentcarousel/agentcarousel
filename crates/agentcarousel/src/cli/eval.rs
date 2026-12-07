@@ -72,6 +72,10 @@ pub struct EvalArgs {
     /// Per-case timeout in seconds.
     #[arg(help_heading = "Run", short = 't', long)]
     timeout: Option<u64>,
+    /// Directory of mock responses: scripted model replies in mock mode and tool results
+    /// for --agent-cmd/--agent-url. Overrides config `runner.mock_dir`.
+    #[arg(help_heading = "Run", long, value_name = "DIR")]
+    mock_dir: Option<PathBuf>,
     /// Glob matched against full case ids (`skill/case-id`). Example: `my-skill/judge-*` to run only judge-named cases; combine with `--evaluator all --judge`.
     #[arg(help_heading = "Selection", short = 'F', long)]
     filter: Option<String>,
@@ -309,7 +313,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         } else {
             config.runner.offline
         },
-        mock_dir: config.runner.mock_dir.clone(),
+        mock_dir: config.runner.resolve_mock_dir(args.mock_dir.as_deref()),
         generation_mode,
         generator_model: Some(generator_model.clone()),
         generator_max_tokens: if args.disable_max_tokens {
