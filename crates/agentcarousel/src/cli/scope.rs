@@ -484,7 +484,10 @@ fn print_coverage(cov: &ScopeCoverage) {
             c.category, c.planned_pct, c.actual_pct, c.cases
         );
     }
-    println!("  {} cases in total", cov.total_cases);
+    println!(
+        "  {} in total",
+        crate::reporters::terminal::count(cov.total_cases, "case", "cases")
+    );
     if !cov.uncategorized_cases.is_empty() {
         println!(
             "  {} case(s) match no risk category:",

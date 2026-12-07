@@ -30,24 +30,25 @@ mod update;
 mod validate;
 mod verify;
 
-use clap::builder::styling::{AnsiColor, Color, Effects, RgbColor, Style, Styles};
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::CompleteEnv;
 use std::io::IsTerminal;
 
 use config::load_config;
 
+/// Help colors. Named ANSI colors only: the terminal's theme picks a shade that reads on its
+/// own background. Fixed RGB values can't do that; the aquamarine used before measured
+/// 1.22:1 against a white background, far below the 3:1 that text needs.
 fn styles() -> Styles {
-    let blue = Some(Color::Rgb(RgbColor(127, 255, 212)));
-    let gray = Some(Color::Rgb(RgbColor(191, 189, 182)));
-    let dim = Some(Color::Rgb(RgbColor(108, 118, 128)));
+    let accent = AnsiColor::Cyan.on_default() | Effects::BOLD;
     Styles::styled()
-        .header(Style::new().fg_color(blue))
-        .usage(Style::new().fg_color(blue))
-        .literal(Style::new().fg_color(gray))
-        .placeholder(Style::new().fg_color(dim))
+        .header(accent)
+        .usage(accent)
+        .literal(Effects::BOLD.into())
+        .placeholder(Effects::ITALIC.into())
         .error(AnsiColor::Red.on_default() | Effects::BOLD)
-        .valid(Style::new().fg_color(blue))
+        .valid(AnsiColor::Cyan.on_default())
         .invalid(AnsiColor::Yellow.on_default())
 }
 
@@ -153,21 +154,9 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
 ];
 
 fn help_template(cmd: &clap::Command) -> String {
-    let colors = console::colors_enabled();
-    let heading = |s: &str| -> String {
-        if colors {
-            format!("\x1b[38;2;127;255;212m{s}\x1b[0m")
-        } else {
-            s.to_owned()
-        }
-    };
-    let name = |s: &str| -> String {
-        if colors {
-            format!("\x1b[38;2;191;189;182m{s}\x1b[0m")
-        } else {
-            s.to_owned()
-        }
-    };
+    // The same look as `styles()`. `console::style` drops the color when it's turned off.
+    let heading = |s: &str| console::style(s).cyan().bold().to_string();
+    let name = |s: &str| console::style(s).bold().to_string();
 
     let width = cmd
         .get_subcommands()
@@ -177,7 +166,10 @@ fn help_template(cmd: &clap::Command) -> String {
         .unwrap_or(0)
         .max("help".len());
 
-    let mut out = String::from("{about}\n\nUsage: agc [OPTIONS] <COMMAND>\n");
+    let mut out = format!(
+        "{{about}}\n\n{}: agc [OPTIONS] <COMMAND>\n",
+        heading("Usage")
+    );
     for (group, names) in HELP_GROUPS {
         let mut lines = String::new();
         for sub_name in *names {
