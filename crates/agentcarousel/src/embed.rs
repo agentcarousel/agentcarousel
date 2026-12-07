@@ -16,7 +16,9 @@ pub use crate::core::{
 };
 
 // Loading fixtures and running them.
-pub use crate::fixtures::{load_fixture, FixtureLoadError, MockEngine, MockError, MockStub};
+pub use crate::fixtures::{
+    load_fixture, FixtureLoadError, MockEngine, MockError, MockReply, MockStub,
+};
 pub use crate::runner::{
     run_eval, AgentAdapterConfig, EvalConfig, GenerationMode, HttpAgentConfig, RunnerConfig,
 };

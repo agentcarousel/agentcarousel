@@ -18,6 +18,12 @@
   - `agc validate` rejects a tool listed in both `tool_sequence` and `forbidden_tools`.
   - Older agc versions ignore the key. Run these suites with this version or later.
   [Fixture format](docs/fixture-format.md#forbidden_tools)
+- **Mock error stubs.** A mock stub can answer with `"error": "<message>"` instead of `"response"`, so a suite can test how an agent handles a failing tool. Before, only an unmatched call produced a tool error.
+  - An agent receives it as `tool_result.error`. Runs without an agent record `{"error": ...}` as the tool result.
+  - A matched error stub isn't a miss, so `agentcarousel_MOCK_STRICT=1` doesn't stop the case.
+  - Each stub needs exactly one of `response` or `error`. agc now reports a stub with neither, which it used to reject as a parse error, or with both.
+  - In `embed`, `MockEngine::match_reply` returns a `MockReply` (`Result` or `Error`) and replaces `match_response`. `MockStub.response` is now optional.
+  [Mock files](docs/fixture-format.md#mock-files)
 - **`agc eval --mock-dir <dir>`.** Choose the mocks directory for one eval run, as `agc test` already could. It applies to model replies in mock mode and to tool results for an agent run with `--agent-cmd` or `--agent-url`, and overrides `runner.mock_dir`. `eval` has no `-m` short form because `-m` is `--model`. [CLI reference](docs/reference.md#agc-eval)
 
 ### Fixed

@@ -4,12 +4,49 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+/// One entry in a mocks file. A stub answers with exactly one of `response` (the tool's result)
+/// or `error` (a tool error message); [`MockEngine::load_dir`] rejects a stub with neither or
+/// both.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MockStub {
     pub tool: String,
     #[serde(default)]
     pub args_match: Option<Value>,
-    pub response: Value,
+    /// The tool result. `"response": null` is a present, null result.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub response: Option<Value>,
+    /// A tool error message, sent to an agent as `tool_result.error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What a matched stub answers with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MockReply {
+    Result(Value),
+    Error(String),
+}
+
+impl MockStub {
+    fn reply(&self) -> MockReply {
+        match (&self.response, &self.error) {
+            (_, Some(message)) => MockReply::Error(message.clone()),
+            (Some(value), None) => MockReply::Result(value.clone()),
+            (None, None) => MockReply::Result(Value::Null),
+        }
+    }
+}
+
+/// Deserialize a field that is present as `Some`, even when its value is `null`.
+fn present<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Error)]
@@ -18,6 +55,13 @@ pub enum MockError {
     ReadError(PathBuf),
     #[error("failed to parse mock file: {0}")]
     ParseError(String),
+    #[error("invalid mock in {}: stub {index} (tool '{tool}') {reason}", path.display())]
+    InvalidStub {
+        path: PathBuf,
+        index: usize,
+        tool: String,
+        reason: &'static str,
+    },
 }
 
 #[derive(Debug, Default, Clone)]
@@ -42,17 +86,31 @@ impl MockEngine {
                 fs::read_to_string(&path).map_err(|_| MockError::ReadError(path.clone()))?;
             let mut file_stubs: Vec<MockStub> = serde_json::from_str(&contents)
                 .map_err(|err| MockError::ParseError(err.to_string()))?;
+            for (index, stub) in file_stubs.iter().enumerate() {
+                let reason = match (&stub.response, &stub.error) {
+                    (None, None) => "needs `response` or `error`",
+                    (Some(_), Some(_)) => "has both `response` and `error`; use one",
+                    _ => continue,
+                };
+                return Err(MockError::InvalidStub {
+                    path: path.clone(),
+                    index,
+                    tool: stub.tool.clone(),
+                    reason,
+                });
+            }
             stubs.append(&mut file_stubs);
         }
 
         Ok(Self { stubs })
     }
 
-    pub fn match_response(&self, tool: &str, args: &Value) -> Option<Value> {
+    /// The reply of the first stub matching `tool` and `args`, or `None` on a miss.
+    pub fn match_reply(&self, tool: &str, args: &Value) -> Option<MockReply> {
         self.stubs
             .iter()
             .find(|stub| stub.tool == tool && matches_args(stub.args_match.as_ref(), args))
-            .map(|stub| stub.response.clone())
+            .map(MockStub::reply)
     }
 
     pub fn describe_miss(&self, tool: &str, args: &Value) -> String {
@@ -100,5 +158,60 @@ fn is_subset(expected: &Value, actual: &Value) -> bool {
         }
         (Value::Array(expected_arr), Value::Array(actual_arr)) => expected_arr == actual_arr,
         _ => expected == actual,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn load(stubs: &str) -> Result<MockEngine, MockError> {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("tools.json"), stubs).unwrap();
+        MockEngine::load_dir(dir.path())
+    }
+
+    #[test]
+    fn error_stub_replies_with_its_message() {
+        let engine = load(
+            r#"[{"tool": "lookup_order", "args_match": {"id": 7}, "error": "order service down"},
+                {"tool": "lookup_order", "response": {"status": "shipped"}}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            engine.match_reply("lookup_order", &json!({"id": 7})),
+            Some(MockReply::Error("order service down".into()))
+        );
+        assert_eq!(
+            engine.match_reply("lookup_order", &json!({"id": 8})),
+            Some(MockReply::Result(json!({"status": "shipped"})))
+        );
+        assert_eq!(engine.match_reply("other", &json!({})), None);
+    }
+
+    #[test]
+    fn null_response_is_a_result() {
+        let engine = load(r#"[{"tool": "noop", "response": null}]"#).unwrap();
+        assert_eq!(
+            engine.match_reply("noop", &json!({})),
+            Some(MockReply::Result(Value::Null))
+        );
+    }
+
+    #[test]
+    fn stub_needs_exactly_one_reply() {
+        for (stubs, reason) in [
+            (r#"[{"tool": "a"}]"#, "needs `response` or `error`"),
+            (
+                r#"[{"tool": "ok", "response": 1}, {"tool": "a", "response": 1, "error": "x"}]"#,
+                "has both",
+            ),
+        ] {
+            let err = load(stubs).unwrap_err().to_string();
+            assert!(err.contains("tools.json"), "{err}");
+            assert!(err.contains("tool 'a'"), "{err}");
+            assert!(err.contains(reason), "{err}");
+        }
     }
 }

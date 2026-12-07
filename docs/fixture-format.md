@@ -163,6 +163,35 @@ the rest.
 - `judge_prompt` (string): extra prompt for the judge evaluator.
 - `effectiveness_threshold` (number, optional): per-case override for the effectiveness pass threshold (0.0–1.0). Overrides `[eval] effectiveness_threshold` in the [configuration](reference.md#configuration).
 
+## Mock files
+
+Mocks live in the mocks directory: `mocks/` by default, or `--mock-dir` / `runner.mock_dir`. Every
+`*.json` file in it holds an array of stubs. agc answers a call with the first stub whose `tool`
+matches and whose `args_match` is contained in the call's arguments. Files are read in directory
+order.
+
+```json
+[
+  {"tool": "lookup_order", "args_match": {"id": 7}, "error": "order service unavailable"},
+  {"tool": "lookup_order", "response": {"status": "shipped"}},
+  {"tool": "agent_response", "args_match": {"case_id": "refunds/where-is-my-order"},
+   "response": "Your order has shipped."}
+]
+```
+
+- `tool` (string, required): the tool name. `agent_response` holds the model's reply for a case in
+  `mock` mode, matched on `case_id`.
+- `args_match` (object): partial match on the call's arguments. Omit it to match any arguments.
+- `response` (any JSON): the tool's result. `null` is a valid result.
+- `error` (string): answer with a tool error instead of a result. An [agent](agent-adapter.md)
+  receives it as `tool_result.error`, the same way it receives an unmatched call, so you can test
+  how it handles a failing tool. In the trace, the result is recorded as `{"error": "..."}`.
+  - Because a matched error stub is a reply, not a miss, `agentcarousel_MOCK_STRICT=1` doesn't stop the case.
+  - An `agent_response` error stub makes the case an error.
+
+Each stub needs exactly one of `response` or `error`. agc reports a stub with neither or both,
+naming the file and the stub's position.
+
 ## Templates and examples
 
 - [Fixture template](../templates/fixture-skeleton.yaml)
