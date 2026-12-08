@@ -4,6 +4,11 @@
 
 ### Added
 
+- **`agc export --attach <file>`.** An evidence bundle can now carry extra files, such as a
+  separate report. Each one is copied unchanged to `attachments/` and listed with its SHA-256 hash
+  in `MANIFEST.json`, so `agc verify` fails if it is edited, removed, or joined by an unlisted
+  file. `agc verify --json` lists the attachments it checked. `evidence.json` and the attestation
+  don't cover attachments. Bundles exported without `--attach` are unchanged.
 - **`agentcarousel::embed`.** A small, stable API for programs that embed agc. It covers the fixture and run model, `run_eval`, mocks, single-case generation, configuration, pricing, and secret scrubbing. Changes to it will be listed here. [Embedding agc](docs/embedding.md)
 - **Forbidden tools.** A case can list tools the agent must never call:
   `expected.forbidden_tools: [write_note]`. Before, a case could only require tool calls. An agent

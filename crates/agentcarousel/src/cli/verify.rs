@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::assurance;
 use super::exit_codes::ExitCode;
-use super::export::sha256_file_hex;
+use super::export::{sha256_file_hex, ATTACHMENTS_DIR};
 use super::minisign::{self, MinisignError};
 use super::output::{JsonError, JsonOutput};
 use super::GlobalOptions;
@@ -87,6 +87,15 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
                         } else {
                             println!("note: manifest is unsigned; integrity alone does not prove the files were not regenerated");
                         }
+                    }
+                }
+                if let Some(attached) = report["attachments"].as_array() {
+                    println!(
+                        "attachments: {} file(s) under {ATTACHMENTS_DIR}/, checked against MANIFEST.json but not covered by evidence.json or the attestation",
+                        attached.len()
+                    );
+                    for path in attached.iter().filter_map(Value::as_str) {
+                        println!("  - {path}");
                     }
                 }
             }
@@ -261,18 +270,27 @@ fn verify<T>(
     let status = "integrity_only";
     let signature_note = (signature == "valid_untrusted").then(minisign::ed25519_warning);
     let result = read_verified(&root, &listed)?;
-    Ok((
-        json!({
-            "evidence": args.evidence.display().to_string(),
-            "status": status,
-            "signature": signature,
-            "signature_note": signature_note,
-            "files_verified": listed.len(),
-            "conformance": conformance,
-            "spec_version": spec_version,
-        }),
-        result,
-    ))
+    let mut report = json!({
+        "evidence": args.evidence.display().to_string(),
+        "status": status,
+        "signature": signature,
+        "signature_note": signature_note,
+        "files_verified": listed.len(),
+        "conformance": conformance,
+        "spec_version": spec_version,
+    });
+    // Files added with `agc export --attach`. Listed only when present, so reports for
+    // bundles without attachments keep their shape.
+    let prefix = format!("{ATTACHMENTS_DIR}/");
+    let attachments: Vec<&str> = listed
+        .iter()
+        .filter(|path| path.starts_with(&prefix))
+        .map(String::as_str)
+        .collect();
+    if !attachments.is_empty() {
+        report["attachments"] = json!(attachments);
+    }
+    Ok((report, result))
 }
 
 /// Spec §5 steps 6-9 on a bundle whose integrity already checked out. Returns

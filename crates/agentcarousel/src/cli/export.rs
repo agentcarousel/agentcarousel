@@ -62,6 +62,11 @@ pub struct ExportArgs {
     /// then packaged as reviewer-mappings.json with a Markdown rendering.
     #[arg(long, value_name = "JSON", conflicts_with_all = ["baseline", "last"])]
     reviewer_mappings: Option<PathBuf>,
+    /// Supplementary file to carry in the bundle (repeatable), such as a separate report.
+    /// Copied unchanged to attachments/<file name> and hashed in MANIFEST.json, so
+    /// `agc verify` fails if it is edited. evidence.json and the attestation don't cover it.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["baseline", "last"])]
+    attach: Vec<PathBuf>,
 }
 
 /// Optional settings for an export beyond run selection.
@@ -75,6 +80,8 @@ pub(crate) struct ExportOptions<'a> {
     pub include_prompt: bool,
     /// Reviewer mappings to validate against the run and package.
     pub reviewer_mappings: Option<&'a Path>,
+    /// Supplementary files to copy under `attachments/` and list in MANIFEST.json.
+    pub attachments: &'a [PathBuf],
 }
 
 /// Manifest-signing settings for an export.
@@ -95,6 +102,7 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
         import_ap: args.import_ap.as_deref(),
         include_prompt: args.include_prompt,
         reviewer_mappings: args.reviewer_mappings.as_deref(),
+        attachments: &args.attach,
     };
     let run_id = args.run_id_positional.as_ref();
     if args.crosswalk.baseline.is_some() {
@@ -309,6 +317,8 @@ pub(crate) fn export_run_artifact_with(
     out: Option<&Path>,
     opts: &ExportOptions<'_>,
 ) -> Result<PathBuf, String> {
+    // Check attachments before any work, so a bad path fails fast and writes nothing.
+    let attachments = attachment_names(opts.attachments)?;
     let run = fetch_run(run_id).map_err(|err| err.to_string())?;
     let run = if opts.include_prompt {
         run
@@ -503,6 +513,11 @@ pub(crate) fn export_run_artifact_with(
             fs::remove_dir_all(&root).ok();
             return Err(err);
         }
+    }
+
+    if let Err(err) = copy_attachments(&root, &attachments) {
+        fs::remove_dir_all(&root).ok();
+        return Err(err);
     }
 
     let manifest_path = root.join("MANIFEST.json");
@@ -987,7 +1002,58 @@ fn write_assurance_documents(root: &Path, run: &Run, include_prompt: bool) -> Re
     write_json(&root.join(assurance::STATEMENT_FILE), &statement)
 }
 
+/// Folder inside the bundle that holds files added with `--attach`.
+pub(crate) const ATTACHMENTS_DIR: &str = "attachments";
+
+/// Pair each `--attach` path with the name it gets under `attachments/`: its file name.
+/// Every path must be a regular file, and no two may share a file name.
+fn attachment_names(paths: &[PathBuf]) -> Result<Vec<(&Path, String)>, String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for path in paths {
+        if !path.is_file() {
+            return Err(format!(
+                "--attach {}: not found or not a regular file",
+                path.display()
+            ));
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.contains('\\'))
+            .ok_or_else(|| {
+                format!(
+                    "--attach {}: the file name must be UTF-8 and contain no backslash",
+                    path.display()
+                )
+            })?
+            .to_string();
+        if !seen.insert(name.clone()) {
+            return Err(format!(
+                "--attach: two files are named {name}; rename one, since both would be stored as {ATTACHMENTS_DIR}/{name}"
+            ));
+        }
+        out.push((path.as_path(), name));
+    }
+    Ok(out)
+}
+
+/// Copy attachments into `attachments/`. With none, no folder is created.
+fn copy_attachments(root: &Path, attachments: &[(&Path, String)]) -> Result<(), String> {
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    let dir = root.join(ATTACHMENTS_DIR);
+    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    for (source, name) in attachments {
+        fs::copy(source, dir.join(name))
+            .map_err(|err| format!("--attach {}: {err}", source.display()))?;
+    }
+    Ok(())
+}
+
 /// Integrity manifest over evidence files (excludes `MANIFEST.json` itself).
+/// Attachments come last, sorted by name.
 fn build_manifest(root: &Path) -> Result<serde_json::Value, String> {
     let optional = [
         "evidence.json",
@@ -1020,6 +1086,24 @@ fn build_manifest(root: &Path) -> Result<serde_json::Value, String> {
             "path": name,
             "sha256": digest
         }));
+    }
+    let attachments_dir = root.join(ATTACHMENTS_DIR);
+    if attachments_dir.is_dir() {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&attachments_dir).map_err(|err| err.to_string())? {
+            let entry = entry.map_err(|err| err.to_string())?;
+            if let Some(name) = entry.file_name().to_str() {
+                names.push(name.to_string());
+            }
+        }
+        names.sort();
+        for name in names {
+            let digest = sha256_file_hex(&attachments_dir.join(&name))?;
+            files.push(json!({
+                "path": format!("{ATTACHMENTS_DIR}/{name}"),
+                "sha256": digest
+            }));
+        }
     }
     Ok(json!({
         "manifest_version": 1,

@@ -364,6 +364,8 @@ With `--baseline <crosswalk.json>`, `agc export` writes a derived crosswalk repo
 
 With `--reviewer-mappings <json>`, the bundle also carries a reviewer's verdict on each framework control for the run. agc's compliance reports score a control from its tagged cases. A reviewer file covers what that scoring can't, such as a control about whether testing was documented, or a framework agc has no catalog for. agc refuses the file unless it names the exported run and every cited check exists in `evidence.json`, then adds it unchanged as `reviewer-mappings.json` with a Markdown rendering, `reviewer-mappings.md`. agc doesn't judge the verdicts.
 
+With `--attach <file>`, the bundle also carries a file of your own, such as a separate report written alongside the run. Repeat the flag to add more than one. Each file is copied unchanged to `attachments/<file name>` and listed with its SHA-256 hash in `MANIFEST.json`, so `agc verify` fails if it is edited, removed, or joined by an unlisted file, and a signed manifest covers it too. `evidence.json` and the attestation don't mention attachments: agc vouches that the file hasn't changed since export, not for what it says. Two attachments can't share a file name. Bundles exported without `--attach` are unchanged.
+
 A mapping's optional `catalog_controls` lists the controls in agc's catalog that the verdict covers. Where no test case scores one of them, its compliance report shows **Met by reviewer** or **Not met by reviewer** instead of a gap or procedural control, and the OSCAL Assessment Results record the determination as a finding with `determined-by: reviewer`. "Satisfied" always means test evidence. A control that tests already score keeps its test status and shows the reviewer's verdict next to it.
 
 ```json
@@ -401,6 +403,7 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | `--minisign-bin` | minisign binary (default: `minisign`) |
 | `--include-prompt` | Keep system prompts verbatim and add `prompt.md` (if unchanged since the run) |
 | `--reviewer-mappings <json>` | Reviewer verdicts on framework controls for this run; adds `reviewer-mappings.json` and `reviewer-mappings.md` |
+| `--attach <file>` | Supplementary file to carry under `attachments/`, hashed in `MANIFEST.json` (repeatable; not with `--last` or `--baseline`) |
 | `--baseline <json>` | Versioned crosswalk and engagement scope; writes a crosswalk report bundle |
 | `--evidence <tar.gz>` | With `--baseline`: signed source evidence archive (repeatable). Replaces the run id |
 | `--minisign-pubkey <path>` | With `--evidence`: trusted public key the source archives must verify against |
@@ -426,7 +429,7 @@ agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub
 | `--minisign-pubkey <path>` | path | — | No | minisign public key; `MANIFEST.json.minisig` must then match it. A match yields `integrity_only`, not `verified`, until post-quantum signing ships |
 | `--minisign-bin <path>` | path | `minisign` | No | minisign executable. |
 
-Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. With `--minisign-pubkey`, `MANIFEST.json.minisig` must also match the key; a mismatch still fails. A match is reported as `signature: valid_untrusted` with a `signature_note`, and the result stays `integrity_only`: Ed25519 counts as an integrity check only until post-quantum signing ships (spec 0.2.1, SIG-001). Accepts a `.tar.gz` or an extracted bundle directory.
+Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. Files added with `agc export --attach` are checked the same way, and the JSON output lists them under `attachments`. With `--minisign-pubkey`, `MANIFEST.json.minisig` must also match the key; a mismatch still fails. A match is reported as `signature: valid_untrusted` with a `signature_note`, and the result stays `integrity_only`: Ed25519 counts as an integrity check only until post-quantum signing ships (spec 0.2.1, SIG-001). Accepts a `.tar.gz` or an extracted bundle directory.
 
 When the bundle carries `evidence.json` and `attestation.intoto.json`, verify also checks them against the AgentCarousel Specification version they declare (0.1 or 0.2; agc writes 0.2): JSON Schemas (resolved locally, no network), semantic rules such as "summary counts equal per-case statuses" and "synthesized tool traces carry a `tool_calls_not_observed` limitation", and cross-document digests. The JSON output reports `conformance`: `conformant`, or `not_present` for older bundles. Bundles exported by agc 0.9.0 carry the spec's retired provisional identifiers (`https://assurance-spec.invalid/`) and fail as nonconformant; run `agc export <run-id>` again with 0.9.1 or later to re-create them. The spec's [conformance vectors](https://github.com/agentcarousel/assurance-spec/tree/main/conformance) check this behavior.
 
