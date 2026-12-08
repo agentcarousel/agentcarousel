@@ -1385,3 +1385,248 @@ cases:
     );
     assert!(text.contains("uses `fuzzy`, which was removed"), "{text}");
 }
+
+/// Record a one-case run from a fixture so the export carries evidence.json and the attestation.
+fn record_fixture_run(dir: &std::path::Path, history: &std::path::Path) -> String {
+    let fixture_dir = dir.join("attach-fixture");
+    fs::create_dir_all(&fixture_dir).expect("fixture dir");
+    fs::write(
+        fixture_dir.join("cases.yaml"),
+        r#"schema_version: 1
+skill_or_agent: attach
+cases:
+  - id: attach/one
+    input:
+      messages:
+        - role: user
+          content: "hello"
+    expected:
+      output:
+        - kind: contains
+          value: "does-not-exist"
+"#,
+    )
+    .expect("write fixture");
+    let out = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(workspace_root())
+        .env("AGENTCAROUSEL_HISTORY_DB", history)
+        .args([
+            "test",
+            fixture_dir.to_str().unwrap(),
+            "--mock-dir",
+            "mocks",
+            "--json",
+        ])
+        .output()
+        .expect("agc test");
+    let envelope: Value = serde_json::from_slice(&out.stdout).expect("test json");
+    envelope["data"]["id"].as_str().expect("run id").to_string()
+}
+
+fn extract_bundle(tarball: &std::path::Path, into: &std::path::Path, run_id: &str) -> PathBuf {
+    fs::create_dir_all(into).expect("extract dir");
+    let status = std::process::Command::new("tar")
+        .args([
+            "-xzf",
+            tarball.to_str().unwrap(),
+            "-C",
+            into.to_str().unwrap(),
+        ])
+        .status()
+        .expect("tar extract");
+    assert!(status.success());
+    into.join(format!("agentcarousel-evidence-{run_id}"))
+}
+
+fn manifest_paths(bundle: &std::path::Path) -> Vec<String> {
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(bundle.join("MANIFEST.json")).unwrap()).unwrap();
+    manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn export_attach_round_trips_through_verify_and_detects_tampering() {
+    let _lock = EXPORT_HISTORY_LOCK.lock().expect("export tests lock");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let history = dir.path().join("history.db");
+    let run_id = record_fixture_run(dir.path(), &history);
+
+    let report = dir.path().join("notes.md");
+    fs::write(&report, "# Notes\n\nWritten alongside the run.\n").unwrap();
+    let data_dir = dir.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let data = data_dir.join("results.json");
+    fs::write(&data, "{\"rows\": 1}\n").unwrap();
+
+    let export = |out: &std::path::Path, extra: &[&str]| {
+        let mut args = vec!["export", run_id.as_str(), "--out", out.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        Command::cargo_bin("agc")
+            .unwrap()
+            .current_dir(workspace_root())
+            .env("AGENTCAROUSEL_HISTORY_DB", &history)
+            .args(&args)
+            .output()
+            .expect("agc export")
+    };
+
+    // Without --attach the manifest has no attachment entries and no folder is created.
+    let plain = dir.path().join("plain.tar.gz");
+    assert!(export(&plain, &[]).status.success());
+    let plain_bundle = extract_bundle(&plain, &dir.path().join("plain"), &run_id);
+    let plain_paths = manifest_paths(&plain_bundle);
+    assert!(!plain_bundle.join("attachments").exists());
+    assert!(plain_paths.iter().all(|p| !p.starts_with("attachments/")));
+    let (ok, v) = verify_json(&[plain.to_str().unwrap()]);
+    assert!(ok, "{v}");
+    assert!(v["data"].get("attachments").is_none(), "{v}");
+
+    // With two attachments: copied unchanged, listed last and sorted, and verified.
+    let attached = dir.path().join("attached.tar.gz");
+    let out = export(
+        &attached,
+        &[
+            "--attach",
+            report.to_str().unwrap(),
+            "--attach",
+            data.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bundle = extract_bundle(&attached, &dir.path().join("attached"), &run_id);
+    let paths = manifest_paths(&bundle);
+    let mut expected = plain_paths.clone();
+    expected.push("attachments/notes.md".into());
+    expected.push("attachments/results.json".into());
+    assert_eq!(paths, expected);
+    assert_eq!(
+        fs::read(bundle.join("attachments/notes.md")).unwrap(),
+        fs::read(&report).unwrap()
+    );
+    let statement = fs::read_to_string(bundle.join("attestation.intoto.json")).unwrap();
+    assert!(
+        !statement.contains("attachments/"),
+        "attestation must not list attachments"
+    );
+
+    let (ok, v) = verify_json(&[attached.to_str().unwrap()]);
+    assert!(ok, "{v}");
+    assert_eq!(v["data"]["conformance"], "conformant", "{v}");
+    assert_eq!(
+        v["data"]["files_verified"].as_u64(),
+        Some(plain_paths.len() as u64 + 2),
+        "{v}"
+    );
+    assert_eq!(
+        v["data"]["attachments"],
+        serde_json::json!(["attachments/notes.md", "attachments/results.json"])
+    );
+
+    // An edited attachment fails verification.
+    let target = bundle.join("attachments/notes.md");
+    fs::write(&target, "# Notes\n\nEdited after export.\n").unwrap();
+    let (ok, v) = verify_json(&[bundle.to_str().unwrap()]);
+    assert!(!ok);
+    let msg = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(msg.contains("hash mismatch: attachments/notes.md"), "{v}");
+
+    // A removed attachment fails, and so does a file slipped into attachments/.
+    fs::remove_file(&target).unwrap();
+    fs::write(bundle.join("attachments/extra.md"), "smuggled").unwrap();
+    let (ok, v) = verify_json(&[bundle.to_str().unwrap()]);
+    assert!(!ok);
+    let msg = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(msg.contains("missing file: attachments/notes.md"), "{v}");
+    assert!(
+        msg.contains("not listed in manifest: attachments/extra.md"),
+        "{v}"
+    );
+}
+
+#[test]
+fn export_attach_rejects_missing_files_and_clashing_names() {
+    let _lock = EXPORT_HISTORY_LOCK.lock().expect("export tests lock");
+    let run_id = "attach-reject-run";
+    let (history, _config) = temp_paths();
+    std::env::set_var("AGENTCAROUSEL_HISTORY_DB", &history);
+    persist_run(&minimal_run(run_id, Utc::now())).expect("persist run");
+    std::env::remove_var("AGENTCAROUSEL_HISTORY_DB");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let out = dir.path().join("out.tar.gz");
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    fs::write(a.join("report.md"), "one").unwrap();
+    fs::write(b.join("report.md"), "two").unwrap();
+
+    // Errors go to stdout as JSON when stdout is not a terminal, and to stderr otherwise.
+    let both = |o: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let run = |extra: &[&str]| {
+        let mut args = vec!["export", run_id, "--out", out.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        Command::cargo_bin("agc")
+            .unwrap()
+            .current_dir(workspace_root())
+            .env("AGENTCAROUSEL_HISTORY_DB", &history)
+            .args(&args)
+            .output()
+            .expect("agc export")
+    };
+
+    let clash = run(&[
+        "--attach",
+        a.join("report.md").to_str().unwrap(),
+        "--attach",
+        b.join("report.md").to_str().unwrap(),
+    ]);
+    assert!(!clash.status.success());
+    assert!(
+        both(&clash).contains("two files are named report.md"),
+        "{}",
+        both(&clash)
+    );
+    assert!(!out.exists());
+
+    for bad in [dir.path().join("missing.md"), a.clone()] {
+        let res = run(&["--attach", bad.to_str().unwrap()]);
+        assert!(!res.status.success());
+        assert!(
+            both(&res).contains("not found or not a regular file"),
+            "{}",
+            both(&res)
+        );
+        assert!(!out.exists());
+    }
+
+    // --attach belongs to one run's bundle, not to every bundle --last writes.
+    let last = Command::cargo_bin("agc")
+        .unwrap()
+        .env("AGENTCAROUSEL_HISTORY_DB", &history)
+        .args([
+            "export",
+            "--last",
+            "1",
+            "--attach",
+            a.join("report.md").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!last.status.success());
+}
