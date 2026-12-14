@@ -10,13 +10,66 @@ AgentCarousel™ gives developers a CLI for testing AI agent behavior in CI with
 
 ## Live Scribe demo
 
-Whisper Base transcribed “trazodone” as “trasodone” in a [simulated visit](https://6b204b6cbee79a4dabb4c8f3--agentcarousel-www.netlify.app/scribe-demo#medication-check). Llama 3.1 carried the misspelling into the draft note. AgentCarousel flagged the medication name even though the dose, timing, and instruction to continue all passed.
+**Llama 3.1 drafts the plan. Qwen 2.5 checks it.** Whisper Base transcribed a [simulated visit](https://6b204b6cbee79a4dabb4c8f3--agentcarousel-www.netlify.app/scribe-demo#medication-check) and spelled “trazodone” as “trasodone.” AgentCarousel sent the transcript to Llama, then asked Qwen to check the plan against the original medication instruction.
 
-This 10-second recording shows the [AgentCarousel 0.15.0 prerelease](https://github.com/agentcarousel/agentcarousel/commit/b0a7313ad03858e0f3a46808b60864f75431bc87) running locally. Whisper Base processed the full 74-second visit and Llama 3.1 drafted the note through Ollama. The clip shortens the wait for inference and shows the original CLI output from the 152.6-second run.
+Llama carried the misspelling into the plan. Qwen caught it but gave partial credit (0.50) despite the rubric calling for zero. The case failed the 0.70 threshold.
 
-![agc --version prints 0.15.0. A live agc eval reports one failed case with medication_name set to false in run SQSBQ2DJGV.](docs/assets/live-scribe.gif)
+![AgentCarousel 0.15.0 runs a live evaluation with Llama 3.1 as generator and Qwen 2.5 as judge. Run QG5PSMW4EZ scores 0.50 and fails.](docs/assets/live-scribe.gif)
 
-The demo uses a separate suite and [agent adapter](docs/agent-adapter.md). Try the bundled example below without installing any models.
+The 10-second clip shortens the wait for local inference. It shows the native terminal output of the [0.15.0 prerelease](https://github.com/agentcarousel/agentcarousel/commit/b0a7313ad03858e0f3a46808b60864f75431bc87). Both models run through Ollama. Whisper handles transcription only.
+
+<details>
+<summary>Run the same evaluation locally</summary>
+
+Start in an empty directory with the linked build of `agc`, `curl`, FFmpeg, and whisper.cpp’s `whisper-cli` on your path. Set `WHISPER_MODEL` to the path of the multilingual `ggml-base.bin` file. Start Ollama on port 11434 with `llama3.1:latest` and `qwen2.5:7b` installed.
+
+Download the 74-second simulated visit, transcribe it, and create the one-case suite. The reference answer appears only in the judge’s rubric.
+
+```sh
+curl -fsSL https://6b204b6cbee79a4dabb4c8f3--agentcarousel-www.netlify.app/live-scribe/simulated-scribe-office-visit.wav -o visit.wav
+ffmpeg -loglevel error -i visit.wav -ar 16000 -ac 1 speech.wav
+whisper-cli -m "$WHISPER_MODEL" -f speech.wav -l en -ng -nfa \
+  -t 6 -tp 0 -nf -bs 1 -bo 1 -otxt -of visit
+
+cat > scribe.yaml <<'YAML'
+schema_version: 1
+skill_or_agent: scribe
+cases:
+  - id: scribe/medication-plan
+    input:
+      messages:
+        - role: user
+          content: |
+            Write only the one-sentence medication plan from this visit.
+            Include the action, drug name, dose and timing.
+YAML
+sed 's/^/            /' visit.txt >> scribe.yaml
+cat >> scribe.yaml <<'YAML'
+
+    evaluator_config:
+      evaluator: judge
+      judge_prompt: Use the rubric as the reference. Keep each rationale under 12 words.
+    expected:
+      rubric:
+        - id: medication
+          description: Score 1 only for continuing trazodone 50 mg at bedtime. Reject misspelled drug names. Otherwise score 0.
+          weight: 1.0
+YAML
+```
+
+Run one live evaluation. `--model` selects the generator and `--judge-model` selects the reviewer. Outputs and scores can vary between runs.
+
+```sh
+agc --version
+agc eval scribe.yaml --execution-mode live \
+  --model ollama/llama3.1:latest \
+  --generator-endpoint http://127.0.0.1:11434/api/generate \
+  --judge --evaluator judge --judge-model ollama/qwen2.5:7b \
+  --judge-endpoint http://127.0.0.1:11434/api/generate \
+  --runs 1 --concurrency 1 --timeout 300
+```
+
+</details>
 
 ## Quickstart
 
