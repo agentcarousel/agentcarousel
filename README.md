@@ -10,7 +10,13 @@ AgentCarousel™ gives developers a CLI for testing AI agent behavior in CI with
 
 ## Quickstart
 
-Run a shipped fixture against scripted replies and see your first result in under two minutes. The commands use a POSIX shell on macOS or Linux (x64 or ARM64), with `curl`, `tar`, and either `sha256sum` or `shasum`. Internet access and Git are needed for installation and the example checkout. This smoke run works without API keys or a Rust toolchain. [Windows x64, Homebrew, and Cargo installation](docs/getting-started.md#other-installation-options)
+**Ambient Scribe in 10 seconds.** Watch AgentCarousel check scripted clinical notes for details like medication changes, allergy documentation, and alerts that need clinician review. The demo runs offline without an API key.
+
+![Terminal recording of agc eval running the four Ambient Scribe smoke cases in mock mode. All four pass.](docs/assets/scribe.gif)
+
+### Install the CLI
+
+On macOS or Linux (x64 or ARM64), use a POSIX shell with `curl`, `tar`, and either `sha256sum` or `shasum`. The installer verifies the release archive against its published SHA-256 checksum. [Windows x64, Homebrew, and Cargo installation](docs/getting-started.md#other-installation-options)
 
 ```sh
 curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_INSTALL_DIR="$HOME/.local/bin" sh
@@ -18,15 +24,19 @@ export PATH="$HOME/.local/bin:$PATH"
 agc --version
 ```
 
-The installer verifies the release archive against its published SHA-256 checksum. Run a tagged smoke subset from the example suite:
+### Run the Scribe demo
+
+Clone the repository and run the four [Ambient Scribe cases](fixtures/ambient-scribe/cases.yaml) tagged `smoke`. If you already have a checkout, run just the last command from the repository root.
 
 ```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
 cd agentcarousel
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock --run-id first-eval
+agc eval fixtures/ambient-scribe --filter-tags smoke --execution-mode mock
 ```
 
-Mock generation uses the fixture's scripted replies. In the terminal summary, look for one passed case; in JSON output, look for `"status": "passed"`. The run is saved to local SQLite history; [inspect it or export a verifiable evidence bundle](docs/getting-started.md).
+**Expect four PASS lines.** The summary shows `4 / 13 passed` because the tag filter skips the other nine cases. Mock mode uses [scripted replies](mocks/ambient-scribe.json), so this run checks the evaluation rules without calling a live model.
+
+To inspect the results, copy the `agc report show` command printed next to `Next`. You can also [export a verifiable evidence bundle](docs/getting-started.md).
 
 ## Why AgentCarousel
 
