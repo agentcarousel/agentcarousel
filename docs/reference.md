@@ -348,7 +348,7 @@ Exits `0` when there is no regression, `1` when the regression exceeds the thres
 
 ## agc export
 
-Package a run as an evidence bundle.
+Package a run as an evidence bundle. To group existing 0.2 run bundles, use `agc export --collection` with repeated `--evidence FILE` or `--evidence-dir DIR`. Add `--plan JSON` for planned attempts and `--reviews JSON` for case decisions. See [evidence collections](collections.md) for formats and verification.
 
 ```bash
 agc export <run-id>
@@ -416,6 +416,8 @@ An unsigned manifest proves the files are consistent with each other, not that t
 ---
 
 ## agc verify
+
+For a [collection](collections.md), verification also checks each run and recomputes the index, summary, CSV and report. The supplied key applies only to the outer manifest.
 
 Check an evidence bundle produced by `agc export`.
 

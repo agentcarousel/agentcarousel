@@ -25,11 +25,23 @@ use super::GlobalOptions;
 /// agc export packages one or more run records (including results, traces, and cryptographic fingerprints) into a .tar.gz archive with a SHA-256 MANIFEST.json. Pass --sign-key to also sign the manifest with minisign so recipients can check it with `agc verify --minisign-pubkey`.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc export --last 1\n  agc export <run-id> --sign-key ~/.minisign/agc.key\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub"
+    after_help = "Examples:\n  agc export --collection --evidence-dir runs --out study.tar.gz\n  agc export --last 1\n  agc export <run-id> --sign-key ~/.minisign/agc.key\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub"
 )]
 pub struct ExportArgs {
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,
+    /// Assemble two or more existing AGC 0.2 run archives into one offline collection.
+    #[arg(long, conflicts_with_all = ["baseline","run_id_positional","last","out_dir","reviewer_mappings","include_prompt","import_ap","minisign_pubkey","accept_untrusted_ed25519"])]
+    collection: bool,
+    /// Read all .tar.gz files directly inside this directory.
+    #[arg(long, requires = "collection", value_name = "DIR")]
+    evidence_dir: Option<PathBuf>,
+    /// Collection scope, limitations and planned groups (JSON).
+    #[arg(long, requires = "collection", value_name = "JSON")]
+    plan: Option<PathBuf>,
+    /// Case review decisions (JSON). Original evidence remains unchanged.
+    #[arg(long, requires = "collection", value_name = "JSON")]
+    reviews: Option<PathBuf>,
 
     /// Run id to export (from `report list` or eval/test hint lines; omit with `--last`).
     #[arg(value_name = "RUN_ID", conflicts_with = "evidence")]
@@ -37,7 +49,7 @@ pub struct ExportArgs {
     /// Export the N most recent runs (newest first). Typical: `1`, `5`, or `10` (max 50).
     #[arg(short = 'l', long, value_name = "N", conflicts_with = "baseline")]
     last: Option<usize>,
-    /// Output path for a single run (default: `./agentcarousel-evidence-<run_id>.tar.gz`).
+    /// Output path for a collection or single run (default: `./agentcarousel-evidence-<run_id>.tar.gz`).
     #[arg(short = 'o', long)]
     out: Option<PathBuf>,
     /// With `--last`, write each tarball under this directory (created if missing; default: cwd).
@@ -105,15 +117,38 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
         attachments: &args.attach,
     };
     let run_id = args.run_id_positional.as_ref();
-    if args.crosswalk.baseline.is_some() {
-        let result = super::crosswalk::generate(
-            &args.crosswalk,
-            run_id.map(String::as_str),
-            &args.minisign_bin,
-        )
-        .and_then(|reports| {
-            super::crosswalk::write_bundle(&reports, args.out.as_deref(), opts.sign.as_ref())
-        });
+    if !args.collection
+        && !args.crosswalk.evidence.is_empty()
+        && (args.crosswalk.baseline.is_none() || args.crosswalk.minisign_pubkey.is_none())
+    {
+        let msg = "--evidence requires --collection or both --baseline and --minisign-pubkey";
+        if json {
+            JsonOutput::err("export", JsonError::new("invalid_args", msg)).print();
+        } else {
+            eprintln!("error: {msg}");
+        }
+        return ExitCode::ValidationFailed.as_i32();
+    }
+    if args.collection || args.crosswalk.baseline.is_some() {
+        let result = if args.collection {
+            super::collection::export(
+                &args.crosswalk.evidence,
+                args.evidence_dir.as_deref(),
+                args.plan.as_deref(),
+                args.reviews.as_deref(),
+                args.out.as_deref(),
+                &opts,
+            )
+        } else {
+            super::crosswalk::generate(
+                &args.crosswalk,
+                run_id.map(String::as_str),
+                &args.minisign_bin,
+            )
+            .and_then(|reports| {
+                super::crosswalk::write_bundle(&reports, args.out.as_deref(), opts.sign.as_ref())
+            })
+        };
         return match result {
             Ok(path) => {
                 if json {
@@ -871,7 +906,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     md
 }
 
-fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(super) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let payload = serde_json::to_string_pretty(value).map_err(|err| err.to_string())?;
     let mut file = fs::File::create(path).map_err(|err| err.to_string())?;
     file.write_all(payload.as_bytes())
@@ -1007,7 +1042,7 @@ pub(crate) const ATTACHMENTS_DIR: &str = "attachments";
 
 /// Pair each `--attach` path with the name it gets under `attachments/`: its file name.
 /// Every path must be a regular file, and no two may share a file name.
-fn attachment_names(paths: &[PathBuf]) -> Result<Vec<(&Path, String)>, String> {
+pub(super) fn attachment_names(paths: &[PathBuf]) -> Result<Vec<(&Path, String)>, String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for path in paths {
@@ -1039,7 +1074,7 @@ fn attachment_names(paths: &[PathBuf]) -> Result<Vec<(&Path, String)>, String> {
 }
 
 /// Copy attachments into `attachments/`. With none, no folder is created.
-fn copy_attachments(root: &Path, attachments: &[(&Path, String)]) -> Result<(), String> {
+pub(super) fn copy_attachments(root: &Path, attachments: &[(&Path, String)]) -> Result<(), String> {
     if attachments.is_empty() {
         return Ok(());
     }

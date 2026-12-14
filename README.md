@@ -37,6 +37,7 @@ Use scripted replies for fast, repeatable checks of your fixtures and assertions
 | Goal | Guide |
 |---|---|
 | Validate, compare, and export your first run | [Getting started](docs/getting-started.md) |
+| Share multiple runs and preserve review history | [Evidence collections](docs/collections.md) |
 | Understand execution modes, scoring, history, and evidence | [Concepts](docs/concepts.md) |
 | Write cases and describe what a suite covers | [Fixture format](docs/fixture-format.md) · [Scope profiles](docs/scope-profile.md) |
 | Evaluate your own agent and capture its tool calls | [Agent adapter](docs/agent-adapter.md) |

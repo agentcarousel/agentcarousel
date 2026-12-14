@@ -30,6 +30,8 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), ExtractE
     let entries = tar
         .entries()
         .map_err(|e| ExtractError::Io(format!("not a readable .tar.gz: {e}")))?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0u64;
     for entry in entries {
         let mut entry =
             entry.map_err(|e| ExtractError::Io(format!("not a readable .tar.gz: {e}")))?;
@@ -42,6 +44,23 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), ExtractE
             return Err(ExtractError::Rejected(format!(
                 "archive contains a non-regular entry: {name}"
             )));
+        }
+        let raw = entry.path_bytes();
+        if raw.contains(&b'\\')
+            || raw
+                .split(|&b| b == b'/')
+                .any(|part| part == b"." || part == b"..")
+        {
+            return Err(ExtractError::Rejected("unsafe archive path".into()));
+        }
+        let path = entry
+            .path()
+            .map_err(|e| ExtractError::Rejected(e.to_string()))?;
+        total = total.saturating_add(entry.size());
+        if seen.len() >= 10_000 || total > 512 * 1024 * 1024 || !seen.insert(path.into_owned()) {
+            return Err(ExtractError::Rejected(
+                "duplicate entry or archive exceeds extraction limits".into(),
+            ));
         }
         let ok = entry
             .unpack_in(dest)

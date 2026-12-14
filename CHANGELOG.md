@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## 0.15.0 — pending RFC 0004
+
 ### Added
+
+- **[Multi-run evidence collections](docs/collections.md).** Combine original 0.2 archives with
+  `agc export --collection`. Record planned attempts and review decisions separately. Run
+  `agc verify` offline to check every archive and recompute original and reviewed outcomes.
 
 - **`agc export --attach <file>`.** An evidence bundle can now carry extra files, such as a
   separate report. Each one is copied unchanged to `attachments/` and listed with its SHA-256 hash

@@ -56,13 +56,19 @@ enum VerifyError {
 }
 
 pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
-    match verify(&args, |_, _| Ok(())) {
+    match verify(&args, true, |_, _| Ok(())) {
         Ok((report, ())) => {
             if globals.json {
                 JsonOutput::ok("verify", report).print();
             } else {
                 let files = report["files_verified"].as_u64().unwrap_or(0);
                 match report["conformance"].as_str() {
+                    Some("conformant") if report.get("collection").is_some() => {
+                        let totals = &report["collection"]["summary"];
+                        println!("collection {}: {} run archives conform, {} completed, {} errors",
+                            super::collection::VERSION, totals["executed"], totals["completed"], totals["errors"]);
+                        println!("Passing cases: {} original, {} reviewed", totals["original"]["passed"], totals["reviewed"]["passed"]);
+                    }
                     Some("conformant") => println!(
                         "assurance spec {}: evidence.json and attestation.intoto.json conform",
                         report["spec_version"].as_str().unwrap_or("unknown")
@@ -166,7 +172,7 @@ pub(super) fn read_signed_source(
         minisign_pubkey: Some(pubkey.to_owned()),
         minisign_bin: minisign_bin.to_owned(),
     };
-    verify(&args, |root, listed| {
+    verify(&args, false, |root, listed| {
         let read = |name| {
             fs::read(root.join(name)).map_err(|err| VerifyError::Runtime(format!("{name}: {err}")))
         };
@@ -203,6 +209,7 @@ pub(super) fn read_signed_source(
 
 fn verify<T>(
     args: &VerifyArgs,
+    allow_collection: bool,
     read_verified: impl FnOnce(&Path, &BTreeSet<String>) -> Result<T, VerifyError>,
 ) -> Result<(Value, T), VerifyError> {
     // Keep the temp dir alive for the duration of verification.
@@ -222,12 +229,32 @@ fn verify<T>(
         )));
     };
     let root = locate_bundle_root(&search_root)?;
+    if !args.evidence.is_dir()
+        && (root == search_root
+            || fs::read_dir(&search_root)
+                .map_err(|e| VerifyError::Runtime(e.to_string()))?
+                .count()
+                != 1)
+    {
+        return Err(VerifyError::Failed(vec![
+            "expected one top-level directory".into(),
+        ]));
+    }
+    if walkdir::WalkDir::new(&root)
+        .into_iter()
+        .any(|entry| entry.is_ok_and(|e| !e.file_type().is_file() && !e.file_type().is_dir()))
+    {
+        return Err(VerifyError::Failed(vec!["non-regular bundle entry".into()]));
+    }
     let manifest_path = root.join(MANIFEST);
     let raw = fs::read(&manifest_path).map_err(|e| VerifyError::Runtime(e.to_string()))?;
     let manifest: Value = serde_json::from_slice(&raw)
         .map_err(|e| VerifyError::Failed(vec![format!("MANIFEST.json is not valid JSON: {e}")]))?;
 
     let mut problems = Vec::new();
+    if let Some(e) = assurance::schema_violations(assurance::DocKind::Manifest, &manifest).first() {
+        problems.push(format!("BND-002: {e}"));
+    }
     let listed = check_manifest_entries(&root, &manifest, &mut problems);
     check_unlisted_files(&root, &listed, &mut problems)?;
 
@@ -264,7 +291,29 @@ fn verify<T>(
     if !problems.is_empty() {
         return Err(VerifyError::Failed(problems));
     }
-    let (conformance, spec_version) = check_conformance(&root, &listed)?;
+    if !listed.contains("collection.json") && listed.iter().any(|p| p.starts_with("runs/")) {
+        return Err(VerifyError::Nonconformant(vec![
+            "COL-001: missing collection.json".into(),
+        ]));
+    }
+    let collection = if listed.contains("collection.json") {
+        if !allow_collection {
+            return Err(VerifyError::Failed(vec![
+                "nested collections are not run evidence".into(),
+            ]));
+        }
+        Some(
+            super::collection::verify(&root, &listed)
+                .map_err(|e| VerifyError::Nonconformant(vec![e]))?,
+        )
+    } else {
+        None
+    };
+    let (conformance, spec_version) = if collection.is_some() {
+        ("conformant", Some(super::collection::VERSION.into()))
+    } else {
+        check_conformance(&root, &listed)?
+    };
     // The only signature agc can check is minisign (Ed25519), which no longer yields
     // `verified` (spec 0.2.1 SIG-001). ML-DSA signatures will restore it.
     let status = "integrity_only";
@@ -289,6 +338,9 @@ fn verify<T>(
         .collect();
     if !attachments.is_empty() {
         report["attachments"] = json!(attachments);
+    }
+    if let Some(data) = collection {
+        report["collection"] = data;
     }
     Ok((report, result))
 }
@@ -399,7 +451,7 @@ fn check_manifest_entries(
             problems.push(format!("malformed manifest entry: {entry}"));
             continue;
         };
-        if !is_plain_relative(path) {
+        if !is_plain_relative(path) || matches!(path, "MANIFEST.json" | "MANIFEST.json.minisig") {
             problems.push(format!(
                 "manifest path is not a plain relative path: {path}"
             ));
@@ -446,6 +498,24 @@ fn check_unlisted_files(
         problems.push(format!("file not listed in manifest: {rel}"));
     }
     Ok(())
+}
+
+/// Check the original archive without applying the collection publisher's key to its producer.
+pub(super) fn collection_member(path: &Path) -> Result<(Value, Value), String> {
+    let args = VerifyArgs {
+        evidence: path.to_owned(),
+        minisign_pubkey: None,
+        minisign_bin: "minisign".into(),
+    };
+    verify(&args, false, |root, listed| {
+        if !listed.contains("evidence.json") {
+            return Err(VerifyError::Failed(vec!["missing evidence.json".into()]));
+        }
+        let bytes = fs::read(root.join("evidence.json"))
+            .map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|e| VerifyError::Runtime(e.to_string()))
+    })
+    .map_err(|err| format!("{}: {err:?}", path.display()))
 }
 
 #[cfg(test)]

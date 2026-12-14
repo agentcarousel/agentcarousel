@@ -360,3 +360,167 @@ fn verify_requires_both_assurance_documents() {
         "{v}"
     );
 }
+
+#[test]
+fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
+    let (a, first) = eval_and_export(&[]);
+    let (b, _) = eval_and_export(&[]);
+    let a_path = a.path().join("evidence.tar.gz");
+    let b_path = b.path().join("evidence.tar.gz");
+    let run = read_json(&first.join("evidence.json"))["execution"]["run_id"].clone();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let reviews = root.join("changes.json");
+    fs::write(
+        &reviews,
+        serde_json::json!({"decisions":[{
+            "run_id":run,"case_id":"evidence-demo/tool-case","original":"passed",
+            "revised":"failed","rationale":"Independent regrade","method":"manual","provenance":[]
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let mut previous = None;
+    for (x, y, n) in [(&a_path, &b_path, "one"), (&b_path, &a_path, "two")] {
+        let target = root.join(format!("{n}.tar.gz"));
+        bin()
+            .args(["export", "--collection", "--evidence"])
+            .arg(x)
+            .arg("--evidence")
+            .arg(y)
+            .arg("--reviews")
+            .arg(&reviews)
+            .arg("--attach")
+            .arg(&reviews)
+            .arg("--out")
+            .arg(&target)
+            .assert()
+            .success();
+        let (ok, r) = verify_json(&target);
+        assert!(ok, "{r}");
+        let data = &r["data"]["collection"];
+        assert_eq!(data["summary"]["planned"], Value::Null);
+        assert_eq!(data["summary"]["original"]["passed"], 2);
+        assert_eq!(data["summary"]["reviewed"]["passed"], 1);
+        assert_eq!(data["summary"]["reviewed"]["not_tested"], 2);
+        if let Some(prior) = previous {
+            assert_eq!(&prior, data);
+        }
+        previous = Some(data.clone());
+        let output = root.join(n);
+        fs::create_dir(&output).unwrap();
+        tar::Archive::new(flate2::read::GzDecoder::new(
+            fs::File::open(target).unwrap(),
+        ))
+        .unpack(&output)
+        .unwrap();
+        let dir = fs::read_dir(&output)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let member = dir.join(format!(
+            "runs/agentcarousel-evidence-{}.tar.gz",
+            run.as_str().unwrap()
+        ));
+        assert_eq!(fs::read(&member).unwrap(), fs::read(&a_path).unwrap());
+        let artifact = dir.join(if n == "one" {
+            "summary.json"
+        } else {
+            "results.csv"
+        });
+        fs::write(artifact, "{}").unwrap();
+        regenerate_manifest(&dir);
+        assert!(!verify_json(&dir).0);
+    }
+    for bad in [&a_path, &root.join("one.tar.gz")] {
+        let dest = root.join("reject.tar.gz");
+        bin()
+            .args(["export", "--collection", "--evidence"])
+            .arg(&a_path)
+            .arg("--evidence")
+            .arg(bad)
+            .arg("--out")
+            .arg(&dest)
+            .assert()
+            .failure();
+        assert!(!dest.exists());
+    }
+}
+
+#[test]
+fn collection_directory_plan_and_outer_signature() {
+    if std::process::Command::new("minisign")
+        .arg("-v")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping: minisign not installed");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let inputs = root.join("runs");
+    fs::create_dir(&inputs).unwrap();
+    let mut ids = Vec::new();
+    for n in 0..2 {
+        let (source, dir) = eval_and_export(&[]);
+        ids.push(read_json(&dir.join("evidence.json"))["execution"]["run_id"].clone());
+        fs::copy(
+            source.path().join("evidence.tar.gz"),
+            inputs.join(format!("{n}.tar.gz")),
+        )
+        .unwrap();
+    }
+    let plan = root.join("plan.json");
+    fs::write(
+        &plan,
+        serde_json::json!({
+            "scope":"Example", "limitations":[],
+            "groups":[{"id":"baseline","planned":3,"run_ids":ids}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let key = root.join("outer.key");
+    let public = root.join("outer.pub");
+    Command::new("minisign")
+        .args(["-G", "-W", "-s"])
+        .arg(&key)
+        .arg("-p")
+        .arg(&public)
+        .assert()
+        .success();
+    let target = root.join("study.tar.gz");
+    let export = || {
+        let mut cmd = bin();
+        cmd.args(["export", "--collection", "--evidence-dir"])
+            .arg(&inputs)
+            .arg("--plan")
+            .arg(&plan)
+            .arg("--sign-key")
+            .arg(&key)
+            .arg("--out")
+            .arg(&target);
+        cmd
+    };
+    export().assert().success();
+    let saved = fs::read(&target).unwrap();
+    export().assert().failure();
+    assert_eq!(saved, fs::read(&target).unwrap());
+    let result = bin()
+        .arg("verify")
+        .arg(&target)
+        .arg("--minisign-pubkey")
+        .arg(&public)
+        .arg("--json")
+        .assert()
+        .success();
+    let report: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    let data = &report["data"];
+    assert_eq!(data["signature"], "valid_untrusted");
+    assert_eq!(data["status"], "integrity_only");
+    assert_eq!(data["collection"]["summary"]["groups"][0]["unexecuted"], 1);
+    assert_eq!(data["collection"]["runs"][0]["signature"], "absent");
+}

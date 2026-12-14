@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcarousel.com/spec/schemas/collection/0.1/collection.schema.json",
+  "type": "object",
+  "required": [
+    "spec",
+    "id",
+    "plan",
+    "runs"
+  ],
+  "properties": {
+    "spec": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "agentcarousel-spec/collection"
+        },
+        "version": {
+          "const": "0.1.0"
+        }
+      },
+      "additionalProperties": false
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "scope",
+        "limitations",
+        "groups"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "detail"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,191}$"
+              },
+              "detail": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "planned",
+              "run_ids"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,191}$"
+              },
+              "planned": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "run_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,191}$"
+                },
+                "minItems": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "path",
+          "sha256",
+          "spec_version",
+          "subject",
+          "mode",
+          "limitations",
+          "signature"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,191}$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "spec_version": {
+            "type": "string",
+            "pattern": "^0\\.2\\.[0-9]+$"
+          },
+          "subject": {
+            "type": "object"
+          },
+          "mode": {
+            "enum": [
+              "mock",
+              "live",
+              "batch"
+            ]
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "minItems": 0
+          },
+          "signature": {
+            "enum": [
+              "absent",
+              "present_unverified"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 2
+    }
+  },
+  "additionalProperties": false
+}
