@@ -25,6 +25,15 @@ impl std::fmt::Display for ExtractError {
 /// escape `dest`, and symlinks, hardlinks and special files are rejected outright,
 /// so nothing read later from `dest` can point outside it.
 pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), ExtractError> {
+    // Fixture packs use append_dir_all(".", ...), unlike evidence archives.
+    extract(archive, dest, true)
+}
+
+pub(crate) fn extract_evidence(archive: &Path, dest: &Path) -> Result<(), ExtractError> {
+    extract(archive, dest, false)
+}
+
+fn extract(archive: &Path, dest: &Path, allow_dot: bool) -> Result<(), ExtractError> {
     let file = fs::File::open(archive).map_err(|e| ExtractError::Io(e.to_string()))?;
     let mut tar = tar::Archive::new(GzDecoder::new(file));
     let entries = tar
@@ -49,7 +58,7 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), ExtractE
         if raw.contains(&b'\\')
             || raw
                 .split(|&b| b == b'/')
-                .any(|part| part == b"." || part == b"..")
+                .any(|part| part == b".." || (!allow_dot && part == b"."))
         {
             return Err(ExtractError::Rejected("unsafe archive path".into()));
         }

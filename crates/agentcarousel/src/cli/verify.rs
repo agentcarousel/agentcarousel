@@ -394,7 +394,7 @@ fn check_conformance(
 
 /// Extract the evidence archive with the shared hardened extractor.
 fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), VerifyError> {
-    super::safe_extract::extract_tar_gz(archive, dest).map_err(|err| match err {
+    super::safe_extract::extract_evidence(archive, dest).map_err(|err| match err {
         super::safe_extract::ExtractError::Rejected(msg) => VerifyError::Failed(vec![msg]),
         super::safe_extract::ExtractError::Io(msg) => VerifyError::Runtime(msg),
     })
