@@ -348,7 +348,7 @@ Exits `0` when there is no regression, `1` when the regression exceeds the thres
 
 ## agc export
 
-Package a run as an evidence bundle. To group existing 0.2 run bundles, use `agc export --collection` with repeated `--evidence FILE` or `--evidence-dir DIR`. Add `--plan JSON` for planned attempts and `--reviews JSON` for case decisions. See [evidence collections](collections.md) for formats and verification.
+Package a run as an evidence bundle. Use `agc export --last 5 --out evidence.tar.gz` for one archive with an offline HTML report. Without `--out`, each selected run gets its own archive. To group existing 0.2 run bundles, use `agc export` with repeated `--evidence FILE` or `--evidence-dir DIR`. Add `--plan JSON` for planned attempts and `--reviews JSON` for case decisions. See [carousel evidence](carousel.md) for formats and verification.
 
 ```bash
 agc export <run-id>
@@ -396,8 +396,11 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | Flag | Description |
 |---|---|
 | `-l, --last N` | Export the N most recent runs (max 50) |
-| `-o, --out` | Output path for a single run (default: `./agentcarousel-evidence-<run_id>.tar.gz`) |
-| `-d, --out-dir` | Output directory with `--last` |
+| `-o, --out` | Output path for one run or a carousel of multiple runs |
+| `-d, --out-dir` | Directory for separate archives with `--last` |
+| `--evidence-dir DIR` | Combine all direct .tar.gz children into one archive |
+| `--plan JSON` | Carousel scope, limitations and planned run groups |
+| `--reviews JSON` | Ordered case decisions for the carousel |
 | `--sign-key` | minisign secret key; writes `MANIFEST.json.minisig` |
 | `--import-ap` | OSCAL Assessment Plan href for `assessment-results.oscal.json` |
 | `--minisign-bin` | minisign binary (default: `minisign`) |
@@ -405,9 +408,9 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | `--reviewer-mappings <json>` | Reviewer verdicts on framework controls for this run; adds `reviewer-mappings.json` and `reviewer-mappings.md` |
 | `--attach <file>` | Supplementary file to carry under `attachments/`, hashed in `MANIFEST.json` (repeatable; not with `--last` or `--baseline`) |
 | `--baseline <json>` | Versioned crosswalk and engagement scope; writes a crosswalk report bundle |
-| `--evidence <tar.gz>` | With `--baseline`: signed source evidence archive (repeatable). Replaces the run id |
-| `--minisign-pubkey <path>` | With `--evidence`: trusted public key the source archives must verify against |
-| `--accept-untrusted-ed25519` | With `--evidence`: required to use minisign-signed sources; the report records them as `ed25519_untrusted` |
+| `--evidence <tar.gz>` | Repeat to combine run archives. With `--baseline`, supply signed sources in place of a run ID |
+| `--minisign-pubkey <path>` | With `--baseline` and `--evidence`, check source signatures against this public key |
+| `--accept-untrusted-ed25519` | With `--baseline` and `--evidence`, required to use minisign-signed sources; the report records them as `ed25519_untrusted` |
 
 An unsigned manifest proves the files are consistent with each other, not that they are authentic: anyone who edits a file can regenerate the hashes.
 
@@ -417,7 +420,7 @@ An unsigned manifest proves the files are consistent with each other, not that t
 
 ## agc verify
 
-For a [collection](collections.md), verification also checks each run and recomputes the index, summary, CSV and report. The supplied key applies only to the outer manifest.
+For a [carousel](carousel.md), verification also checks each run and recomputes the index, summary, CSV and report. The supplied key applies only to the outer manifest.
 
 Check an evidence bundle produced by `agc export`.
 

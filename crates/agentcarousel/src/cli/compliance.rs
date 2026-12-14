@@ -45,6 +45,7 @@ enum ComplianceCommand {
 }
 
 #[derive(Debug, Parser)]
+#[command(mut_arg("evidence", |arg| arg.requires_all(["baseline", "minisign_pubkey"]).help("Signed source evidence archive. Repeat for multiple runs.")))]
 struct ReportArgs {
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,

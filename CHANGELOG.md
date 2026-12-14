@@ -6,8 +6,8 @@
 
 ### Added
 
-- **[Multi-run evidence collections](docs/collections.md).** Combine original 0.2 archives with
-  `agc export --collection`. Record planned attempts and review decisions separately. Run
+- **[Carousel evidence](docs/carousel.md).** Export one offline HTML report and the original 0.2 archives with
+  `agc export --last 5 --out evidence.tar.gz` or `agc export --evidence-dir ./runs --out evidence.tar.gz`. Record planned attempts and review decisions separately. Run
   `agc verify` offline to check every archive and recompute original and reviewed outcomes.
 
 - **`agc export --attach <file>`.** An evidence bundle can now carry extra files, such as a

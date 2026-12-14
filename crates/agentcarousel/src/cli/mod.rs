@@ -1,7 +1,7 @@
 mod assurance;
 mod batch_cmd;
 mod bundle;
-mod collection;
+mod carousel;
 mod compare;
 mod completions;
 pub mod compliance;

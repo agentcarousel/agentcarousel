@@ -49,20 +49,10 @@ fn bin() -> Command {
     Command::cargo_bin("agc").unwrap()
 }
 
-/// Mock eval (filtered to one of two cases) then export; returns (workdir, extracted bundle dir).
-fn eval_and_export(extra_export_args: &[&str]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::create_dir_all(root.join("fixtures/evidence-demo")).unwrap();
-    fs::create_dir_all(root.join("mocks")).unwrap();
-    fs::write(root.join("fixtures/evidence-demo/cases.yaml"), CASES).unwrap();
-    fs::write(root.join("fixtures/evidence-demo/prompt.md"), PROMPT).unwrap();
-    fs::write(root.join("mocks/evidence-demo.json"), MOCKS).unwrap();
-    let history = root.join("history.db");
-
+fn record_eval(root: &Path, history: &Path) -> String {
     let out = bin()
         .current_dir(root)
-        .env("AGENTCAROUSEL_HISTORY_DB", &history)
+        .env("AGENTCAROUSEL_HISTORY_DB", history)
         .args([
             "eval",
             "fixtures/evidence-demo/cases.yaml",
@@ -75,8 +65,45 @@ fn eval_and_export(extra_export_args: &[&str]) -> (tempfile::TempDir, PathBuf) {
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&out.stdout).expect("eval json");
-    let run_id = envelope["data"]["id"].as_str().expect("run id").to_string();
+    envelope["data"]["id"].as_str().expect("run id").to_string()
+}
 
+#[test]
+fn carousel_from_history_needs_no_plan_or_reviews() {
+    let (dir, _) = eval_and_export(&[]);
+    let root = dir.path();
+    let history = root.join("history.db");
+    for _ in 1..5 {
+        record_eval(root, &history);
+    }
+    let out = root.join("combined.tar.gz");
+    bin()
+        .current_dir(root)
+        .env("AGENTCAROUSEL_HISTORY_DB", history)
+        .args(["export", "--last", "5", "--out"])
+        .arg(&out)
+        .assert()
+        .success();
+    let (ok, report) = verify_json(&out);
+    assert!(ok, "{report}");
+    let index = &report["data"]["carousel"];
+    assert_eq!(index["summary"]["executed"], 5);
+    assert_eq!(index["summary"]["planned"], Value::Null);
+    assert_eq!(index["reviews"]["decisions"], serde_json::json!([]));
+}
+
+/// Mock eval (filtered to one of two cases) then export; returns (workdir, extracted bundle dir).
+fn eval_and_export(extra_export_args: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("fixtures/evidence-demo")).unwrap();
+    fs::create_dir_all(root.join("mocks")).unwrap();
+    fs::write(root.join("fixtures/evidence-demo/cases.yaml"), CASES).unwrap();
+    fs::write(root.join("fixtures/evidence-demo/prompt.md"), PROMPT).unwrap();
+    fs::write(root.join("mocks/evidence-demo.json"), MOCKS).unwrap();
+    let history = root.join("history.db");
+
+    let run_id = record_eval(root, &history);
     let tarball = root.join("evidence.tar.gz");
     bin()
         .current_dir(root)
@@ -362,7 +389,7 @@ fn verify_requires_both_assurance_documents() {
 }
 
 #[test]
-fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
+fn carousel_roundtrip_keeps_bytes_and_recomputes_outcomes() {
     let (a, first) = eval_and_export(&[]);
     let (b, _) = eval_and_export(&[]);
     let a_path = a.path().join("evidence.tar.gz");
@@ -375,7 +402,7 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
         &reviews,
         serde_json::json!({"decisions":[{
             "run_id":run,"case_id":"evidence-demo/tool-case","original":"passed",
-            "revised":"failed","rationale":"Independent regrade","method":"manual","provenance":[]
+            "revised":"failed","rationale":"Independent regrade <script>@@ &","method":"manual","provenance":[]
         }]})
         .to_string(),
     )
@@ -384,7 +411,7 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
     for (x, y, n) in [(&a_path, &b_path, "one"), (&b_path, &a_path, "two")] {
         let target = root.join(format!("{n}.tar.gz"));
         bin()
-            .args(["export", "--collection", "--evidence"])
+            .args(["export", "--evidence"])
             .arg(x)
             .arg("--evidence")
             .arg(y)
@@ -398,7 +425,7 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
             .success();
         let (ok, r) = verify_json(&target);
         assert!(ok, "{r}");
-        let data = &r["data"]["collection"];
+        let data = &r["data"]["carousel"];
         assert_eq!(data["summary"]["planned"], Value::Null);
         assert_eq!(data["summary"]["original"]["passed"], 2);
         assert_eq!(data["summary"]["reviewed"]["passed"], 1);
@@ -420,15 +447,46 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
             .unwrap()
             .unwrap()
             .path();
-        let member = dir.join(format!(
-            "runs/agentcarousel-evidence-{}.tar.gz",
-            run.as_str().unwrap()
-        ));
+        let entry = data["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["run_id"] == run)
+            .unwrap();
+        let member = dir.join(entry["path"].as_str().unwrap());
+        assert!(dir.ends_with("agentcarousel-evidence"));
+        assert!(dir
+            .join("evidence/runs/agentcarousel-evidence-001.tar.gz")
+            .is_file());
         assert_eq!(fs::read(&member).unwrap(), fs::read(&a_path).unwrap());
+        let html = fs::read_to_string(dir.join("report.html")).unwrap();
+        assert!(html.contains("Independent regrade &lt;script&gt;@@ &amp;"));
+        assert!(!html.contains("<script"));
+        assert!(html.contains("Outer signature · absent"));
+        let mut headings = html.split("<h2>").skip(1);
+        for title in [
+            "Overview",
+            "Results",
+            "Configurations",
+            "Consistency",
+            "Review history",
+            "Limitations",
+            "Verification",
+        ] {
+            assert!(headings.next().unwrap().starts_with(title));
+        }
+        assert!(headings.next().is_none());
+        let index_path = dir.join("evidence/carousel.json");
+        let mut altered = data.clone();
+        altered["summary"]["reviewed"]["passed"] = serde_json::json!(99);
+        fs::write(&index_path, altered.to_string()).unwrap();
+        regenerate_manifest(&dir);
+        assert!(!verify_json(&dir).0);
+        fs::write(&index_path, data.to_string()).unwrap();
         let artifact = dir.join(if n == "one" {
-            "summary.json"
+            "report.html"
         } else {
-            "results.csv"
+            "evidence/results.csv"
         });
         fs::write(artifact, "{}").unwrap();
         regenerate_manifest(&dir);
@@ -437,7 +495,7 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
     for bad in [&a_path, &root.join("one.tar.gz")] {
         let dest = root.join("reject.tar.gz");
         bin()
-            .args(["export", "--collection", "--evidence"])
+            .args(["export", "--evidence"])
             .arg(&a_path)
             .arg("--evidence")
             .arg(bad)
@@ -450,7 +508,7 @@ fn collection_roundtrip_keeps_bytes_and_recomputes_outcomes() {
 }
 
 #[test]
-fn collection_directory_plan_and_outer_signature() {
+fn carousel_directory_plan_and_outer_signature() {
     if std::process::Command::new("minisign")
         .arg("-v")
         .output()
@@ -495,7 +553,7 @@ fn collection_directory_plan_and_outer_signature() {
     let target = root.join("study.tar.gz");
     let export = || {
         let mut cmd = bin();
-        cmd.args(["export", "--collection", "--evidence-dir"])
+        cmd.args(["export", "--evidence-dir"])
             .arg(&inputs)
             .arg("--plan")
             .arg(&plan)
@@ -521,6 +579,6 @@ fn collection_directory_plan_and_outer_signature() {
     let data = &report["data"];
     assert_eq!(data["signature"], "valid_untrusted");
     assert_eq!(data["status"], "integrity_only");
-    assert_eq!(data["collection"]["summary"]["groups"][0]["unexecuted"], 1);
-    assert_eq!(data["collection"]["runs"][0]["signature"], "absent");
+    assert_eq!(data["carousel"]["summary"]["groups"][0]["unexecuted"], 1);
+    assert_eq!(data["carousel"]["runs"][0]["signature"], "absent");
 }

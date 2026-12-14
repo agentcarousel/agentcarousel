@@ -63,10 +63,10 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
             } else {
                 let files = report["files_verified"].as_u64().unwrap_or(0);
                 match report["conformance"].as_str() {
-                    Some("conformant") if report.get("collection").is_some() => {
-                        let totals = &report["collection"]["summary"];
-                        println!("collection {}: {} run archives conform, {} completed, {} errors",
-                            super::collection::VERSION, totals["executed"], totals["completed"], totals["errors"]);
+                    Some("conformant") if report.get("carousel").is_some() => {
+                        let totals = &report["carousel"]["summary"];
+                        println!("carousel {}: {} run archives conform, {} completed, {} errors",
+                            super::carousel::VERSION, totals["executed"], totals["completed"], totals["errors"]);
                         println!("Passing cases: {} original, {} reviewed", totals["original"]["passed"], totals["reviewed"]["passed"]);
                     }
                     Some("conformant") => println!(
@@ -209,7 +209,7 @@ pub(super) fn read_signed_source(
 
 fn verify<T>(
     args: &VerifyArgs,
-    allow_collection: bool,
+    allow_carousel: bool,
     read_verified: impl FnOnce(&Path, &BTreeSet<String>) -> Result<T, VerifyError>,
 ) -> Result<(Value, T), VerifyError> {
     // Keep the temp dir alive for the duration of verification.
@@ -291,26 +291,38 @@ fn verify<T>(
     if !problems.is_empty() {
         return Err(VerifyError::Failed(problems));
     }
-    if !listed.contains("collection.json") && listed.iter().any(|p| p.starts_with("runs/")) {
+    if !listed.contains("evidence.json")
+        && !listed.contains("evidence/carousel.json")
+        && listed
+            .iter()
+            .any(|p| p.starts_with("evidence/") || p == "report.html")
+    {
         return Err(VerifyError::Nonconformant(vec![
-            "COL-001: missing collection.json".into(),
+            "CAR-001: missing evidence/carousel.json".into(),
         ]));
     }
-    let collection = if listed.contains("collection.json") {
-        if !allow_collection {
+    let carousel = if listed.contains("evidence/carousel.json") {
+        if !args.evidence.is_dir()
+            && root.file_name().and_then(|s| s.to_str()) != Some("agentcarousel-evidence")
+        {
+            return Err(VerifyError::Nonconformant(vec![
+                "CAR-001: incorrect archive root".into(),
+            ]));
+        }
+        if !allow_carousel {
             return Err(VerifyError::Failed(vec![
-                "nested collections are not run evidence".into(),
+                "nested carousels are not run evidence".into(),
             ]));
         }
         Some(
-            super::collection::verify(&root, &listed)
+            super::carousel::verify(&root, &listed)
                 .map_err(|e| VerifyError::Nonconformant(vec![e]))?,
         )
     } else {
         None
     };
-    let (conformance, spec_version) = if collection.is_some() {
-        ("conformant", Some(super::collection::VERSION.into()))
+    let (conformance, spec_version) = if carousel.is_some() {
+        ("conformant", Some(super::carousel::VERSION.into()))
     } else {
         check_conformance(&root, &listed)?
     };
@@ -339,8 +351,8 @@ fn verify<T>(
     if !attachments.is_empty() {
         report["attachments"] = json!(attachments);
     }
-    if let Some(data) = collection {
-        report["collection"] = data;
+    if let Some(data) = carousel {
+        report["carousel"] = data;
     }
     Ok((report, result))
 }
@@ -500,8 +512,8 @@ fn check_unlisted_files(
     Ok(())
 }
 
-/// Check the original archive without applying the collection publisher's key to its producer.
-pub(super) fn collection_member(path: &Path) -> Result<(Value, Value), String> {
+/// Check the original archive without applying the carousel publisher's key to its producer.
+pub(super) fn carousel_member(path: &Path) -> Result<(Value, Value), String> {
     let args = VerifyArgs {
         evidence: path.to_owned(),
         minisign_pubkey: None,

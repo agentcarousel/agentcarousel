@@ -25,22 +25,19 @@ use super::GlobalOptions;
 /// agc export packages one or more run records (including results, traces, and cryptographic fingerprints) into a .tar.gz archive with a SHA-256 MANIFEST.json. Pass --sign-key to also sign the manifest with minisign so recipients can check it with `agc verify --minisign-pubkey`.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc export --collection --evidence-dir runs --out study.tar.gz\n  agc export --last 1\n  agc export <run-id> --sign-key ~/.minisign/agc.key\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub"
+    after_help = "Examples:\n  agc export --last 5 --out evidence.tar.gz\n  agc export --evidence-dir runs --out evidence.tar.gz\n  agc export --last 1\n  agc export <run-id> --sign-key ~/.minisign/agc.key\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub"
 )]
 pub struct ExportArgs {
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,
-    /// Assemble two or more existing AGC 0.2 run archives into one offline collection.
-    #[arg(long, conflicts_with_all = ["baseline","run_id_positional","last","out_dir","reviewer_mappings","include_prompt","import_ap","minisign_pubkey","accept_untrusted_ed25519"])]
-    collection: bool,
-    /// Read all .tar.gz files directly inside this directory.
-    #[arg(long, requires = "collection", value_name = "DIR")]
+    /// Combine the .tar.gz run archives directly inside this directory.
+    #[arg(long, value_name="DIR", conflicts_with_all=["baseline","run_id_positional","last","out_dir","reviewer_mappings","include_prompt","import_ap","minisign_pubkey","accept_untrusted_ed25519"])]
     evidence_dir: Option<PathBuf>,
-    /// Collection scope, limitations and planned groups (JSON).
-    #[arg(long, requires = "collection", value_name = "JSON")]
+    /// Carousel scope, limitations and planned groups (JSON).
+    #[arg(long, value_name = "JSON")]
     plan: Option<PathBuf>,
     /// Case review decisions (JSON). Original evidence remains unchanged.
-    #[arg(long, requires = "collection", value_name = "JSON")]
+    #[arg(long, value_name = "JSON")]
     reviews: Option<PathBuf>,
 
     /// Run id to export (from `report list` or eval/test hint lines; omit with `--last`).
@@ -49,8 +46,8 @@ pub struct ExportArgs {
     /// Export the N most recent runs (newest first). Typical: `1`, `5`, or `10` (max 50).
     #[arg(short = 'l', long, value_name = "N", conflicts_with = "baseline")]
     last: Option<usize>,
-    /// Output path for a collection or single run (default: `./agentcarousel-evidence-<run_id>.tar.gz`).
-    #[arg(short = 'o', long)]
+    /// With --last N, write one archive here. Two or more runs include an offline HTML report.
+    #[arg(short = 'o', long, conflicts_with = "out_dir")]
     out: Option<PathBuf>,
     /// With `--last`, write each tarball under this directory (created if missing; default: cwd).
     #[arg(short = 'd', long, value_name = "DIR", conflicts_with = "baseline")]
@@ -117,11 +114,14 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
         attachments: &args.attach,
     };
     let run_id = args.run_id_positional.as_ref();
-    if !args.collection
+    let archives = args.evidence_dir.is_some()
+        || (args.crosswalk.baseline.is_none() && !args.crosswalk.evidence.is_empty());
+    let history = args.last.is_some() && args.out.is_some();
+    if args.crosswalk.baseline.is_some()
         && !args.crosswalk.evidence.is_empty()
-        && (args.crosswalk.baseline.is_none() || args.crosswalk.minisign_pubkey.is_none())
+        && args.crosswalk.minisign_pubkey.is_none()
     {
-        let msg = "--evidence requires --collection or both --baseline and --minisign-pubkey";
+        let msg = "--baseline with --evidence requires --minisign-pubkey";
         if json {
             JsonOutput::err("export", JsonError::new("invalid_args", msg)).print();
         } else {
@@ -129,9 +129,31 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
         }
         return ExitCode::ValidationFailed.as_i32();
     }
-    if args.collection || args.crosswalk.baseline.is_some() {
-        let result = if args.collection {
-            super::collection::export(
+    if (archives
+        && (args.last.is_some()
+            || args.out_dir.is_some()
+            || args.include_prompt
+            || args.import_ap.is_some()
+            || args.reviewer_mappings.is_some()
+            || args.crosswalk.minisign_pubkey.is_some()
+            || args.crosswalk.accept_untrusted_ed25519))
+        || ((args.plan.is_some() || args.reviews.is_some())
+            && !(archives || history && args.last != Some(1)))
+        || (history && run_id.is_some())
+    {
+        let msg = "use --evidence-dir or repeated --evidence for archives, or --last N --out FILE for history. Plans and reviews require multiple runs";
+        if json {
+            JsonOutput::err("export", JsonError::new("invalid_args", msg)).print();
+        } else {
+            eprintln!("error: {msg}");
+        }
+        return ExitCode::ValidationFailed.as_i32();
+    }
+    if archives || history || args.crosswalk.baseline.is_some() {
+        let result = if history {
+            export_history(&args, &opts)
+        } else if archives {
+            super::carousel::export(
                 &args.crosswalk.evidence,
                 args.evidence_dir.as_deref(),
                 args.plan.as_deref(),
@@ -237,47 +259,27 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
                 }
             }
         }
-        (None, Some(n)) => {
-            if args.out.is_some() {
+        (None, Some(n)) => match export_last_n(n, args.out_dir.as_deref(), &opts) {
+            Ok(paths) => {
                 if json {
-                    JsonOutput::err(
-                        "export",
-                        JsonError::new(
-                            "invalid_args",
-                            "with --last, use --out-dir for the output directory (not --out)",
-                        ),
-                    )
-                    .print();
+                    let strs: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                    JsonOutput::ok("export", serde_json::json!({ "paths": strs })).print();
                 } else {
-                    eprintln!(
-                        "error: with --last, use --out-dir for the output directory (not --out)"
-                    );
-                }
-                return ExitCode::RuntimeError.as_i32();
-            }
-            match export_last_n(n, args.out_dir.as_deref(), &opts) {
-                Ok(paths) => {
-                    if json {
-                        let strs: Vec<String> =
-                            paths.iter().map(|p| p.display().to_string()).collect();
-                        JsonOutput::ok("export", serde_json::json!({ "paths": strs })).print();
-                    } else {
-                        for path in paths {
-                            println!("created {}", path.display());
-                        }
+                    for path in paths {
+                        println!("created {}", path.display());
                     }
-                    ExitCode::Ok.as_i32()
                 }
-                Err(err) => {
-                    if json {
-                        JsonOutput::err("export", JsonError::new("runtime_error", err)).print();
-                    } else {
-                        eprintln!("error: {err}");
-                    }
-                    ExitCode::RuntimeError.as_i32()
-                }
+                ExitCode::Ok.as_i32()
             }
-        }
+            Err(err) => {
+                if json {
+                    JsonOutput::err("export", JsonError::new("runtime_error", err)).print();
+                } else {
+                    eprintln!("error: {err}");
+                }
+                ExitCode::RuntimeError.as_i32()
+            }
+        },
     }
 }
 
@@ -293,6 +295,33 @@ fn infer_domain_from_skill(skill: Option<&str>) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn export_history(args: &ExportArgs, opts: &ExportOptions<'_>) -> Result<PathBuf, String> {
+    let n = args.last.unwrap();
+    if n == 1 {
+        let listing = list_runs(1)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .next()
+            .ok_or("no runs recorded")?;
+        return export_run_artifact_with(&listing.id, args.out.as_deref(), opts);
+    }
+    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let member = ExportOptions {
+        include_prompt: opts.include_prompt,
+        import_ap: opts.import_ap,
+        ..Default::default()
+    };
+    let files = export_last_n(n, Some(temp.path()), &member)?;
+    super::carousel::export(
+        &files,
+        None,
+        args.plan.as_deref(),
+        args.reviews.as_deref(),
+        args.out.as_deref(),
+        opts,
+    )
 }
 
 fn export_last_n(

@@ -43,7 +43,7 @@ A satisfied control means *behavioral test evidence exists for the tagged scenar
 
 `agc export` produces a self-contained evidence tarball. It includes per-case results, judge rationales, metrics, applicable compliance reports, OSCAL assessment results, `evidence.json`, an in-toto `attestation.intoto.json`, and a `MANIFEST.json` containing a SHA-256 hash of each file. The evidence and attestation follow [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). Fixture files are not included; evidence records their digests, including the system prompt and any golden files. By default, system messages are withheld and represented by their digest. `agc export --include-prompt` opts in to including the prompt when it still matches the run.
 
-[Evidence collections](docs/collections.md) preserve each original run and report planned, executed and completed attempts separately. Review decisions change only the reviewed case counts.
+[Carousel evidence](docs/carousel.md) preserves each original run and reports planned, executed and completed attempts separately. Review decisions change only the reviewed case counts.
 
 With `agc export --sign-key`, `agc` signs the manifest with minisign. `agc verify --minisign-pubkey` checks the file hashes, the signature, and specification conformance offline. Without a public key, verification establishes file integrity only.
 
