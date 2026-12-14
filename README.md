@@ -12,9 +12,9 @@ AgentCarousel™ gives developers a CLI for testing AI agent behavior in CI with
 
 Whisper Base transcribed “trazodone” as “trasodone” in a [simulated visit](https://6b204b6cbee79a4dabb4c8f3--agentcarousel-www.netlify.app/scribe-demo#medication-check). Llama 3.1 carried the misspelling into the draft note. AgentCarousel flagged the medication name even though the dose, timing, and instruction to continue all passed.
 
-![Live local Scribe evaluation showing the agc command, transcription, drafting, and a failed medication name check alongside three passing checks.](docs/assets/live-scribe.gif)
+This 10-second recording shows the [AgentCarousel 0.15.0 prerelease](https://github.com/agentcarousel/agentcarousel/commit/b0a7313ad03858e0f3a46808b60864f75431bc87) running locally. Whisper Base processed the full 74-second visit and Llama 3.1 drafted the note through Ollama. The clip shortens the wait for inference and shows the original CLI output from the 152.6-second run.
 
-The 10-second clip condenses a four-minute live evaluation on a local machine. Whisper Base processed the full 74-second recording and Llama 3.1 ran through Ollama. A terminal wrapper shows progress and summarizes the CLI and adapter results.
+![agc --version prints 0.15.0. A live agc eval reports one failed case with medication_name set to false in run SQSBQ2DJGV.](docs/assets/live-scribe.gif)
 
 The demo uses a separate suite and [agent adapter](docs/agent-adapter.md). Try the bundled example below without installing any models.
 
