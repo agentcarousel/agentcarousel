@@ -28,7 +28,7 @@ pub enum BatchCommand {
     Fetch {
         /// Batch ID returned by `agc eval --execution-mode batch`.
         batch_id: String,
-        /// Config file path (default: agentcarousel.toml in current directory).
+        /// Config file (defaults to ./agentcarousel.toml).
         #[arg(long)]
         config: Option<PathBuf>,
     },

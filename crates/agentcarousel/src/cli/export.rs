@@ -24,9 +24,6 @@ use super::GlobalOptions;
 ///
 /// agc export packages one or more run records (including results, traces, and cryptographic fingerprints) into a .tar.gz archive with a SHA-256 MANIFEST.json. Pass --sign-key to also sign the manifest with minisign so recipients can check it with `agc verify --minisign-pubkey`.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc export --last 5 --out evidence.tar.gz\n  agc export --evidence-dir runs --out evidence.tar.gz\n  agc export --last 1\n  agc export <run-id> --sign-key ~/.minisign/agc.key\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub"
-)]
 pub struct ExportArgs {
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,
@@ -56,7 +53,7 @@ pub struct ExportArgs {
     /// For non-interactive use (CI), generate the key with `minisign -G -W`.
     #[arg(long, value_name = "PATH")]
     sign_key: Option<PathBuf>,
-    /// minisign binary name/path (default: minisign).
+    /// minisign binary name/path.
     #[arg(long, default_value = "minisign")]
     minisign_bin: String,
     /// href of the OSCAL Assessment Plan (SAP) the assessment results answer,

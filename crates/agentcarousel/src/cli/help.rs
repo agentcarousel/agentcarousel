@@ -1,0 +1,312 @@
+//! Render help from clap's fully built command tree, including inherited flags.
+mod examples;
+use clap::{Arg, Command, CommandFactory};
+use console::measure_text_width as width;
+use examples::examples;
+use std::fmt::Write;
+
+const BOLD: &str = "\x1b[1m";
+const NAME: &str = "\x1b[1;36m";
+const VALUE: &str = "\x1b[33m";
+const DIM: &str = "\x1b[2m";
+const GREEN: &str = "\x1b[32m";
+const RESET: &str = "\x1b[0m";
+
+pub(super) fn command() -> Command {
+    let mut cmd = super::Cli::command();
+    if std::env::args_os().any(|arg| arg == "--no-color") {
+        cmd = cmd.color(clap::ColorChoice::Never);
+    }
+    cmd.build();
+    decorate(cmd)
+}
+
+fn decorate(mut cmd: Command) -> Command {
+    if cmd.get_name() == "help" {
+        return cmd;
+    }
+    let help = render(&mut cmd);
+    cmd.override_help(help).mut_subcommands(decorate)
+}
+
+fn section(out: &mut String, name: &str) {
+    writeln!(out, "\n{BOLD}{name}{RESET}").unwrap();
+}
+
+// Wrap before adding color so a line break never splits an escape sequence.
+fn wrap(text: &str, column: usize) -> String {
+    let mut result = String::new();
+    let mut pos = column;
+    for word in text.split_whitespace() {
+        if pos > column {
+            if pos + 1 + width(word) >= 80 {
+                result.push('\n');
+                result.push_str(&" ".repeat(column));
+                pos = column;
+            } else {
+                result.push(' ');
+                pos += 1;
+            }
+        }
+        result.push_str(word);
+        pos += width(word);
+    }
+    result
+}
+
+fn table(out: &mut String, title: &str, rows: Vec<(String, String, Vec<String>)>) {
+    if rows.is_empty() {
+        return;
+    }
+    section(out, title);
+    let column = rows.iter().map(|r| width(&r.0)).max().unwrap() + 4;
+    for (label, description, hints) in rows {
+        write!(out, "  {label}").unwrap();
+        let mut pos = 2 + width(&label);
+        for (text, dim) in
+            std::iter::once((description, false)).chain(hints.into_iter().map(|s| (s, true)))
+        {
+            if text.is_empty() {
+                continue;
+            }
+            if pos >= column && pos + 1 + width(&text) >= 80 {
+                out.push('\n');
+                pos = 0;
+            }
+            let start = column.max(pos + 1);
+            out.push_str(&" ".repeat(start - pos));
+            let line = wrap(&text, start);
+            if dim {
+                write!(out, "{DIM}{line}{RESET}").unwrap()
+            } else {
+                out.push_str(&line)
+            }
+            pos = line
+                .rsplit_once('\n')
+                .map_or(start + width(&line), |(_, last)| width(last));
+        }
+        out.push('\n');
+    }
+}
+
+fn argument(arg: &Arg) -> (String, String, Vec<String>) {
+    let raw = arg.to_string();
+    let label = if arg.is_positional() {
+        let color = if arg.is_required_set() { BOLD } else { VALUE };
+        format!("{color}{raw}{RESET}")
+    } else {
+        let prefix = match (arg.get_short(), arg.get_long()) {
+            (Some(short), Some(_)) => format!("{NAME}-{short}{RESET}, "),
+            (None, Some(_)) => "    ".to_string(),
+            _ => String::new(),
+        };
+        let (flag, suffix) = raw.split_once(' ').unwrap_or((&raw, ""));
+        let mut label = format!(
+            "{prefix}{NAME}{}{RESET}{}",
+            flag.trim_end_matches("..."),
+            if flag.ends_with("...") { "..." } else { "" }
+        );
+        if !suffix.is_empty() {
+            write!(label, " {VALUE}{suffix}{RESET}").unwrap();
+        }
+        label
+    };
+    let description = match arg.get_id().as_str() {
+        "help" => "Print help".to_owned(),
+        _ => arg
+            .get_long_help()
+            .or(arg.get_help())
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    };
+    let mut hints = Vec::new();
+    if arg.get_action().takes_values() && !arg.is_hide_default_value_set() {
+        let defaults: Vec<_> = arg
+            .get_default_values()
+            .iter()
+            .map(|v| v.to_string_lossy())
+            .collect();
+        if !defaults.is_empty() {
+            hints.push(format!("[default: {}]", defaults.join(", ")))
+        }
+    }
+    if !arg.is_hide_possible_values_set() {
+        let values = arg.get_possible_values();
+        let names: Vec<_> = values
+            .iter()
+            .filter(|v| !v.is_hide_set())
+            .map(|v| v.get_name())
+            .collect();
+        if !names.is_empty() {
+            hints.push(format!("[possible values: {}]", names.join(", ")))
+        }
+    }
+    (label, description, hints)
+}
+
+fn render(cmd: &mut Command) -> String {
+    let usage = cmd.render_usage().to_string();
+    let path = cmd.get_bin_name().unwrap_or(cmd.get_name());
+    let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
+    let mut out = format!("{BOLD}agc{RESET} — {}\n", wrap(&about, 6));
+    section(&mut out, "Usage");
+    out.push_str("  ");
+    for token in usage.trim_start_matches("Usage: ").split_whitespace() {
+        if token != "agc" {
+            out.push(' ');
+        }
+        match token {
+            t if t.starts_with('<') => write!(out, "{BOLD}{t}{RESET}").unwrap(),
+            t if t.starts_with('-') || path.split_whitespace().skip(1).any(|s| s == t) => {
+                write!(out, "{NAME}{t}{RESET}").unwrap()
+            }
+            t => out.push_str(t),
+        }
+    }
+    out.push('\n');
+    if let Some(long) = cmd.get_long_about() {
+        for paragraph in long
+            .to_string()
+            .split("\n\n")
+            .filter(|p| p.trim_end_matches('.') != about.trim_end_matches('.'))
+        {
+            writeln!(out, "\n  {}", wrap(paragraph, 2)).unwrap();
+        }
+    }
+    table(
+        &mut out,
+        "Commands",
+        cmd.get_subcommands()
+            .filter(|s| !s.is_hide_set())
+            .map(|s| {
+                let desc = if s.get_name() == "help" {
+                    "Show help for a command".to_string()
+                } else {
+                    s.get_about().map(ToString::to_string).unwrap_or_default()
+                };
+                (format!("{NAME}{}{RESET}", s.get_name()), desc, vec![])
+            })
+            .collect(),
+    );
+    table(
+        &mut out,
+        "Arguments",
+        cmd.get_positionals()
+            .filter(|a| !a.is_hide_set())
+            .map(argument)
+            .collect(),
+    );
+    let mut headings = vec!["Flags"];
+    for a in cmd.get_arguments() {
+        if let Some(h) = a.get_help_heading() {
+            if !headings.contains(&h) {
+                headings.push(h);
+            }
+        }
+    }
+    for heading in headings {
+        let mut flags: Vec<_> = cmd
+            .get_arguments()
+            .filter(|a| {
+                !a.is_positional()
+                    && !a.is_hide_set()
+                    && a.get_help_heading().unwrap_or("Flags") == heading
+            })
+            .collect();
+        flags.sort_by_key(|a| {
+            (
+                matches!(a.get_id().as_str(), "help" | "version"),
+                a.is_global_set(),
+                a.get_display_order(),
+            )
+        });
+        table(&mut out, heading, flags.into_iter().map(argument).collect());
+    }
+    if let Some(notes) = cmd.get_after_help() {
+        for line in notes.to_string().lines() {
+            match line {
+                "Exit Codes" => section(&mut out, line),
+                "" => (),
+                l if l.starts_with("  ") => writeln!(out, "{l}").unwrap(),
+                l => writeln!(out, "\n  {}", wrap(l, 2)).unwrap(),
+            }
+        }
+    }
+    section(&mut out, "Examples");
+    for (comment, args) in examples(path) {
+        writeln!(out, "  {DIM}# {comment}{RESET}").unwrap();
+        write!(out, "  {GREEN}agc{RESET}").unwrap();
+        let mut current = &*cmd;
+        for part in path.split_whitespace().skip(1) {
+            write!(out, " {NAME}{part}{RESET}").unwrap();
+        }
+        for part in args.split_whitespace() {
+            if let Some(sub) = current.find_subcommand(part) {
+                current = sub;
+                write!(out, " {NAME}{part}{RESET}").unwrap();
+            } else if part.starts_with('-') {
+                write!(out, " {NAME}{part}{RESET}").unwrap();
+            } else {
+                write!(out, " {part}").unwrap();
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eval_styles_values_and_aligns_long_flags() {
+        let mut root = command();
+        let eval = root.find_subcommand_mut("eval").unwrap().render_help();
+        let ansi = eval.ansi().to_string();
+        for fragment in [
+            "\x1b[33m<MODE>\x1b[0m",
+            "\x1b[2m[default: mock]\x1b[0m",
+            "\x1b[2m[possible values: mock, live, batch]\x1b[0m",
+            "\x1b[32magc\x1b[0m \x1b[1;36meval\x1b[0m",
+        ] {
+            assert!(ansi.contains(fragment), "{fragment:?}");
+        }
+        let plain = eval.to_string();
+        assert!(plain.contains("\n      --no-color"));
+        assert!(plain.contains("\n  -q, --quiet"));
+    }
+
+    #[test]
+    fn every_help_page_fits_and_its_examples_parse() {
+        fn check(cmd: &mut Command) {
+            let styled = cmd.render_long_help();
+            let ansi = styled.ansi().to_string();
+            let plain = styled.to_string();
+            assert_eq!(console::strip_ansi_codes(&ansi), plain);
+            assert!(ansi.starts_with("\x1b[1magc\x1b[0m — "));
+            assert!(ansi.contains("\x1b[1;36m--help\x1b[0m"));
+            for line in plain.lines() {
+                assert!(width(line) < 80, "{}: {line}", cmd.get_name());
+            }
+            let (body, examples) = plain.split_once("\nExamples\n").unwrap();
+            let mut lines = examples.lines();
+            for _ in 0..3 {
+                assert!(lines.next().unwrap().starts_with("  # "));
+                let example = lines.next().unwrap();
+                assert!(example.starts_with("  agc "));
+                super::super::Cli::command()
+                    .try_get_matches_from(example.split_whitespace())
+                    .unwrap_or_else(|e| panic!("{example}: {e}"));
+            }
+            assert_eq!(lines.next(), None);
+            for child in cmd.get_subcommands_mut().filter(|c| !c.is_hide_set()) {
+                assert!(body.contains(&format!("  {} ", child.get_name())));
+                if child.get_name() != "help" {
+                    check(child);
+                }
+            }
+        }
+        check(&mut command());
+    }
+}

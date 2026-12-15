@@ -9,13 +9,11 @@ use super::exit_codes::ExitCode;
 ///
 /// agc doctor checks your environment for issues that would cause agc to fail: missing config, invalid API key format, fixture schema errors, and reachability of external services. Run it whenever something seems wrong and you're not sure why.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc doctor            # full environment check\n  agc doctor --json     # machine-readable output for scripting"
-)]
 pub struct DoctorArgs {
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<std::path::PathBuf>,
+    /// Emit structured JSON output.
     #[arg(short = 'j', long)]
     pub json: bool,
 }

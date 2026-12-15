@@ -14,7 +14,7 @@ use super::GlobalOptions;
 /// Every run from agc eval is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
 #[derive(Debug, Parser)]
 pub struct ReportArgs {
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     #[command(subcommand)]
@@ -25,15 +25,18 @@ pub struct ReportArgs {
 enum ReportCommand {
     /// Recent run ids (newest first).
     List {
+        /// Maximum number of runs to list.
         #[arg(short = 'l', long, default_value_t = 20)]
         limit: usize,
+        /// Emit structured JSON output.
         #[arg(short = 'j', long)]
         json: bool,
     },
-    /// One run (human-readable terminal, same formatting as eval/test, or `--json`).
-    /// Pass a run id from `report list`, or a path to `run.json` / a directory that contains it (e.g. an evidence folder).
+    /// Inspect a saved run or an extracted evidence file.
     Show {
+        /// Run ID, run.json path, or evidence directory.
         run_id: String,
+        /// Emit structured JSON output.
         #[arg(short = 'j', long)]
         json: bool,
     },

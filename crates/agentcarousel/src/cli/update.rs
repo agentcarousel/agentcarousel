@@ -11,9 +11,6 @@ const API_BASE: &str = "https://api.github.com";
 const DL_BASE: &str = "https://github.com";
 
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc update           # upgrade in-place\n  agc update --check   # print available version without installing\n  agc update --yes     # skip confirmation prompt (CI)"
-)]
 /// Check for a newer release and install it.
 pub struct UpdateArgs {
     /// Print whether an update is available without installing it.

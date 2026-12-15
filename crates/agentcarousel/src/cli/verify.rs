@@ -28,9 +28,6 @@ const MANIFEST: &str = "MANIFEST.json";
 /// against the assurance spec v0.1 (schemas, SEM-* and XDOC-* rules) without network access;
 /// a violation reports `nonconformant`.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc verify agentcarousel-evidence-<run-id>.tar.gz\n  agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub\n  agc verify ./extracted-evidence-dir --minisign-pubkey agc.pub"
-)]
 pub struct VerifyArgs {
     /// Evidence tarball (.tar.gz) or an extracted evidence directory.
     #[arg(value_name = "EVIDENCE")]
@@ -39,7 +36,7 @@ pub struct VerifyArgs {
     /// integrity-only pending post-quantum signing, so the result stays integrity_only.
     #[arg(long = "minisign-pubkey", value_name = "PATH")]
     minisign_pubkey: Option<PathBuf>,
-    /// minisign binary name/path (default: minisign).
+    /// minisign binary name/path.
     #[arg(long, default_value = "minisign")]
     minisign_bin: String,
 }

@@ -19,13 +19,13 @@ const AGENTCAROUSEL_IGNORE: &str = ".agentcarousel-ignore";
 /// agc validate reads your YAML fixture files and reports any structural problems — missing required fields, invalid values, unknown keys. Nothing is executed, so no API keys are needed. Run it in CI to catch broken fixtures before they block a test run.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc validate fixtures/customer-support/cases.yaml    # validate a single file\n  agc validate fixtures/                               # validate a whole directory\n  agc validate --strict                                # treat warnings as errors\n\nExit codes:\n  0  all fixtures are valid\n  2  one or more validation errors found\n  4  runtime error (disk, schema load failure)\n  5  fixture path not found"
+    after_help = "Exit Codes\n  0  all fixtures are valid\n  2  one or more validation errors found\n  4  runtime error (disk, schema load failure)\n  5  fixture path not found"
 )]
 pub struct ValidateArgs {
     /// Files or dirs to scan (default: `.` if omitted).
     #[arg(value_name = "PATHS")]
     paths: Vec<PathBuf>,
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     /// JSON Schema file (default from config).
