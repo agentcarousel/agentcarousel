@@ -28,9 +28,6 @@ const ALL_FRAMEWORKS: &[&str] = &[
 
 /// Generate compliance attestation reports and gap advisories from run history.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc compliance report --framework nist-ai-rmf\n  agc compliance report --framework all --skill my-agent --out ./reports/\n  agc compliance report --framework hipaa --oscal > hipaa.oscal.json\n  agc compliance gaps --framework eu-ai-act"
-)]
 pub struct ComplianceArgs {
     #[command(subcommand)]
     command: ComplianceCommand,
@@ -65,7 +62,7 @@ struct ReportArgs {
     #[arg(long, conflicts_with = "baseline")]
     skill: Option<String>,
 
-    /// Number of historical runs to analyze (default: 20).
+    /// Number of historical runs to analyze.
     #[arg(long, default_value_t = 20, conflicts_with = "baseline")]
     limit: usize,
 
@@ -79,7 +76,7 @@ struct ReportArgs {
     #[arg(long, conflicts_with = "baseline")]
     oscal: bool,
 
-    /// Local run for --baseline, or the evidence anchor in legacy OSCAL output (default: "latest").
+    /// Local run for --baseline, or the evidence anchor in legacy OSCAL output.
     #[arg(long, default_value = "latest", conflicts_with = "evidence")]
     run_id: String,
 
@@ -104,7 +101,7 @@ struct GapsArgs {
     #[arg(long)]
     skill: Option<String>,
 
-    /// Number of historical runs to analyze (default: 20).
+    /// Number of historical runs to analyze.
     #[arg(long, default_value_t = 20)]
     limit: usize,
 

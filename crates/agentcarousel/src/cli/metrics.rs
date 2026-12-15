@@ -26,9 +26,6 @@ use super::GlobalOptions;
 ///
 /// --skill and --fixture are linked: providing --skill auto-discovers fixtures at fixtures/<skill>/, and providing --fixture infers the skill from the fixture's skill_or_agent field. If both are provided they must agree.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc metrics                                          # all metrics, latest run + history\n  agc metrics --skill customer-support                 # auto-discovers fixtures/customer-support/\n  agc metrics --fixture fixtures/my-skill/             # infers skill from fixture; loads history\n  agc metrics --domain healthcare                      # adds HIPAA · FDA SaMD checks\n  agc metrics --json > metrics.json                    # export for evidence bundle\n  agc metrics --limit 50                               # widen the analysis window"
-)]
 pub struct MetricsArgs {
     /// Skill or agent name. Auto-discovers fixture files at fixtures/<skill>/ and filters run history.
     #[arg(long)]

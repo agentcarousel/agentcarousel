@@ -15,6 +15,7 @@ mod eval;
 mod exit_codes;
 mod export;
 mod fixture_utils;
+mod help;
 mod local_config;
 mod metrics;
 mod minisign;
@@ -57,7 +58,7 @@ fn styles() -> Styles {
 #[command(
     name = "agc",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Write a test suite for an AI agent, run it, and export evidence someone else can verify.",
+    about = "Test AI agents, compare runs, and export verifiable evidence.",
     styles = styles(),
 )]
 pub struct Cli {
@@ -79,7 +80,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Allow API requests over TLS without post-quantum key exchange"
+        help = "Allow TLS without post-quantum key exchange"
     )]
     allow_classical_tls: bool,
     #[command(subcommand)]
@@ -95,22 +96,22 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Check that suite files are well formed, without running anything
+    /// Check suite files without running any tests
     Validate(validate::ValidateArgs),
-    /// Run a suite offline against recorded mock responses (no API keys)
+    /// Run a suite offline with recorded responses
     Test(test::TestArgs),
-    /// Run a suite against a live model or your own agent, and score the results
+    /// Score a suite using mocks, a live model, or your own agent
     Eval(eval::EvalArgs),
-    /// Collect results from an async batch eval at half the live price
+    /// Check a batch job or collect its results
     Batch(batch_cmd::BatchArgs),
     /// List past runs or show one in detail
     Report(report::ReportArgs),
     /// Browse run history and trends in a local web UI
     #[cfg(feature = "dashboard")]
     Dashboard(dashboard::DashboardArgs),
-    /// Pack a suite into a versioned archive, or check an archive's hashes
+    /// Pack a versioned suite or check its hashes
     Bundle(bundle::BundleArgs),
-    /// Save passing outputs from a run as golden files for future comparison
+    /// Save passing outputs as golden files for future comparisons
     Promote(promote::PromoteArgs),
     /// Package runs as an evidence archive someone else can verify
     Export(export::ExportArgs),
@@ -122,88 +123,20 @@ enum Command {
     Update(update::UpdateArgs),
     /// Diagnose environment, config and suite problems
     Doctor(doctor::DoctorArgs),
-    /// Measure injection resistance, drift, coverage and score calibration across runs
+    /// Measure drift, coverage, injection resistance, and calibration
     Metrics(metrics::MetricsArgs),
     /// Map run results to framework controls and list the gaps
     Compliance(compliance::ComplianceArgs),
-    /// Record or check what the agent under test is, and what the suite covers
+    /// Define the agent and check suite coverage
     Scope(scope::ScopeArgs),
     /// Fail CI when a run is worse than a saved baseline
     Compare(compare::CompareArgs),
 }
 
-fn cli_command() -> clap::Command {
-    let cmd = Cli::command();
-    let template = help_template(&cmd);
-    cmd.help_template(template)
-}
-
-/// Top-level command groups, in the order they appear in `agc --help`.
-///
-/// Each command's description comes from its own clap `about`, so help can't drift from the
-/// real command set. `every_command_is_in_exactly_one_help_group` fails when a command is
-/// added without a group.
-const HELP_GROUPS: &[(&str, &[&str])] = &[
-    ("Write a suite", &["validate", "scope"]),
-    ("Run it", &["test", "eval", "batch"]),
-    ("Results", &["report", "compare", "metrics", "dashboard"]),
-    ("Evidence", &["export", "verify", "compliance"]),
-    (
-        "Maintenance",
-        &["bundle", "promote", "doctor", "completions", "update"],
-    ),
-];
-
-fn help_template(cmd: &clap::Command) -> String {
-    // The same look as `styles()`. `console::style` drops the color when it's turned off.
-    let heading = |s: &str| console::style(s).cyan().bold().to_string();
-    let name = |s: &str| console::style(s).bold().to_string();
-
-    let width = cmd
-        .get_subcommands()
-        .filter(|sub| !sub.is_hide_set())
-        .map(|sub| sub.get_name().len())
-        .max()
-        .unwrap_or(0)
-        .max("help".len());
-
-    let mut out = format!(
-        "{{about}}\n\n{}: agc [OPTIONS] <COMMAND>\n",
-        heading("Usage")
-    );
-    for (group, names) in HELP_GROUPS {
-        let mut lines = String::new();
-        for sub_name in *names {
-            let Some(sub) = cmd.find_subcommand(sub_name) else {
-                continue; // feature-gated out of this build
-            };
-            if sub.is_hide_set() {
-                continue;
-            }
-            let about = sub.get_about().map(|a| a.to_string()).unwrap_or_default();
-            let about = about.lines().next().unwrap_or("").to_owned();
-            let pad = " ".repeat(width - sub_name.len());
-            lines.push_str(&format!("  {}{pad}  {about}\n", name(sub_name)));
-        }
-        if !lines.is_empty() {
-            out.push_str(&format!("\n{}:\n{lines}", heading(group)));
-        }
-    }
-    let pad = " ".repeat(width - "help".len());
-    out.push_str(&format!(
-        "\n  {}{pad}  Print this message or the help of a subcommand\n",
-        name("help")
-    ));
-    out.push_str(&format!("\n{}:\n{{options}}\n", heading("Options")));
-    out.push_str("\nRun `agc <COMMAND> --help` for a command's flags and examples.\n");
-    // Escape braces in generated text so clap doesn't read them as template tags.
-    out
-}
-
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
-    CompleteEnv::with_factory(cli_command).complete();
+    CompleteEnv::with_factory(Cli::command).complete();
 
     let stdout_is_tty = std::io::stdout().is_terminal();
     if !stdout_is_tty && std::env::args_os().len() == 1 {
@@ -211,8 +144,16 @@ pub fn run() -> i32 {
         return exit_codes::ExitCode::Ok.as_i32();
     }
 
-    let cli = match cli_command()
+    // Only build the full help tree when clap requests it.
+    let cli = match Cli::command()
         .try_get_matches()
+        .or_else(|err| match err.kind() {
+            clap::error::ErrorKind::DisplayHelp
+            | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+                help::command().try_get_matches()
+            }
+            _ => Err(err),
+        })
         .and_then(|matches| Cli::from_arg_matches(&matches))
     {
         Ok(cli) => cli,
@@ -311,7 +252,7 @@ pub fn run() -> i32 {
 }
 
 fn print_compact_help() {
-    let _ = cli_command().print_help();
+    let _ = help::command().print_help();
 }
 
 fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
@@ -323,48 +264,5 @@ fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
         "always" => console::set_colors_enabled(true),
         "never" => console::set_colors_enabled(false),
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_command_is_in_exactly_one_help_group() {
-        let cmd = Cli::command();
-        for sub in cmd.get_subcommands() {
-            if sub.is_hide_set() || sub.get_name() == "help" {
-                continue;
-            }
-            let hits = HELP_GROUPS
-                .iter()
-                .filter(|(_, names)| names.contains(&sub.get_name()))
-                .count();
-            assert_eq!(
-                hits,
-                1,
-                "`{}` must be in exactly one HELP_GROUPS entry",
-                sub.get_name()
-            );
-        }
-    }
-
-    #[test]
-    fn help_lists_each_visible_command_with_its_about() {
-        let cmd = Cli::command();
-        let template = help_template(&cmd);
-        for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
-            if sub.get_name() == "help" {
-                continue;
-            }
-            assert!(
-                template.contains(sub.get_name()),
-                "{} missing",
-                sub.get_name()
-            );
-        }
-        assert!(!template.contains("optimize"));
-        assert!(!template.contains("carousel"));
     }
 }

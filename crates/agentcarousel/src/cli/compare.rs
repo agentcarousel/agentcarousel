@@ -16,7 +16,7 @@ const DEFAULT_THRESHOLD: f32 = 0.05;
 /// Use `agc compare tag` to save a run as a named baseline, then compare future runs against it.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc compare -l --baseline <run-id>                     # compare latest run to a saved baseline\n  agc compare -l --baseline <run-id> --threshold 0.05   # allow up to 5% regression\n  agc compare <run-id> --baseline <run-id>               # compare two specific runs\n  agc compare tag <run-id> --name prod-baseline          # save a run as a named baseline\n\nExit codes:\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  4  runtime error (disk, database)\n  5  run not found in history"
+    after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  4  runtime error (disk, database)\n  5  run not found in history"
 )]
 pub struct CompareArgs {
     #[command(subcommand)]
@@ -34,11 +34,11 @@ pub struct CompareArgs {
     #[arg(long)]
     baseline: Option<String>,
 
-    /// Regression threshold for overall effectiveness delta (default: 0.05).
+    /// Regression threshold for overall effectiveness delta.
     #[arg(long, default_value_t = DEFAULT_THRESHOLD)]
     threshold: f32,
 
-    /// Significance level (alpha) for the Mann-Whitney U test (default: 0.05).
+    /// Significance level (alpha) for the Mann-Whitney U test.
     /// When N≥5 matched cases have effectiveness scores, exit 1 only when the
     /// delta exceeds --threshold AND p < --significance.
     #[arg(long, default_value_t = 0.05_f32)]

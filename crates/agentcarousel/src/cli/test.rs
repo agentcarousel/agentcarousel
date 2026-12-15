@@ -15,13 +15,13 @@ use super::GlobalOptions;
 /// Run fixtures with mock generation (no API keys required).
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc test fixtures/customer-support/cases.yaml\n  agc test fixtures/ --filter-tags smoke\n  agc test fixtures/ --concurrency 4\n\nExit codes:\n  0  all cases passed\n  1  one or more cases failed\n  4  runtime error (IO, network)\n  5  fixture path not found"
+    after_help = "Exit Codes\n  0  all cases passed\n  1  one or more cases failed\n  4  runtime error (IO, network)\n  5  fixture path not found"
 )]
 pub struct TestArgs {
-    /// Fixture files or dirs (default: fixtures).
+    /// Fixture files or dirs.
     #[arg(value_name = "PATHS", default_value = "fixtures")]
     paths: Vec<PathBuf>,
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     /// Override the run id stored in the history DB for this run.

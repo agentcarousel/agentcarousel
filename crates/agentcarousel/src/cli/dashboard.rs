@@ -9,10 +9,10 @@ use super::GlobalOptions;
 
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc dashboard                        # http://localhost:7421\n  agc dashboard --port 8080            # custom port\n  agc dashboard --db path/to/history.db\n\nExit codes:\n  0  server exited cleanly\n  4  runtime error (port in use, IO error)\n\nNote: release binaries (install.agentcarousel.com, GitHub releases, Homebrew) do not include the dashboard.\n  Build it from source: cargo install agentcarousel --features dashboard"
+    after_help = "Exit Codes\n  0  server exited cleanly\n  4  runtime error (port in use, IO error)\n\nNote: release binaries (install.agentcarousel.com, GitHub releases, Homebrew) do not include the dashboard.\n  Build it from source: cargo install agentcarousel --features dashboard"
 )]
 pub struct DashboardArgs {
-    /// Port to listen on (default: 7421).
+    /// Port to listen on.
     #[arg(long, default_value_t = 7421)]
     port: u16,
 

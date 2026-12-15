@@ -296,9 +296,6 @@ pub fn coverage(profile: &ScopeProfile, fixture: &FixtureFile) -> ScopeCoverage 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc scope init --skill customer-support\n  agc scope check --skill customer-support\n  agc scope check fixtures/customer-support"
-)]
 pub struct ScopeArgs {
     #[command(subcommand)]
     command: ScopeCommand,

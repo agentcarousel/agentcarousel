@@ -19,11 +19,8 @@ use super::GlobalOptions;
 ///
 /// Bundles let you distribute a versioned, signed set of fixtures to teammates or CI. Use `pack` to create a bundle archive and `verify` to check its integrity.
 #[derive(Debug, Parser)]
-#[command(
-    after_help = "Examples:\n  agc bundle pack fixtures/customer-support          # create a versioned bundle archive\n  agc bundle verify fixtures/customer-support        # verify bundle integrity"
-)]
 pub struct BundleArgs {
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     #[command(subcommand)]
@@ -32,16 +29,20 @@ pub struct BundleArgs {
 
 #[derive(Debug, Subcommand)]
 enum BundleCommand {
-    /// Update manifest sha256s and write a .tar.gz to bundle_packs/ (or -o path).
+    /// Update manifest hashes and create a .tar.gz archive.
     Pack {
-        /// Directory containing bundle.manifest.json (default: current directory).
+        /// Directory containing bundle.manifest.json.
         #[arg(value_name = "DIR", default_value = ".")]
         dir: PathBuf,
+        /// Archive path (defaults to a file in bundle_packs/).
         #[arg(short = 'o', long)]
         out: Option<PathBuf>,
     },
-    /// Verify hashes vs files (bundle dir, path to bundle.manifest.json, or .tar.gz).
-    Verify { path: Option<PathBuf> },
+    /// Check file hashes against the bundle manifest.
+    Verify {
+        /// Bundle directory, bundle.manifest.json file, or .tar.gz archive.
+        path: Option<PathBuf>,
+    },
 }
 
 pub fn run_bundle(args: BundleArgs, globals: &GlobalOptions) -> i32 {

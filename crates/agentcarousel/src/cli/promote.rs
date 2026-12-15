@@ -21,7 +21,7 @@ use crate::evaluators::{
 /// summary.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Examples:\n  agc promote 3NDEKTSV4R                              # apply gate to saved run\n  agc promote 3NDEKTSV4R fixtures/my-skill/       # specify fixture path explicitly\n  agc promote 3NDEKTSV4R --bootstrap-golden       # write golden files from run output (no gate)\n\nExit codes:\n  0  all eligible cases promoted (or none eligible)\n  1  one or more cases blocked by the quality gate\n  4  run not found in history"
+    after_help = "Exit Codes\n  0  all eligible cases promoted (or none eligible)\n  1  one or more cases blocked by the quality gate\n  4  run not found in history"
 )]
 pub struct PromoteArgs {
     /// Run ID to load from history.
@@ -29,7 +29,7 @@ pub struct PromoteArgs {
     /// Fixture dirs or files used to load case metadata (rubric + golden_path).
     #[arg(value_name = "PATHS", default_value = "fixtures")]
     paths: Vec<PathBuf>,
-    /// Config file path (default: agentcarousel.toml in current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     /// Write run outputs directly to golden files, bypassing the quality gate.

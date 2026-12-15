@@ -25,13 +25,13 @@ use super::GlobalOptions;
 #[derive(Debug, Parser)]
 #[command(
     long_about = "Run your test suite and see which cases pass, fail, or need attention.\n\nBy default, agc eval replays recorded mock responses, so no API key is needed and runs finish in seconds. Use --execution-mode live to call a real model, or pair live mode with --agent-cmd or --agent-url to run your own agent. Add --judge to score outputs with an LLM judge.\n\nToken counts and USD cost are shown automatically after each run when data is available.",
-    after_help = "Examples:\n  agc eval fixtures/                                      # mock run, rules evaluator (fast, no API key)\n  agc eval fixtures/ --execution-mode live               # call a real model API\n  agc eval fixtures/ --execution-mode live --judge       # live generation + LLM judge scoring\n  agc eval fixtures/ -x live --agent-cmd 'python agent.py'  # run your own agent\n  agc eval fixtures/ --filter-tags smoke --json          # CI-friendly JSON output\n  agc eval fixtures/ --execution-mode batch              # async batch API (~50% cheaper)\n\nTo promote a saved run to golden:  agc promote <run_id>\n\nExit codes:\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
+    after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
 )]
 pub struct EvalArgs {
-    /// Suite files or directories (default: fixtures).
+    /// Suite files or directories.
     #[arg(value_name = "PATHS", default_value = "fixtures")]
     paths: Vec<PathBuf>,
-    /// Config file path (default: agentcarousel.toml in the current directory).
+    /// Config file (defaults to ./agentcarousel.toml).
     #[arg(help_heading = "Output", long)]
     pub config: Option<PathBuf>,
     /// Override the run id stored in the history DB for this run.
@@ -43,22 +43,25 @@ pub struct EvalArgs {
     /// Random seed for mock generation (0 = deterministic default).
     #[arg(help_heading = "Run", short = 's', long, default_value_t = 0)]
     seed: u64,
-    /// `rules` | `golden` | `process` | `judge` | `all` (default `rules` uses config; `all` uses each case’s `evaluator_config` in YAML).
-    ///
-    /// - **`judge`** — every run case is scored with the judge (ignores per-case evaluator choice).
-    /// - **`all`** — each case uses its fixture’s evaluator; **only `judge` cases call the judge API** (use with `--judge` and keys). Required for mixed rules/golden/judge fixtures.
-    #[arg(help_heading = "Judge", short = 'e', long, default_value = "rules")]
+    /// Choose rules, golden, process, judge, or all. Rules uses the configured
+    /// evaluator. Use all for mixed suites to honor each case's evaluator.
+    #[arg(
+        help_heading = "Judge",
+        short = 'e',
+        long,
+        value_name = "TYPE",
+        default_value = "rules"
+    )]
     evaluator: String,
-    /// Score outputs with an LLM judge (needs the judge provider's API key).
-    ///
-    /// With the default `--evaluator rules`, `--judge` switches every case to the judge. With `--evaluator all`, only cases that name `evaluator: judge` are judged.
+    /// Enable LLM scoring with a provider API key. With rules, judge every case.
+    /// With all, judge only cases marked for it.
     #[arg(help_heading = "Judge", short = 'j', long)]
     judge: bool,
     /// Model to use for judge scoring (overrides config `judge.model`).
-    #[arg(help_heading = "Judge", short = 'J', long)]
+    #[arg(help_heading = "Judge", short = 'J', long, value_name = "MODEL")]
     judge_model: Option<String>,
     /// `mock` replays recorded responses, `live` calls the model or agent, `batch` uses the provider's async batch API.
-    #[arg(help_heading = "Generation", short = 'x', long, value_enum, default_value_t = GenerationMode::MockOnly)]
+    #[arg(help_heading = "Generation", short = 'x', long, value_name = "MODE", value_enum, default_value_t = GenerationMode::MockOnly)]
     execution_mode: GenerationMode,
     /// Generator model name (overrides config `generator.model`).
     #[arg(help_heading = "Generation", short = 'm', long)]
@@ -67,7 +70,7 @@ pub struct EvalArgs {
     #[arg(help_heading = "Generation", short = 'M', long)]
     disable_max_tokens: bool,
     /// Maximum number of cases to run in parallel.
-    #[arg(help_heading = "Run", short = 'c', long)]
+    #[arg(help_heading = "Run", short = 'c', long, value_name = "N")]
     concurrency: Option<usize>,
     /// Per-case timeout in seconds.
     #[arg(help_heading = "Run", short = 't', long)]
@@ -88,11 +91,11 @@ pub struct EvalArgs {
     )]
     filter_tags: Option<Vec<String>>,
     /// Base URL for a custom generator endpoint (required when --model is 'custom' or 'ollama/<name>').
-    #[arg(help_heading = "Generation", long)]
+    #[arg(help_heading = "Generation", long, value_name = "URL")]
     generator_endpoint: Option<String>,
     /// Base URL for a custom judge endpoint (required when --judge-model is 'custom' or 'ollama/<name>').
     /// Falls back to `[judge] endpoint` in agentcarousel.toml or agentcarousel.local.toml.
-    #[arg(help_heading = "Judge", long)]
+    #[arg(help_heading = "Judge", long, value_name = "URL")]
     judge_endpoint: Option<String>,
     /// Exit 1 only when a failing case's severity is at or above this level
     /// (P0 most severe). Failures below it are reported but don't fail the run;
