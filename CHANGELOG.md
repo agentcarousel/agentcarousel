@@ -4,6 +4,13 @@ AgentCarousel runs the same test tasks against an AI agent so you can see what c
 
 ## Unreleased
 
+## 0.15.1 — 2026-12-15
+
+### Changed
+
+- **Command help.** `agc --help` and each command's help now use consistent headings and include
+  examples for the command-specific workflows.
+
 ## 0.15.0 — pending RFC 0004
 
 ### Added
