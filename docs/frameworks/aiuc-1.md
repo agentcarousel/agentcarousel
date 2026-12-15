@@ -1,6 +1,6 @@
 # AIUC-1 crosswalk
 
-`agc` bundles a crosswalk for [AIUC-1](https://www.aiuc-1.com), the AI agent standard published by the Artificial Intelligence Underwriting Company (AIUC). Tag fixture cases with `aiuc-1:<control-id>` and `agc compliance report --framework aiuc-1` scores your run history against it.
+AIUC-1 is a set of requirements for AI agents. This crosswalk connects those requirements to AgentCarousel test cases, so you can see which requirements your test results speak to. Tag cases with `aiuc-1:<control-id>`, then run `agc compliance report --framework aiuc-1` to review the results.
 
 **Pinned version:** AIUC-1 2026-Q4 (release of 2026-10-15). 50 active requirements. Retired IDs (C011, C012, D002, E007, E014) are not included.
 

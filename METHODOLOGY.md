@@ -1,6 +1,6 @@
 # Methodology
 
-This document describes AgentCarousel CLI 0.15.0. It explains how `agc` scores agent behavior, what the results mean, and what an evidence bundle does and does not establish. Evidence exported by this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
+An AI agent can answer the same task differently each time. AgentCarousel runs a fixed set of tasks and checks the answers, so you can see what changed after updating a prompt, model, or agent. This guide explains how `agc` scores those answers and what its results and evidence can prove. Evidence from this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
 
 ## Scoring
 

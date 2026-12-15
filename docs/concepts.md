@@ -1,5 +1,7 @@
 # Concepts
 
+AgentCarousel gives an agent a set of tasks, checks its replies, and saves the results. You can run the same tasks again later and compare the results to see what changed. These are the main parts of that process.
+
 ## Execution flow
 
 ```mermaid

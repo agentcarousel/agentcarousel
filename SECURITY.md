@@ -1,5 +1,7 @@
 # Security policy
 
+AgentCarousel is software for testing AI agents. This page explains which versions get security fixes and how to report a problem privately.
+
 ## Supported versions
 
 | Version | Supported |

@@ -1,5 +1,7 @@
 # Changelog
 
+AgentCarousel runs the same test tasks against an AI agent so you can see what changes from one version to the next. This page lists what changed in each release.
+
 ## Unreleased
 
 ## 0.15.0 — pending RFC 0004

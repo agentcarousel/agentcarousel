@@ -1,6 +1,6 @@
 # Embedding agc
 
-`agentcarousel::embed` is the part of the library that other Rust programs can build on. Use it to load suites, run them, and read the results from your own tool.
+You can use AgentCarousel from the command line, or call it from another Rust program. The `agentcarousel::embed` library lets your program load test cases, run them, and read the results. This guide shows what is available and how to use it.
 
 The crate's other modules are public so the `agc` binary and the library can share code. Their layout changes between releases. `embed` changes only when the [CHANGELOG](../CHANGELOG.md) says so, and `tests/embed_api.rs` fails if any of its items change shape.
 

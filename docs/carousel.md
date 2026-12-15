@@ -1,6 +1,6 @@
 # Share evidence from multiple runs
 
-After carouseling an agent, export one download from history. Open `report.html` after extracting it. Export and verification work offline without Python.
+One run shows how an agent handled a set of tasks once. A carousel puts several runs together so people can review how the agent behaved across repeated attempts. This guide shows how to export those runs as one file and check that the evidence has not changed. You can do both offline.
 
 ```bash
 agc export --last 5 --out evidence.tar.gz

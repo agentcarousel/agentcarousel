@@ -1,6 +1,6 @@
 # CLI Reference
 
-Commands and options for the current checkout. Use `agc <command> --help` to see the options available in your build. [Run your first eval](../README.md#quickstart)
+`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#try-it-in-two-minutes).
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 

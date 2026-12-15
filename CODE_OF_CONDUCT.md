@@ -1,8 +1,6 @@
 # Code of Conduct
 
-AgentCarousel welcomes contributors who help make the project useful, safe, and accessible.
-Everyone participating in project spaces is expected to be respectful, constructive, and
-considerate of differing experience and backgrounds.
+AgentCarousel is built in public, so people with different backgrounds and experience work here together. Treat each other with respect, keep feedback useful, and help make project spaces welcoming.
 
 Unacceptable behavior includes harassment, discrimination, intimidation, personal attacks, and
 publishing someone else's private information without permission. Keep criticism focused on ideas,
