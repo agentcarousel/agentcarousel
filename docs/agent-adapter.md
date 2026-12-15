@@ -1,6 +1,6 @@
 # Agent adapter protocol (`agc-agent/1`)
 
-By default `agc eval --execution-mode live` sends a case's messages and the skill's `prompt.md` to a model API and scores the reply. That tests a prompt on a model. The agent adapter tests the agent itself: agc sends the case to a subprocess or HTTP endpoint and records the tool calls the agent makes.
+An AI agent is more than its final answer: it may call tools, too. The agent adapter lets `agc` test a running agent and record those calls. This guide explains how to connect an agent and what the recorded results mean.
 
 Tool calls captured this way are `observed` in the run trace and in `evidence.json`. `expected.tool_sequence` is then checked against what the agent did, not against the fixture's own expectation, and the evidence carries no `tool_calls_not_observed` limitation. [`expected.forbidden_tools`](fixture-format.md#forbidden_tools) is checked against these calls too: an agent that calls a forbidden tool fails the case as a critical failure.
 

@@ -1,6 +1,6 @@
 # Methodology
 
-This document describes AgentCarousel CLI 0.14.3. It explains how `agc` scores agent behavior, what the results mean, and what an evidence bundle does and does not establish. Evidence exported by this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
+An AI agent can answer the same task differently each time. AgentCarousel runs a fixed set of tasks and checks the answers, so you can see what changed after updating a prompt, model, or agent. This guide explains how `agc` scores those answers and what its results and evidence can prove. Evidence from this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
 
 ## Scoring
 
@@ -42,6 +42,8 @@ A satisfied control means *behavioral test evidence exists for the tagged scenar
 ## What the signed bundle proves — and what it doesn't
 
 `agc export` produces a self-contained evidence tarball. It includes per-case results, judge rationales, metrics, applicable compliance reports, OSCAL assessment results, `evidence.json`, an in-toto `attestation.intoto.json`, and a `MANIFEST.json` containing a SHA-256 hash of each file. The evidence and attestation follow [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). Fixture files are not included; evidence records their digests, including the system prompt and any golden files. By default, system messages are withheld and represented by their digest. `agc export --include-prompt` opts in to including the prompt when it still matches the run.
+
+[Carousel evidence](docs/carousel.md) preserves each original run and reports planned, executed and completed attempts separately. Review decisions change only the reviewed case counts.
 
 With `agc export --sign-key`, `agc` signs the manifest with minisign. `agc verify --minisign-pubkey` checks the file hashes, the signature, and specification conformance offline. Without a public key, verification establishes file integrity only.
 

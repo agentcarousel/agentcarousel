@@ -14,11 +14,11 @@ effectiveness_threshold = 0.7 # Minimum weighted score for a case to pass
 
 [generator]
 model = "claude-haiku-4-5-20251001" # Default model for live generation
-max_tokens = 4096                   # Max tokens for the generator response
+max_tokens = 8096                   # Max tokens for the generator response
 
 [judge]
-model = "gemini-2.5-flash"          # Default model for LLM-as-a-judge
-max_tokens = 2048                   # Max tokens for the judge response
+model = "gemini-3.5-flash"          # Default model for LLM-as-a-judge
+max_tokens = 8096                   # Max tokens for the judge response
 # endpoint = "http://localhost:11434/api/chat"  # For custom/ or ollama/ judge models; --judge-endpoint overrides
 
 [report]

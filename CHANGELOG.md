@@ -1,8 +1,16 @@
 # Changelog
 
+AgentCarousel runs the same test tasks against an AI agent so you can see what changes from one version to the next. This page lists what changed in each release.
+
 ## Unreleased
 
+## 0.15.0 — pending RFC 0004
+
 ### Added
+
+- **[Carousel evidence](docs/carousel.md).** Export one offline HTML report and the original 0.2 archives with
+  `agc export --last 5 --out evidence.tar.gz` or `agc export --evidence-dir ./runs --out evidence.tar.gz`. Record planned attempts and review decisions separately. Run
+  `agc verify` offline to check every archive and recompute original and reviewed outcomes.
 
 - **`agc export --attach <file>`.** An evidence bundle can now carry extra files, such as a
   separate report. Each one is copied unchanged to `attachments/` and listed with its SHA-256 hash

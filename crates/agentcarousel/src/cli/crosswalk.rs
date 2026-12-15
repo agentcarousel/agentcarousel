@@ -17,16 +17,16 @@ pub(super) struct CrosswalkArgs {
     /// Versioned crosswalk and engagement scope JSON.
     #[arg(long, value_name = "JSON")]
     pub baseline: Option<PathBuf>,
-    /// Signed source evidence archive. Repeat for an explicit multi-run assessment.
-    #[arg(long, requires_all = ["baseline", "minisign_pubkey"], value_name = "TAR_GZ")]
-    evidence: Vec<PathBuf>,
+    /// Source archive for a carousel or signed source for --baseline. Repeat for multiple runs.
+    #[arg(long, value_name = "TAR_GZ")]
+    pub evidence: Vec<PathBuf>,
     /// Trusted minisign public key for the source archives.
     #[arg(long, requires = "evidence", value_name = "PATH")]
-    minisign_pubkey: Option<PathBuf>,
+    pub minisign_pubkey: Option<PathBuf>,
     /// Use source archives signed with minisign (Ed25519), which counts as an integrity
     /// check only until post-quantum signing ships. The report records them as `ed25519_untrusted`.
     #[arg(long, requires = "evidence")]
-    accept_untrusted_ed25519: bool,
+    pub(super) accept_untrusted_ed25519: bool,
 }
 
 #[derive(Deserialize)]

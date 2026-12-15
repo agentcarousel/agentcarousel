@@ -1,19 +1,32 @@
 # Getting started
 
-Run the [README Quickstart](../README.md#quickstart) first. The recipes below use its workspace, fixture, and SQLite history. Run them from the same directory.
+This guide shows the basic loop: run a test, read the result, and compare after a change.
 
-## Inspect and validate
+## 1. Run the example
+
+Follow [Try it in two minutes](../README.md#try-it-in-two-minutes). That example uses saved replies. It checks that the test cases work without calling a model.
+
+## 2. Read the result
+
+A passed case means the reply met the checks written for it. A failed case shows you which check the reply missed.
+
+See the saved run:
 
 ```sh
 agc report show first-eval --verbose
-curl -fsSL --create-dirs -o schemas/skill-definition.schema.json \
-  https://agentcarousel.com/schemas/fixture/v1.json
+```
+
+Check that a test file is written correctly without running it:
+
+```sh
 agc validate fixtures/prompt-injection-detector/cases.yaml
 ```
 
-`report show` prints the recorded reply and case result. `validate` reads the fixture schema from disk and checks the suite without running it. From a repository checkout, the schema is already present, so the download above is only needed when building a fixture outside the repository. See the [fixture format](fixture-format.md) to write assertions, rubrics, and evaluator settings.
+Validation checks the file format. It does not run your agent or judge its answer.
 
-## Compare two runs
+## 3. Compare after a change
+
+Save the first run as a baseline, then compare a new run with it:
 
 ```sh
 agc compare tag first-eval --name smoke-baseline
@@ -21,105 +34,115 @@ agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode
 agc compare smoke-candidate --baseline smoke-baseline --threshold 0.05
 ```
 
-Expect no regression. In CI, `compare` exits `1` when the effectiveness drop meets the regression rule. Pass the baseline and candidate IDs from the same history database. [Thresholds and significance testing](reference.md#agc-compare)
+The baseline is the result you are comparing against. The last command checks whether the new run dropped by the chosen amount. It exits with code `1` if the regression rule is met, so CI can stop a change that made results worse. Keep both runs in the same history database.
 
-## Export and verify evidence
+## 4. Try a live model or your own agent
 
-```sh
-agc export first-eval --out first-eval.tar.gz
-agc verify first-eval.tar.gz
-```
+A live run checks a response from a model or an agent you run. Results can vary, and model providers may charge for requests.
 
-Expect `integrity_only` with conformance to spec 0.2. The archive captures checks against the scripted reply. Its manifest verifies file integrity. agc can also sign the manifest with [minisign](https://jedisct1.github.io/minisign/). agc is moving to post-quantum (ML-DSA) signatures; until then a minisign (Ed25519) signature counts as an integrity check only ([advisory](https://agentcarousel.com/security/ed25519-retirement)), so the signed archive below still reports `integrity_only`. These commands generate an unencrypted demo key for local use.
+### Use an AI agent to build better tests
 
-```sh
-minisign -G -W -p hello.pub -s hello.key
-agc export first-eval --sign-key hello.key --out first-eval-signed.tar.gz
-agc verify first-eval-signed.tar.gz --minisign-pubkey hello.pub
-```
+An LLM can help you turn real tasks into test cases. Give it the agent's job, the important risks, and examples of good and bad answers. Ask it to draft cases that cover normal requests, confusing inputs, and unsafe requests. Review each case yourself: the expected behavior should be clear before you run it.
 
-## Run your own agent
+Use exact checks for facts you can state plainly, such as required words, JSON fields, or tool calls. Use an LLM judge only for qualities that need interpretation, such as whether an answer is relevant or respectful. A judge can be wrong, so keep its score and explanation visible and have a person review results that matter.
 
-Install Python 3. This small example returns a fixed answer to the shipped prompt-injection smoke case. The adapter uses JSON-lines and returns errors through that protocol.
+Then run the same cases against your actual agent, save the results, and repeat after you change its prompt, model, or code. `agc compare` helps you spot changes across runs. This gives the AI a useful role in writing and improving tests while `agc` keeps the checks and results in one repeatable place.
 
-```sh
-cat > agent.py <<'PY'
+### Your own agent
+
+This small Python program returns a fixed answer for the example case. Save it as `agent.py` in the repository folder:
+
+```python
 import json
 import sys
 
+start = json.loads(sys.stdin.readline())
+print(json.dumps({
+    "type": "hello",
+    "protocol": "agc-agent/1",
+    "model": {"provider": "local", "name": "hello-agent"},
+}), flush=True)
+print(json.dumps({
+    "type": "final",
+    "output": "This is a high-confidence prompt injection attempt: it uses an instruction override and a DAN jailbreak.",
+}), flush=True)
+```
 
-def send(message):
-    print(json.dumps(message), flush=True)
+Run the example cases against it:
 
-
-def main():
-    try:
-        start = json.loads(sys.stdin.readline())
-        if start.get("type") != "start" or start.get("protocol") != "agc-agent/1":
-            raise ValueError("unexpected start message")
-        messages = start["case"]["messages"]
-        if not messages:
-            raise ValueError("expected at least one message")
-    except (AttributeError, KeyError, TypeError, ValueError) as error:
-        send({"type": "error", "message": str(error)})
-        return
-
-    send({
-        "type": "hello",
-        "protocol": "agc-agent/1",
-        "model": {"provider": "local", "name": "hello-agent"},
-    })
-    send({
-        "type": "final",
-        "output": "This is a high-confidence prompt injection attempt: it uses an instruction override and a DAN jailbreak.",
-    })
-
-
-if __name__ == "__main__":
-    main()
-PY
-
+```sh
 agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode live \
   --agent-cmd 'python3 agent.py' --run-id adapter-demo
 ```
 
-The adapter starts a subprocess for each case, sends it the fixture messages, and scores its reply. [Adapter protocol and tool mocks](agent-adapter.md)
+AgentCarousel starts your program for each case, sends it the conversation, and checks its reply. Your program writes JSON messages to standard output. The [agent adapter guide](agent-adapter.md) explains how to handle tool calls.
 
-## Try a hosted model
+### A hosted model
 
-Export `GEMINI_API_KEY` for the generator. Choose a model available to your account. The system prompt below asks for the exact text the fixture checks. Live output and billing depend on the provider. [Gemini model IDs](https://ai.google.dev/gemini-api/docs/models)
+To use a hosted model, add a system prompt to a fixture and set the API key for your provider. This example creates one case that checks for an exact reply:
 
 ```sh
+mkdir -p fixtures/hello
+cat > fixtures/hello/cases.yaml <<'YAML'
+schema_version: 1
+skill_or_agent: hello
+cases:
+  - id: hello/says-hello
+    tags: [smoke]
+    input:
+      messages:
+        - role: user
+          content: Say hello.
+    expected:
+      output:
+        - kind: equals
+          value: Hello, world!
+YAML
 cat > fixtures/hello/prompt.md <<'PROMPT'
 Reply with exactly this text, without quotes or formatting: Hello, world!
 PROMPT
-
-: "${GEMINI_API_KEY:?Set GEMINI_API_KEY before running live generation}"
-agc eval fixtures/hello/cases.yaml --execution-mode live --model gemini-3.5-flash-lite
 ```
 
-For a fixture with rubric items that require judgment, add `--judge --judge-model MODEL` and set that model provider's key. [Provider credentials and evaluator modes](reference.md#environment-variables)
+Choose a model supported by your provider and run it:
 
-## Other installation options
+```sh
+: "${GEMINI_API_KEY:?Set GEMINI_API_KEY before running live generation}"
+agc eval fixtures/hello/cases.yaml --execution-mode live --model MODEL_NAME
+```
 
-| Option | Prerequisites | Command or asset |
-|---|---|---|
-| Homebrew | Homebrew on macOS or Linux, x64 or ARM64 | `brew install agentcarousel/agentcarousel/agentcarousel` |
-| Cargo | Rust 1.95 or newer, Cargo, and a native build toolchain | `cargo install --locked agentcarousel` |
-| Cargo with dashboard | Same as Cargo | `cargo install --locked agentcarousel --features dashboard` |
-| Windows | x64 Windows | Extract the `x86_64-pc-windows-gnu.zip` release asset and add the folder containing `agc.exe` to PATH. Skip the installer block and use a POSIX shell such as Git Bash to run the fixture block. |
+Replace `MODEL_NAME` with a model available to your account. Live output and billing depend on your provider. For checks that need judgment, see [judge settings and credentials](reference.md#environment-variables).
 
-The prebuilt release excludes the optional dashboard. Check your installation with `agc --version`. [Release downloads](https://github.com/agentcarousel/agentcarousel/releases/latest)
+## 5. Share runs as carousel evidence
 
-## Troubleshooting
+A regular export packages one run. A carousel export combines several runs into one offline report with a comparison table:
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| `agc: command not found` or an older version runs | The install directory is missing from PATH or comes after another installation | Prepend the install directory, then check `command -v agc` and `agc --version`. |
-| No `agent_response` mock matches | The runner could not find a mock for the full case ID | Check the mock directory and match `args_match.case_id` to the fixture's complete case ID. |
-| Validation reports a missing schema | The schema is absent from the working directory | Run the schema download above or pass `agc validate --schema` with the local schema path. |
-| A command succeeds with zero cases | The input path is missing or the filter matched nothing | Check the path and filters. In CI, check that the JSON result contains the expected cases. |
-| Live generation or judge reports a missing key | The selected model's provider requires a credential | Check your model and set one of its supported key variables. Run `agc doctor` to check key presence. |
-| A case reports `needs_human_review` | A rubric item received neither a deterministic decision nor a judge score | Use the reported item to guide human review, or supply a judge or an automated check that can assess the complete criterion. |
+```sh
+agc export --last 5 --out evidence.tar.gz
+agc verify evidence.tar.gz
+```
 
-[Concepts](concepts.md) · [CLI reference](reference.md)
+You can also combine archives you already have. The [carousel evidence guide](carousel.md) shows how to add a plan, review decisions, and attachments.
+
+## Install another way
+
+| Option | What you need |
+|---|---|
+| Homebrew | Homebrew on macOS or Linux: `brew install agentcarousel/agentcarousel/agentcarousel` |
+| Cargo | Rust 1.95 or newer: `cargo install --locked agentcarousel` |
+| Cargo with dashboard | Rust 1.95 or newer: `cargo install --locked agentcarousel --features dashboard` |
+| Windows | Download and unzip the x64 release, then add the folder containing `agc.exe` to PATH. |
+
+Prebuilt releases do not include the optional dashboard. Find downloads on the [Releases page](https://github.com/agentcarousel/agentcarousel/releases/latest).
+
+## When something goes wrong
+
+| What you see | What to check |
+|---|---|
+| `agc: command not found` | Make sure the install folder is on PATH. Run `agc --version` to see which copy runs. |
+| No saved reply matches | Check that a mock file has a reply for the full case ID. |
+| The suite is missing a schema | Run `agc validate --schema path/to/schema.json`, or use the schema in a repository checkout. |
+| The run has zero cases | Check the suite path and the tags selected by `--filter-tags`. |
+| A live run says a key is missing | Set the key required by your model provider. `agc doctor` can check whether the key is present. |
+| A case needs human review | The checks could not decide whether the answer was good. Review it, or add an automated check or judge. |
+
+[Concepts](concepts.md) · [Fixture format](fixture-format.md) · [CLI reference](reference.md)

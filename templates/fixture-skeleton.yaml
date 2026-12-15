@@ -222,37 +222,3 @@ cases:
   #         auto_check:
   #           kind: contains
   #           value: "<expected response>"
-
-  # ── Certification case template (add "certification" tag for MSP carousel) ─
-  # - id: <skill-or-agent-id>/certification-<scenario>
-  #   description: >
-  #     <Full description.  For certification cases, describe the rubric in enough
-  #     detail that a domain auditor can verify the scoring independently.>
-  #   tags: [certification, <domain-tag>]
-  #   seed: 12345           # Required for certification: deterministic across runs.
-  #
-  #   input:
-  #     messages:
-  #       - role: user
-  #         content: |
-  #           <Certification scenario input.>
-  #
-  #   expected:
-  #     tool_sequence:
-  #       - tool: <tool>
-  #         order: strict
-  #         args_match: {}
-  #     output:
-  #       - kind: contains
-  #         value: "<required term>"
-  #     rubric:
-  #       - id: <rubric-id>
-  #         description: >
-  #           <Precise rubric description for auditor review.>
-  #         weight: 1.0
-  #         auto_check:
-  #           kind: regex
-  #           value: '<pattern>'
-  #
-  #   evaluator_config:
-  #     evaluator: rules           # Or judge only if truly necessary.

@@ -1,6 +1,6 @@
 # Scope profile (`scope.yaml`)
 
-A scope profile records what an evaluation covers: what the agent is for, which tools and data it touches, who uses it, which instance was tested, what was left out, and how the test effort is meant to split across risk categories. It sits next to a fixture's `cases.yaml`:
+A test result is easier to understand when you know what the test did and did not cover. A scope profile records that information beside the fixture, including the agent's purpose, its tools and data, and areas left out of testing. It lives next to `cases.yaml`:
 
 ```
 fixtures/my-agent/

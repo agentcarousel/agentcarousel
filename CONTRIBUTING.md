@@ -1,6 +1,6 @@
 # Contributing to AgentCarousel
 
-Thanks for your interest. There are two contribution tracks: **fixtures/docs** (the most common path) and **source code**. Start with a GitHub Issue or pull request. Small documentation and typo fixes can go straight to a PR.
+AgentCarousel tests AI agents with repeatable tasks. You can help by improving the tasks and guides, or by changing the program itself. This page shows how to get started with either kind of contribution.
 
 ---
 

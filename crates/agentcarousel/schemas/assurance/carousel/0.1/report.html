@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Carousel evidence | AgentCarousel</title>
+<style>
+body{max-width:68rem;margin:auto;padding:3vw;color:#172c36;font:1rem/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+header{border-top:5px solid #106358;padding-top:1rem;color:#106358}
+h1,h2{line-height:1.2;margin:.6em 0}h2{margin-top:2em;border-bottom:1px solid #9fb9b6;padding-bottom:.35em}
+table{width:100%;border-collapse:collapse;font-size:.94em}th,td{padding:.55em;text-align:left;border-bottom:1px solid #c6d7d6;vertical-align:top}
+thead{color:#124d48;background:#edf5f3}tbody tr:nth-child(even){background:#f6f9f9}
+caption{text-align:left;font-weight:bold;margin:1em 0 .4em}code{font-size:.95em}
+@media screen{section{overflow:auto}table{min-width:34rem}}
+@media print{body{font-size:10pt;padding:0;color:black}h2,caption{break-after:avoid}tr,li{break-inside:avoid}}
+</style>
+<header>AgentCarousel · Evidence report 0.1.0<h1>Carousel evidence</h1></header>
+<main>
+<section><h2>Overview</h2><p>@@</p><p>Recorded start dates (as supplied) · @@</p></section>
+<section><h2>Results</h2>
+<table><caption>Runs</caption><thead><tr><th>Planned</th><th>Executed</th><th>Completed</th><th>Interrupted</th><th>Unexecuted</th></tr></thead><tbody>@@</tbody></table>
+<p>A run is interrupted if any case encountered an error or timed out. Completed runs can include untested cases.</p>
+<table><caption>Case outcomes</caption><thead><tr><th>Outcome</th><th>Original</th><th>Reviewed</th></tr></thead><tbody>@@</tbody></table></section>
+<section><h2>Configurations</h2><p>Grouped by recorded subject and execution mode. Model identities may be self-reported. Numbers follow first appearance in the index.</p>
+<table><caption>Observed configurations and case outcomes</caption><thead><tr><th>Configuration</th><th>Runs</th><th>Interrupted</th><th>Cases</th><th>Passed originally</th><th>Passed after review</th><th>Failed after review</th></tr></thead><tbody>@@</tbody></table></section>
+<section><h2>Consistency</h2><p>Among case IDs observed at least twice under the same recorded configuration, how many had more than one outcome? Unknown model identities are excluded.</p>@@</section>
+<section><h2>Review history</h2>@@</section>
+<section><h2>Limitations</h2><p>Results apply only to the supplied runs. Missing executions and untested cases provide no observed outcomes. Review decisions and plan completeness require independent judgment.</p>@@</section>
+<section><h2>Verification</h2><p>Run set <code>@@</code></p><p>Outer signature · @@. Presence alone establishes neither authenticity nor successful verification.</p>
+<p>Run <code>agc verify evidence.tar.gz</code> on the original download, substituting its filename. To check a detached signature, add <code>--minisign-pubkey agc.pub</code> with a separately obtained key. A match checks integrity only.</p>
+<p>See <code>evidence/carousel.json</code> for run identifiers, digests and review decisions, and <code>evidence/results.csv</code> for individual cases.</p></section>
+</main>
+</html>

@@ -1,8 +1,6 @@
 # Fixture Format
 
-This document describes the YAML/TOML fixture format consumed by
-`agentcarousel`. The authoritative schema is
-`schemas/skill-definition.schema.json`.
+Fixtures are the files that tell AgentCarousel what tasks to give an agent and how to check its replies. This guide explains how to write those files in YAML or TOML. The full field schema is in `schemas/skill-definition.schema.json`.
 
 Use **`bundle_id`** and **`bundle_version`** (semver recommended) at the top level of the fixture for certification bundles; treat **major** bumps as breaking for anyone pinning a bundle.
 

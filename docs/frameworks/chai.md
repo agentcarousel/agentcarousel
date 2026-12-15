@@ -1,6 +1,6 @@
 # CHAI AI Intake crosswalk
 
-`agc` bundles a crosswalk for the Coalition for Health AI (CHAI) AI Intake controls, a draft set of questions health systems put to AI vendors before deployment. Tag fixture cases with `chai:<control-id>` and `agc compliance report --framework chai` scores your run history against it.
+The Coalition for Health AI (CHAI) AI Intake is a set of questions health systems can ask about AI before using it. This crosswalk connects those questions to AgentCarousel test cases, so you can see which ones your test results speak to. Tag cases with `chai:<control-id>`, then run `agc compliance report --framework chai` to review the results.
 
 **Pinned version:** CHAI AI Intake Controls and Evidence Workbook, draft v1.0, released 2026-10-01. 57 controls in 11 domains.
 
