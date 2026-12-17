@@ -10,7 +10,7 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Check the proposed tests before accepting them", "review"),
         ],
         "agc init" => [
-            ("Inspect a project", "--dry-run"),
+            ("Preview skill setup", "--skill SKILL.md --dry-run"),
             (
                 "Add an existing agent",
                 "--framework google-adk --entry agent:root_agent",
@@ -37,17 +37,17 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc validate" => [
             ("Check one file", "fixtures/customer-support/cases.yaml"),
-            ("Check every suite", "fixtures/"),
+            ("Check a project", "agents/parcel-desk"),
             ("Fail on warnings in CI", "fixtures/ --strict"),
         ],
         "agc test" => [
-            ("Run a single suite", "fixtures/customer-support/"),
+            ("Run a skill project", "skills/parcel-review"),
             ("Select smoke tests", "fixtures/ --filter-tags smoke"),
             ("Run four cases at a time", "fixtures/ --concurrency 4"),
         ],
         "agc eval" => [
             ("Test an approved local agent", "--target local --runs 5"),
-            ("Replay recorded responses", "fixtures/"),
+            ("Replay a skill project", "skills/parcel-review"),
             (
                 "Test a hosted model (billable)",
                 "fixtures/ -x live --model gpt-4o-mini",

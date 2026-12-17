@@ -17,7 +17,16 @@ pub fn collect_fixture_paths_with_ignore(
     let mut paths = Vec::new();
     for input in inputs {
         if input.is_dir() {
-            for entry in WalkDir::new(input).into_iter().filter_map(Result::ok) {
+            for entry in WalkDir::new(input)
+                .into_iter()
+                // A child project needs its own prompt, mocks and working directory.
+                .filter_entry(|e| {
+                    e.depth() == 0
+                        || !e.file_type().is_dir()
+                        || !e.path().join(".agc/project.toml").is_file()
+                })
+                .filter_map(Result::ok)
+            {
                 if entry.file_type().is_file()
                     && is_fixture_file(entry.path())
                     && !is_ignored(entry.path())

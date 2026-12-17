@@ -146,11 +146,19 @@ pub struct ScopeCoverage {
     pub uncategorized_cases: Vec<String>,
 }
 
+pub(super) fn profile_dir(dir: &Path) -> &Path {
+    if dir.ends_with(".agc/fixtures") {
+        dir.parent().unwrap()
+    } else {
+        dir
+    }
+}
+
 /// Path of the scope profile in `dir`, if one exists.
 pub(crate) fn find_scope_file(dir: &Path) -> Option<PathBuf> {
     SCOPE_FILE_NAMES
         .iter()
-        .map(|name| dir.join(name))
+        .map(|name| profile_dir(dir).join(name))
         .find(|path| path.is_file())
 }
 
@@ -322,6 +330,7 @@ struct ScopeTarget {
 impl ScopeTarget {
     fn resolve(&self) -> Result<PathBuf, String> {
         match (&self.dir, &self.skill) {
+            (Some(dir), _) if dir.join(".agc/project.toml").is_file() => Ok(dir.join(".agc")),
             (Some(dir), _) => Ok(dir.clone()),
             (None, Some(skill)) => Ok(PathBuf::from("fixtures").join(skill)),
             (None, None) => Err("pass a fixture directory or --skill <name>".to_string()),
@@ -347,6 +356,11 @@ fn fail(globals: &GlobalOptions, code: ExitCode, kind: &'static str, msg: String
 
 /// The fixture file in `dir`: `cases.yaml` or `cases.yml`.
 pub(crate) fn fixture_in(dir: &Path) -> Option<PathBuf> {
+    let dir = if dir.file_name().is_some_and(|n| n == ".agc") {
+        dir.join("fixtures")
+    } else {
+        dir.to_owned()
+    };
     ["cases.yaml", "cases.yml"]
         .iter()
         .map(|name| dir.join(name))

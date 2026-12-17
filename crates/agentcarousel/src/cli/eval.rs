@@ -5,8 +5,8 @@ use crate::core::{
 use crate::fixtures::load_fixture;
 use crate::reporters::{persist_run, print_json, print_terminal};
 use crate::runner::{
-    flatten_cases, run_eval, submit_batch_only, AgentAdapterConfig, EvalConfig, GenerationMode,
-    GeneratorProvider, HttpAgentConfig, RunnerConfig,
+    flatten_cases, run_eval_with_prompt, submit_batch_only, AgentAdapterConfig, EvalConfig,
+    GenerationMode, GeneratorProvider, HttpAgentConfig, RunnerConfig,
 };
 use clap::Parser;
 use console::style;
@@ -29,11 +29,11 @@ use super::GlobalOptions;
 )]
 pub struct EvalArgs {
     /// Run the trusted local agent live against reviewed .agc/fixtures.
-    #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["paths","agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
-    target: Option<String>,
-    /// Suite files or directories.
-    #[arg(value_name = "PATHS", default_value = "fixtures")]
-    paths: Vec<PathBuf>,
+    #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
+    pub(super) target: Option<String>,
+    /// Project directory or suite files. Defaults to the nearest project or fixtures/.
+    #[arg(value_name = "PATHS")]
+    pub(super) paths: Vec<PathBuf>,
     /// Config file (defaults to ./agentcarousel.toml).
     #[arg(help_heading = "Output", long)]
     pub config: Option<PathBuf>,
@@ -81,7 +81,9 @@ pub struct EvalArgs {
     /// Directory of mock responses: scripted model replies in mock mode and tool results
     /// for --agent-cmd/--agent-url. Overrides config `runner.mock_dir`.
     #[arg(help_heading = "Run", long, value_name = "DIR")]
-    mock_dir: Option<PathBuf>,
+    pub(super) mock_dir: Option<PathBuf>,
+    #[arg(skip)]
+    pub(super) prompt: Option<super::project::Prompt>,
     /// Glob matched against full case ids (`skill/case-id`). Example: `my-skill/judge-*` to run only judge-named cases; combine with `--evaluator all --judge`.
     #[arg(help_heading = "Selection", short = 'F', long)]
     filter: Option<String>,
@@ -114,7 +116,7 @@ pub struct EvalArgs {
     /// recorded as observed and answered from the mocks directory. Requires
     /// --execution-mode live. Quoted like a shell command: --agent-cmd "python agent.py".
     #[arg(help_heading = "Agent", long = "agent-cmd", value_name = "CMD")]
-    agent_cmd: Option<String>,
+    pub(super) agent_cmd: Option<String>,
     /// POST agc-agent/1 messages to this exact URL. Requires --execution-mode live.
     #[arg(
         help_heading = "Agent",
@@ -190,6 +192,10 @@ pub fn run_eval_command(
         args.execution_mode = GenerationMode::Live;
     }
     let fixture_paths = collect_fixture_paths(&args.paths);
+    if fixture_paths.is_empty() && args.target.is_none() {
+        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
+        return ExitCode::NotFound.as_i32();
+    }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
         match load_fixture(path) {
@@ -417,6 +423,12 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         progress: show_progress,
     };
 
+    let prompt_enabled = agent_adapter.is_none() && generation_mode == GenerationMode::Live;
+    let prompt_digest = args
+        .prompt
+        .as_ref()
+        .filter(|_| agent_adapter.is_none())
+        .and_then(|p| p.resolve(&mut fixtures, generation_mode == GenerationMode::Batch));
     // ── Batch fire-and-forget ─────────────────────────────────────────────────
     // Submit to the Anthropic batch API, save state for `agc batch fetch`, and exit.
     if matches!(generation_mode, GenerationMode::Batch) {
@@ -426,8 +438,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             .build()
             .expect("tokio runtime");
         let cases_for_batch = flatten_cases(fixtures);
-        let fixture_paths: Vec<String> = args
-            .paths
+        let fixture_paths: Vec<String> = fixture_paths
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
@@ -460,7 +471,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         }
     }
 
-    if plan.is_none() {
+    if plan.is_none() && (generation_mode != GenerationMode::MockOnly || judge_enabled) {
         prefetch_pricing();
     }
 
@@ -469,14 +480,23 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         .enable_time()
         .build()
         .expect("tokio runtime");
-    let subject = super::subject::build_run_subject(
+    let mut subject = super::subject::build_run_subject(
         &fixture_paths,
         &fixtures,
         args.execution_mode.as_str(),
         judge_enabled.then_some(judge_model.as_str()),
         agent_adapter.as_ref(),
     );
-    let mut run = runtime.block_on(run_eval(fixtures, eval_config));
+    if args.prompt.is_some() {
+        subject.system_prompt = prompt_digest;
+    }
+    let mut run = runtime.block_on(run_eval_with_prompt(
+        fixtures,
+        eval_config,
+        args.prompt
+            .filter(|_| prompt_enabled)
+            .map(|p| p.text.into()),
+    ));
     run.summary.integration = plan.map(|p| p.identity);
     run.subject = Some(subject);
 

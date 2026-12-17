@@ -15,7 +15,10 @@ fn validate_examples() {
     Command::cargo_bin("agc")
         .unwrap()
         .current_dir(&root)
-        .args(["validate", "fixtures/prompt-injection-detector/cases.yaml"])
+        .args([
+            "validate",
+            "skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
+        ])
         .assert()
         .success();
 }
@@ -47,7 +50,7 @@ fn validate_json_includes_atf_summary() {
         .args([
             "validate",
             "--json",
-            "fixtures/prompt-injection-detector/cases.yaml",
+            "skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
         ])
         .output()
         .expect("run validate");

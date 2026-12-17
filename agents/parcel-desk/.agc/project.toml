@@ -1,0 +1,11 @@
+version = 1
+
+[agents.graph]
+framework = "langgraph"
+entry = "agent:graph"
+adapter = "adapters/langgraph.py"
+
+[targets.local]
+agent = "graph"
+transport = "stdio"
+credentials = []

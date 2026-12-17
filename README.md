@@ -13,6 +13,16 @@ Alex still needs a sitter. The assistant should ask before scheduling dinner. In
 
 [Try the live calendar example](docs/getting-started.md#try-the-calendar-example) or [test your own agent](#quickstart).
 
+## Try a self-contained project
+
+Each [skill](skills/) or [agent](agents/) includes its own tests under `.agc/`. Copy the whole directory, including hidden files. With the CLI built from this checkout, replay six parcel decisions offline from the repository root.
+
+```sh
+agc eval skills/parcel-review --runs 5
+```
+
+See [project setup](docs/projects.md) to add tests to your own skill or [Parcel Desk](docs/parcel-desk.md) to initialize a LangGraph agent from scratch.
+
 ## Quickstart
 
 [Install the CLI](docs/getting-started.md#install-agentcarousel), then open your agent's project. For Google ADK, start here.

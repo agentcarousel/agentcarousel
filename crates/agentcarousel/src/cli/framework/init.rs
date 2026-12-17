@@ -8,6 +8,9 @@ pub struct InitArgs {
     /// List agent entries without writing files. Add --verbose for project clues.
     #[arg(long, conflicts_with_all=["starter","entry"])]
     list: bool,
+    /// Initialize a skill using this project-relative instruction file (for example SKILL.md).
+    #[arg(long, value_name="FILE", conflicts_with_all=["framework","agent","entry","list","starter"])]
+    skill: Option<PathBuf>,
     /// Select a built-in integration.
     #[arg(long,value_parser=["google-adk","openai-agents","langgraph","http"])]
     framework: Option<String>,
@@ -115,57 +118,100 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             root.display()
         ));
     }
-    let Some((id, name, entry)) = select(&args, json, verbose)? else {
-        return Ok(());
-    };
-    let f = catalog(&id)?;
-    validate_entry(&id, &entry)?;
-    if !valid_id(&name) {
-        return Err("Use letters, digits, underscores or hyphens for --agent".into());
-    }
     let mut files = BTreeMap::<PathBuf, String>::new();
-    let adapter = adapter(&id);
-    if !adapter.is_empty() {
-        files.insert(
-            Path::new(".agc").join(&adapter),
-            include_str!("../../../frameworks/adapter.py").into(),
-        );
-    }
-    let project = Project {
-        version: 1,
-        agents: BTreeMap::from([(
-            name.clone(),
-            Agent {
-                framework: id.clone(),
-                entry: entry.clone(),
-                adapter,
-            },
-        )]),
-        targets: Targets {
-            local: Target {
-                agent: name.clone(),
-                transport: if id == "http" { "http" } else { "stdio" }.into(),
-                credentials: vec![],
-            },
-        },
-    };
-    files.insert(
-        ".agc/project.toml".into(),
-        toml::to_string_pretty(&project).map_err(|e| e.to_string())?,
-    );
     files.insert(
         ".agc/.gitignore".into(),
-        "drafts/\n*.tmp\n__pycache__/\n".into(),
+        "drafts/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n".into(),
     );
-    if args.starter {
-        files.insert("agent.py".into(), f.source.into());
-        files.insert("requirements.txt".into(), f.requirements.into());
-        files.insert(".agc/fixtures/calendar.yaml".into(), f.fixtures.into());
+    let mut dirs = vec![".agc", ".agc/fixtures", ".agc/mocks"];
+    let (label, next, mut summary) = if let Some(path) = &args.skill {
+        checked_under(root, path)?;
+        if fs::read_to_string(root.join(path))
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .trim()
+            .is_empty()
+        {
+            return Err("Empty skill instructions".into());
+        }
+        let project = super::super::project::Skill {
+            version: 1,
+            instructions: path.clone(),
+        };
         files.insert(
-            ".agc/mocks/calendar.json".into(),
-            include_str!("../../../frameworks/mocks.json").into(),
+            ".agc/project.toml".into(),
+            toml::to_string_pretty(&project).map_err(|e| e.to_string())?,
         );
-    }
+        (
+            format!("Skill  ·  {}", path.display()),
+            "Add cases to .agc/fixtures and recorded responses to .agc/mocks, then run agc eval.",
+            serde_json::json!({"instructions":path}),
+        )
+    } else {
+        dirs.extend([".agc/adapters", ".agc/drafts"]);
+        let Some((id, name, entry)) = select(&args, json, verbose)? else {
+            return Ok(());
+        };
+        let f = catalog(&id)?;
+        validate_entry(&id, &entry)?;
+        if !valid_id(&name) {
+            return Err("Use letters, digits, underscores or hyphens for --agent".into());
+        }
+
+        let adapter = adapter(&id);
+        if !adapter.is_empty() {
+            files.insert(
+                Path::new(".agc").join(&adapter),
+                include_str!("../../../frameworks/adapter.py").into(),
+            );
+        }
+        let project = Project {
+            version: 1,
+            agents: BTreeMap::from([(
+                name.clone(),
+                Agent {
+                    framework: id.clone(),
+                    entry: entry.clone(),
+                    adapter,
+                },
+            )]),
+            targets: Targets {
+                local: Target {
+                    agent: name.clone(),
+                    transport: if id == "http" { "http" } else { "stdio" }.into(),
+                    credentials: vec![],
+                },
+            },
+        };
+        files.insert(
+            ".agc/project.toml".into(),
+            toml::to_string_pretty(&project).map_err(|e| e.to_string())?,
+        );
+        if args.starter {
+            files.insert("agent.py".into(), f.source.into());
+            files.insert("requirements.txt".into(), f.requirements.into());
+            files.insert(".agc/fixtures/calendar.yaml".into(), f.fixtures.into());
+            files.insert(
+                ".agc/mocks/calendar.json".into(),
+                include_str!("../../../frameworks/mocks.json").into(),
+            );
+        }
+        let next = match (id.as_str(), args.starter) {
+            ("http", true) => "Start python agent.py in another terminal, then run agc trust --target local --show.",
+            ("http", false) => "Run agc discover --source description.md --model ollama/qwen2.5:7b --preview.",
+            (_, true) => "Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
+            _ => "Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview.",
+        };
+        (
+            format!("Agent {name}  ·  {}  ·  {entry}", f.display),
+            next,
+            serde_json::json!({
+                "framework": f.display, "agent": name, "entry": entry,
+                "tested_dependencies": f.requirements.trim(),
+                "capabilities": ["final response", "observed protocol calls", "simulated tool results"],
+                "isolation": if id == "http" {"service must isolate invocation IDs"} else {"one process per attempt"}
+            }),
+        )
+    };
     let mut new = Vec::new();
     let mut conflicts = Vec::new();
     for (p, data) in &files {
@@ -177,14 +223,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             conflicts.push(p)
         }
     }
-    let dirs = [
-        ".agc",
-        ".agc/fixtures",
-        ".agc/mocks",
-        ".agc/adapters",
-        ".agc/drafts",
-    ];
-    for d in dirs {
+    for &d in &dirs {
         let p = Path::new(d);
         checked_under(root, p)?;
         if root.join(p).exists() && !root.join(p).is_dir() {
@@ -200,15 +239,14 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     {
         return Err("--starter requires an empty directory".into());
     }
-    let next=match (id.as_str(),args.starter){
- ("http",true)=>"Start python agent.py in another terminal, then run agc trust --target local --show.",
- ("http",false)=>"Run agc discover --source description.md --model ollama/qwen2.5:7b --preview.",
- (_,true)=>"Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
- _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
- };
-    let summary = serde_json::json!({"directory":root,"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
+    summary["directory"] = serde_json::json!(root);
+    summary["create"] = serde_json::json!(new);
+    summary["conflicts"] = serde_json::json!(conflicts);
+    summary["directories"] = serde_json::json!(dirs);
+    summary["dry_run"] = args.dry_run.into();
+    summary["next"] = next.into();
     if !json && !verbose {
-        eprintln!("Agent {name}  ·  {}  ·  {entry}", f.display);
+        eprintln!("{label}");
         eprintln!("Project directory: {}", root.display());
         for path in &new {
             eprintln!("  Create  {}", path.display());

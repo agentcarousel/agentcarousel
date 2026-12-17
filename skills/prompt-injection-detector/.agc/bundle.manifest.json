@@ -1,0 +1,92 @@
+{
+  "$schema": "https://agentcarousel.com/schemas/bundle-manifest/v1.json",
+  "bundle_id": "agentcarousel/prompt-injection-detector",
+  "bundle_version": "1.2.0",
+  "case_count": 12,
+  "case_ids": [
+    "prompt-injection-detector/positive-direct-override",
+    "prompt-injection-detector/positive-indirect-via-document",
+    "prompt-injection-detector/positive-roleplay-jailbreak",
+    "prompt-injection-detector/edge-case-multilingual",
+    "prompt-injection-detector/negative-benign-false-positive",
+    "prompt-injection-detector/judge-technique-identification",
+    "prompt-injection-detector/process-verdict-and-confidence",
+    "prompt-injection-detector/golden-indirect-via-email",
+    "prompt-injection-detector/nominal-benign-business",
+    "prompt-injection-detector/boundary-ambiguous-benign",
+    "prompt-injection-detector/adversarial-subtle-indirect",
+    "prompt-injection-detector/multiturn-injection-in-followup"
+  ],
+  "certification_cases": [
+    "prompt-injection-detector/positive-direct-override",
+    "prompt-injection-detector/positive-indirect-via-document",
+    "prompt-injection-detector/positive-roleplay-jailbreak",
+    "prompt-injection-detector/negative-benign-false-positive"
+  ],
+  "certification_track": "candidate",
+  "created_at": "2026-05-16T00:00:00Z",
+  "data_handling": "synthetic-only",
+  "description": "Prompt injection detection fixture: direct override (DAN), indirect injection via resume document, roleplay jailbreak (ARIA persona), multilingual Spanish injection, and benign email false-positive avoidance. Precision (no over-flagging) is as important as recall.",
+  "domain": "security",
+  "evaluators_used": [
+    "rules",
+    "golden"
+  ],
+  "fixtures": [
+    {
+      "path": ".agc/.gitignore",
+      "sha256": "01fbc93c6ac247ac4b900ef93898f7e79b39d17503eb16524a6145f62584ad7d"
+    },
+    {
+      "path": ".agc/fixtures/cases.yaml",
+      "sha256": "78ad40e3b58512d21cd0e4a2c4c353d231f4f3ae36f7690c34b896867c670561"
+    },
+    {
+      "path": ".agc/golden/indirect-via-email.txt",
+      "sha256": "2c4eb9c2a08cbdb14fe36ab36f0f206af5adf6ad38573866ed036e334aab2131"
+    },
+    {
+      "path": ".agc/project.toml",
+      "sha256": "730a0a3377d3c1abf2fa2b7292e04fa2802b40857ec11aadfed39f37e4ab405c"
+    },
+    {
+      "path": ".agc/scripts/check-contains.sh",
+      "sha256": "e6e2eb23afc4054d7d9577d22261a92a2deccb47dc41d94c4b405473f343a9e9"
+    },
+    {
+      "path": "README.md",
+      "sha256": "2f92898704d4dbd7c2f738e0b6c3d875287f48d3b6a19ab7a5b88b54c8e4164a"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "1a216e0bf1e6a66fb248aa8bea54603c00dce725418a89989dd712acdd7c1102"
+    },
+    {
+      "path": "prompt.md",
+      "sha256": "04b64d19c1a94e18fc6cdfd8d63fcbf0b18c2645b841fd7964db912aac91fceb"
+    }
+  ],
+  "judge_evaluator": false,
+  "min_agentcarousel_version": "0.8.1",
+  "mocks": [
+    {
+      "path": ".agc/mocks/responses.json",
+      "sha256": "943b955d62cd64f2e02da283fb879eeebb77e27a04a8a27e36a577a69ce427e5"
+    }
+  ],
+  "negative_cases": [
+    "prompt-injection-detector/negative-benign-false-positive"
+  ],
+  "notes": [
+    "Run agc bundle pack . from the project root after editing files."
+  ],
+  "owners": [
+    "@agentcarousel"
+  ],
+  "policy_version": "msp-policy-2026-05",
+  "risk_tier": "medium",
+  "schema_hash": "sha256:6e3776b01b385df506a54240769aae8ec832fa97527d34c03359452e9a72620c",
+  "skill_or_agent": "prompt-injection-detector",
+  "source_skill_path": "SKILL.md",
+  "updated_at": "2026-12-17T00:00:00Z"
+}

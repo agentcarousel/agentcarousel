@@ -77,7 +77,7 @@ fn catalog(id: &str) -> Result<&'static Framework, String> {
 fn checked(path: &Path) -> Result<(), String> {
     checked_under(Path::new("."), path)
 }
-fn checked_under(root: &Path, path: &Path) -> Result<(), String> {
+pub(super) fn checked_under(root: &Path, path: &Path) -> Result<(), String> {
     let mut p = root.to_owned();
     for c in path.components() {
         if !matches!(c, std::path::Component::Normal(_)) {

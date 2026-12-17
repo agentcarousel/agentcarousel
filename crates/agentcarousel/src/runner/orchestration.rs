@@ -528,6 +528,7 @@ pub(super) async fn run_eval_cases(
     config: &EvalConfig,
     run_id: &RunId,
     judge_cache: Arc<Mutex<BoundedCache>>,
+    prompt: Option<Arc<str>>,
 ) -> Vec<CaseResult> {
     // Batch mode: collect all outputs up front, then run the evaluator pipeline on each.
     if config.runner.generation_mode == super::GenerationMode::Batch {
@@ -647,6 +648,7 @@ pub(super) async fn run_eval_cases(
         let run_id = run_id.clone();
         let judge_cache = judge_cache.clone();
         let judge_unavailable = judge_unavailable.clone();
+        let prompt = prompt.clone();
         let generator_unavailable = generator_unavailable.clone();
         let pb = progress_bar.clone();
         handles.push((
@@ -654,7 +656,7 @@ pub(super) async fn run_eval_cases(
             tokio::spawn(async move {
                 let _permit = permit;
                 let result = run_case_eval(
-                    case,
+                    EvaluationInput { case, prompt },
                     &mock_engine,
                     &config,
                     &run_id,
@@ -689,8 +691,13 @@ pub(super) async fn run_eval_cases(
     results
 }
 
-pub(super) async fn run_case_eval(
+struct EvaluationInput {
     case: Case,
+    prompt: Option<Arc<str>>,
+}
+
+async fn run_case_eval(
+    EvaluationInput { case, prompt }: EvaluationInput,
     mock_engine: &MockEngine,
     config: &EvalConfig,
     run_id: &RunId,
@@ -704,6 +711,23 @@ pub(super) async fn run_case_eval(
 
     for run_index in 0..runs {
         let mut run_case = case.clone();
+        // Only the generator needs the fallback. Keep it out of fixture input,
+        // evaluator payloads and the persisted case results.
+        if let Some(text) = prompt.as_ref().filter(|_| {
+            !case
+                .input
+                .messages
+                .iter()
+                .any(|m| m.role == crate::core::Role::System)
+        }) {
+            run_case.input.messages.insert(
+                0,
+                crate::core::Message {
+                    role: crate::core::Role::System,
+                    content: text.to_string(),
+                },
+            );
+        }
         run_case.seed = Some(base_seed.wrapping_add(run_index as u64));
         let mut result = super::executor::run_case_unscored(
             run_case,
@@ -713,6 +737,9 @@ pub(super) async fn run_case_eval(
         )
         .await;
 
+        if prompt.is_some() {
+            result.input.clone_from(&case.input.messages);
+        }
         if result.status == CaseStatus::Passed {
             match evaluate_case_result(&case, &result, config, run_id, &judge_cache).await {
                 Ok(scores) => apply_eval_scores(&case, config, &mut result, scores),

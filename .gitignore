@@ -11,3 +11,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Local AgentCarousel settings and exported bundles
+agentcarousel.local.toml
+bundle_packs/

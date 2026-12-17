@@ -12,17 +12,19 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn eval_json_includes_run_id_in_envelope() {
     let root = workspace_root();
+    let tmp = tempfile::tempdir().unwrap();
     // stdout is piped (not a TTY) → globals.json is auto-true → JSON envelope on stdout
     let assert = Command::cargo_bin("agc")
         .unwrap()
         .current_dir(&root)
+        .env("AGENTCAROUSEL_HISTORY_DB", tmp.path().join("history.db"))
         .args([
             "eval",
-            "examples/example-skill.yaml",
+            "skills/parcel-review",
             "--execution-mode",
             "mock",
             "--filter",
-            "example-skill/positive",
+            "parcel-review/recent-delay",
         ])
         .assert()
         .success();
@@ -30,6 +32,7 @@ fn eval_json_includes_run_id_in_envelope() {
     let parsed: serde_json::Value =
         serde_json::from_str(&stdout).expect("expected valid JSON envelope on stdout");
     assert_eq!(parsed["ok"], true, "expected ok:true, got: {stdout:?}");
+    assert_eq!(parsed["data"]["cases"][0]["status"], "passed");
     // run ID lives in data.id
     assert!(
         parsed["data"]["id"].is_string(),

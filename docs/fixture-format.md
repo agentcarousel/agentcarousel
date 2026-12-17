@@ -163,7 +163,7 @@ the rest.
 
 ## Mock files
 
-Mocks live in the mocks directory: `mocks/` by default, or `--mock-dir` / `runner.mock_dir`. Every
+In a [project](projects.md), mocks live in `.agc/mocks/`. For explicit fixture paths, use `mocks/` by default, or `--mock-dir` / `runner.mock_dir`. Every
 `*.json` file in it holds an array of stubs. agc answers a call with the first stub whose `tool`
 matches and whose `args_match` is contained in the call's arguments. Files are read in directory
 order.
@@ -195,6 +195,6 @@ naming the file and the stub's position.
 - [Fixture template](../templates/fixture-skeleton.yaml)
 - [Bundle manifest template](../templates/bundle-manifest-skeleton.json)
 - Intake: open a GitHub issue using the checklist in [CONTRIBUTING.md](../CONTRIBUTING.md) before large additions
-- Example fixtures: [`fixtures/ambient-scribe/`](../fixtures/ambient-scribe/), [`fixtures/prompt-injection-detector/`](../fixtures/prompt-injection-detector/)
+- Example fixtures: [`skills/ambient-scribe/`](../skills/ambient-scribe/), [`skills/prompt-injection-detector/`](../skills/prompt-injection-detector/)
 
 [Validate and run a fixture](getting-started.md#inspect-and-validate)

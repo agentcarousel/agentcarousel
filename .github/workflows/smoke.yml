@@ -116,11 +116,11 @@ jobs:
           grep -F "${VERSION}" version.txt
 
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} validate fixtures/prompt-injection-detector/cases.yaml
+          ${RUN} ${AGC} validate skills/prompt-injection-detector/.agc/fixtures/cases.yaml
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} bundle verify fixtures/prompt-injection-detector
+          ${RUN} ${AGC} bundle verify skills/prompt-injection-detector
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} test fixtures/prompt-injection-detector/ --filter-tags smoke --offline true
+          ${RUN} ${AGC} test skills/prompt-injection-detector/ --filter-tags smoke --offline true
 
           # A bad fixture must fail validation.
           set +e

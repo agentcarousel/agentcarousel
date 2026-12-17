@@ -22,15 +22,15 @@ const AGENTCAROUSEL_IGNORE: &str = ".agentcarousel-ignore";
     after_help = "Exit Codes\n  0  all fixtures are valid\n  2  one or more validation errors found\n  4  runtime error (disk, schema load failure)\n  5  fixture path not found"
 )]
 pub struct ValidateArgs {
-    /// Files or dirs to scan (default: `.` if omitted).
+    /// Project or fixture paths. Defaults to the nearest project or current directory.
     #[arg(value_name = "PATHS")]
-    paths: Vec<PathBuf>,
+    pub(super) paths: Vec<PathBuf>,
     /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
     /// JSON Schema file (default from config).
     #[arg(short = 's', long)]
-    schema: Option<PathBuf>,
+    pub(super) schema: Option<PathBuf>,
     /// Fail on warnings too (also if validate.strict in config).
     #[arg(short = 'x', long)]
     strict: bool,

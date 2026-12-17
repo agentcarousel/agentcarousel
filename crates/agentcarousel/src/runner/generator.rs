@@ -891,14 +891,15 @@ mod tests {
     fn test_repo_fixtures_contain_multiturn_cases() {
         // Canonicalize: the loader rejects paths containing `..` components.
         let fixtures_root =
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills"))
                 .canonicalize()
-                .expect("fixtures/ directory resolves");
+                .expect("skills/ directory resolves");
         let bundles: Vec<std::path::PathBuf> = std::fs::read_dir(fixtures_root)
-            .expect("fixtures/ directory exists")
+            .expect("skills/ directory exists")
             .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| path.join("cases.yaml").is_file())
+            .map(|entry| entry.path().join(".agc"))
+            .filter(|path| path.join("bundle.manifest.json").is_file())
+            .map(|path| path.join("fixtures"))
             .collect();
         assert!(!bundles.is_empty(), "no fixture bundles found");
 
