@@ -1,6 +1,7 @@
 //! Built-in integrations. Project data selects a catalog entry, never a shell command.
 pub mod discover;
 mod init;
+mod init_view;
 pub mod review;
 mod scan;
 pub mod trust;

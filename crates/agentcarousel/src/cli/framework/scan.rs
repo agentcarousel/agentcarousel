@@ -1,5 +1,6 @@
-//! Bounded static inspection. Only adapter-compatible declarations can be selected.
+//! Bounded static inspection. Discover agent declarations and standalone skills without executing them.
 use super::*;
+use console::style;
 use regex::Regex;
 use std::path::PathBuf;
 
@@ -20,6 +21,8 @@ impl From<Candidate> for (String, String, String) {
 #[derive(Default, Serialize)]
 pub(super) struct Scan {
     pub candidates: Vec<Candidate>,
+    pub skills: Vec<Skill>,
+    pub suites: Vec<PathBuf>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     clues: BTreeMap<PathBuf, &'static str>,
     pub incomplete: bool,
@@ -27,25 +30,56 @@ pub(super) struct Scan {
 }
 impl Scan {
     pub fn describe(&self) -> String {
-        let mut lines = vec![];
+        let mut lines = vec![init_view::heading("Candidates")];
         if self.incomplete {
-            lines.push("Partial scan. Narrow --dir or specify the entry explicitly.".into());
+            lines.push(
+                style("Partial scan. Narrow --dir or specify the entry explicitly.")
+                    .yellow()
+                    .to_string(),
+            );
         }
-        if self.candidates.is_empty() {
+        if self.candidates.is_empty() && self.skills.is_empty() {
             lines.push("No matching agent entry point found.".into());
         } else {
-            lines.push("Candidates".into());
+            lines.push(format!(
+                "  Agents {}    Skills {}",
+                style(self.candidates.len()).bold().green(),
+                style(self.skills.len()).bold().magenta()
+            ));
         }
         for (i, c) in self.candidates.iter().enumerate() {
+            let framework = catalog(&c.framework).map_or(c.framework.as_str(), |f| f.display);
             lines.push(format!(
-                "{}  {}  {}  {}  ({}:{})",
-                i + 1,
-                c.name,
-                c.framework,
+                "\n{}  ·  {}\n       Entry    {}\n       Source   {}:{}",
+                init_view::option(i + 1, &c.name),
+                style(format!("{framework} agent")).green(),
                 c.entry,
                 c.source.display(),
                 c.line
             ));
+        }
+        for (i, skill) in self.skills.iter().enumerate() {
+            lines.push(format!(
+                "\n{}  ·  {}\n       Skill    {}",
+                init_view::option(self.candidates.len() + i + 1, &skill.name),
+                style("Standalone skill").magenta(),
+                skill.instructions.display()
+            ));
+            if let Some(issue) = &skill.warning {
+                lines.push(format!("       {}", style(issue).yellow()));
+            }
+            for suite in &skill.suites {
+                lines.push(format!("       Suite    {}", suite.display()));
+            }
+            if skill.suites.is_empty() {
+                lines.push(format!(
+                    "       {}",
+                    style("No matching test suite found").yellow()
+                ));
+            }
+        }
+        if !self.clues.is_empty() {
+            lines.push(format!("\n{}", style("Project clues").bold().cyan()));
         }
         for (path, kind) in self.clues.iter().take(20) {
             lines.push(format!("  {} — {kind}", path.display()));
@@ -53,6 +87,7 @@ impl Scan {
         if self.clues.len() > 20 {
             lines.push("More files found. Use --list --verbose --json for all paths.".into());
         }
+        // Paths with control characters are excluded during inspection.
         lines.join("\n")
     }
 }
@@ -121,6 +156,7 @@ fn test_module(path: &Path) -> bool {
 
 pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
     let mut scan = Scan::default();
+    let mut assets = std::collections::BTreeSet::new();
     let assignment=Regex::new(r"(?m)^([a-zA-Z_]\w*)[ \t]*(?::[^=\n]+)?=\s*(?:[^\n#]*?\.compile\s*\(|([\w.]+)(?:\[[^\]\n]+\])?\s*\()").unwrap();
     let import=Regex::new(r"(?m)^(?:from[ \t]+(google\.adk(?:\.\w+)*|agents(?:\.\w+)*|langgraph(?:\.\w+)*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+(agents|google\.adk(?:\.\w+)*|langgraph(?:\.\w+)*)\b(?:[ \t]+as[ \t]+(\w+))?)").unwrap();
     let name = Regex::new(r#"\bname\s*=\s*["']([\w-]+)["']"#).unwrap();
@@ -166,11 +202,12 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             continue;
         }
         let path = item.path().strip_prefix(root).unwrap();
-        if path.to_str().is_none() {
+        if path.to_str().is_none_or(|s| s.contains(char::is_control)) {
             scan.incomplete = true;
             continue;
         }
-        if path == Path::new("cases.yaml") {
+        if matches!(item.file_name().to_str(), Some("cases.yaml" | "cases.yml")) {
+            scan.suites.push(path.to_owned());
             scan.has_suite = true;
         }
         if test_module(path) {
@@ -180,6 +217,9 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             continue;
         }
         let file = item.file_name().to_string_lossy();
+        if matches!(&*file, "prompt.md" | "responses.json") {
+            assets.insert(path.to_owned());
+        }
         let clue = match &*file {
             "cases.yaml" | "cases.yml" => Some(
                 "Possible fixture suite. Run agc test with this path from the project directory.",
@@ -202,7 +242,7 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             scan.clues.insert(path.into(), kind);
         }
         let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("");
-        if !matches!(ext, "py" | "ts" | "js" | "mjs" | "rs" | "go") {
+        if file != "SKILL.md" && !matches!(ext, "py" | "ts" | "js" | "mjs" | "rs" | "go") {
             continue;
         }
         let Ok(meta) = item.metadata() else {
@@ -218,6 +258,10 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             scan.incomplete = true;
             continue;
         };
+        if file == "SKILL.md" {
+            scan.skills.push(Skill::read(path, &src, root));
+            continue;
+        }
         if verbose && service.is_match(&src) {
             scan.clues.insert(
                 path.into(),
@@ -306,6 +350,81 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             });
         }
     }
+    for skill in &mut scan.skills {
+        let dir = skill.directory();
+        let fixtures = dir.join("fixtures");
+        let named = fixtures.join(&skill.name);
+        let mocks = dir.join("mocks/responses.json");
+        skill.suites = scan
+            .suites
+            .iter()
+            .filter(|p| {
+                p.parent()
+                    .is_some_and(|parent| parent == dir || parent == fixtures || parent == named)
+            })
+            .cloned()
+            .collect();
+        skill.prompt = [named, fixtures, skill.directory().to_owned()]
+            .into_iter()
+            .map(|d| d.join("prompt.md"))
+            .find(|p| assets.contains(p));
+        skill.mocks = assets.contains(&mocks).then_some(mocks);
+    }
     scan.candidates.sort();
     Ok(scan)
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Skill {
+    pub name: String,
+    pub instructions: PathBuf,
+    pub suites: Vec<PathBuf>,
+    pub prompt: Option<PathBuf>,
+    pub mocks: Option<PathBuf>,
+    pub warning: Option<String>,
+}
+
+impl Skill {
+    pub fn directory(&self) -> &Path {
+        self.instructions.parent().unwrap()
+    }
+
+    fn read(path: &Path, src: &str, root: &Path) -> Self {
+        #[derive(Deserialize)]
+        struct Metadata {
+            name: String,
+        }
+        let mut lines = src.lines();
+        let mut header = String::new();
+        let mut closed = false;
+        if lines.next().is_some_and(|s| s.trim() == "---") {
+            for line in lines {
+                if line.trim_end() == "---" {
+                    closed = true;
+                    break;
+                }
+                header.push_str(line);
+                header.push('\n');
+            }
+        }
+        let mut skill = Self {
+            instructions: path.into(),
+            ..Self::default()
+        };
+        match serde_yaml::from_str::<Metadata>(&header) {
+            Ok(meta) if closed && valid_id(&meta.name) => skill.name = meta.name,
+            _ => {
+                skill.name = root
+                    .join(path)
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .filter(|s| valid_id(s))
+                    .unwrap_or("skill")
+                    .into();
+                skill.warning = Some("Check SKILL.md frontmatter. Expected a name between --- lines. Using a fallback name.".into());
+            }
+        }
+        skill
+    }
 }
