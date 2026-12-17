@@ -95,6 +95,8 @@ jobs:
       # dependencies for, so there is no release build and no artifact hand-off.
       - name: Build binary
         run: cargo build --locked -p agentcarousel --all-features
+      - name: Check the Scribe tutorial
+        run: PATH="$PWD/target/debug:$PATH" python3 examples/scribe/test_tutorial.py
       - name: Validate fixtures
         run: ./target/debug/agc validate fixtures/ --json | tee validate-report.json
       - name: Check the ATF summary in the validate report

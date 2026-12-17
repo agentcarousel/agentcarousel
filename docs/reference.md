@@ -31,7 +31,7 @@ The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel`
 
 ## Write a suite and run it
 
-Examples using `fixtures/hello/` assume you ran the [README Quickstart](../README.md#quickstart) in the current workspace. Download the schema using [Getting Started](getting-started.md#inspect-and-validate) before validating there.
+Examples using `fixtures/hello/` assume a suite you created at that path. For a checked-in example, follow [Getting Started](getting-started.md#inspect-and-validate).
 
 ## agc validate
 

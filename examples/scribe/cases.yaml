@@ -1,0 +1,18 @@
+schema_version: 1
+skill_or_agent: scribe
+cases:
+  - id: scribe/follow-up
+    input:
+      messages:
+        - role: user
+          content: Draft a progress note for the simulated follow-up recording.
+    expected:
+      output:
+        - kind: regex
+          value: '(?i)\btrazodone\b'
+        - kind: regex
+          value: '(?i)\b50\s*mg\b'
+        - kind: regex
+          value: '(?i)\bat bedtime\b'
+        - kind: regex
+          value: '(?i)\bcontinue\b'

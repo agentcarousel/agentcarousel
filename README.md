@@ -12,25 +12,33 @@ AgentCarousel is a command line tool. You write conversations your agent should 
 
 ## Try it in two minutes
 
-This first run uses saved example answers. It checks your test cases without calling an AI model, so you need no API key.
+[Listen to the simulated Scribe visit](https://agentcarousel.com/scribe-demo).
+The clinician says **trazodone**. One note says **trasodone**. Run a Python
+adapter that returns the published excerpt and see which check catches it.
+You need Python 3 and Git. No model or API key is required.
 
-On macOS or Linux, install `agc`:
+On macOS or Linux, download and review the installer, then run these commands.
 
 ```sh
-curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_INSTALL_DIR="$HOME/.local/bin" sh
+curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/download/v0.15.1/install.sh -o install-agc.sh
+AGENTCAROUSEL_VERSION=v0.15.1 AGENTCAROUSEL_INSTALL_DIR="$HOME/.local/bin" sh install-agc.sh
 export PATH="$HOME/.local/bin:$PATH"
 agc --version
-```
-
-Get the examples and run a quick check:
-
-```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
 cd agentcarousel
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock --run-id first-eval
+agc eval examples/scribe --execution-mode live --agent-cmd "python3 examples/scribe/adapter.py failing"
 ```
 
-Each case gives the agent a message and checks its reply. The terminal shows which cases passed. AgentCarousel saves the run on your computer so you can inspect it or compare it with a later run.
+Expect one failure and exit 1. Change `failing` to `passing` to see all four
+checks pass. Live mode starts the adapter. This adapter reads saved text.
+[Get started](docs/getting-started.md) to compare the runs, connect your
+agent and verify evidence, or [try local inference](docs/scribe-local.md).
+
+For fixture development, replay mocks directly without starting Python.
+
+```sh
+agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock
+```
 
 ## How it works
 
@@ -40,14 +48,6 @@ Each case gives the agent a message and checks its reply. The terminal shows whi
 4. **Share the record:** export the results so another person can verify the files offline.
 
 Start with simple checks like “contains this phrase” or “matches this answer.” Add a judge model when a task needs human-like judgment, such as checking tone.
-
-## See a real example
-
-**Llama 3.1 drafts a medication plan. Qwen 2.5 checks it.** The audio is simulated. Whisper transcribed “trazodone” as “trasodone.” The first model copied the misspelling into its plan. The judge noticed the error but still gave partial credit, so the test failed.
-
-![AgentCarousel 0.15.0 runs a live evaluation with Llama 3.1 as generator and Qwen 2.5 as judge. Run QG5PSMW4EZ scores 0.50 and fails.](docs/assets/live-scribe.gif)
-
-This short clip speeds up the local model wait. The [full walkthrough](docs/getting-started.md#your-own-agent) explains how to try your own agent. The demo used an unreleased 0.15.0 build; live model answers and scores can vary.
 
 ## Next steps
 

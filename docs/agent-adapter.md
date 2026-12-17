@@ -147,7 +147,7 @@ Every message has a `type`. The examples below show individual messages.
 
 ## Runnable Python example
 
-Use the [Quickstart fixture and Python adapter recipe](getting-started.md#run-your-own-agent) to run a subprocess locally. To wire in tool mocks, emit `tool_call` from your agent's tool dispatcher, wait for the corresponding `tool_result`, and return the result or error to the dispatcher.
+Use the [Quickstart fixture and Python adapter recipe](getting-started.md#understand-the-adapter) to run a subprocess locally. To wire in tool mocks, emit `tool_call` from your agent's tool dispatcher, wait for the corresponding `tool_result`, and return the result or error to the dispatcher.
 
 ## What ends up in evidence
 
