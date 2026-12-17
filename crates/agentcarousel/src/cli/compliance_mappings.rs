@@ -611,6 +611,7 @@ mod tests {
                 generator_model: Some(model.to_string()),
                 judge_model: None,
                 command_line: None,
+                integration: None,
             },
             fixture_bundle_id: None,
             fixture_bundle_version: None,

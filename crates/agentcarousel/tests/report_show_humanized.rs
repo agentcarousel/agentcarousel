@@ -86,6 +86,7 @@ fn run_with_embedded_api_error() -> Run {
             generator_model: None,
             judge_model: None,
             command_line: None,
+            integration: None,
         },
         fixture_bundle_id: None,
         fixture_bundle_version: None,

@@ -126,6 +126,18 @@ pub fn scrub_case_results(results: &mut [CaseResult]) {
     let mut tracer = Tracer::new(scrubber);
     for result in results {
         tracer.scrub_trace(&mut result.trace);
+        if let Some(r) = &mut result.metrics.rotations_v1 {
+            for name in r
+                .required
+                .iter_mut()
+                .chain(&mut r.forbidden)
+                .chain(r.attempts.iter_mut().flat_map(|a| &mut a.observed_calls))
+            {
+                let (clean, changed) = scrubber.scrub_string(name);
+                *name = clean;
+                result.trace.redacted |= changed;
+            }
+        }
         if let Some(error) = result.error.as_deref() {
             let (scrubbed, redacted) = scrubber.scrub_string(error);
             if redacted {
@@ -138,6 +150,11 @@ pub fn scrub_case_results(results: &mut [CaseResult]) {
 
 fn scrub_step(step: &mut TraceStep, scrubber: &SecretScrubber) -> bool {
     let mut redacted = false;
+    if let Some(name) = &mut step.tool {
+        let (clean, changed) = scrubber.scrub_string(name);
+        *name = clean;
+        redacted |= changed;
+    }
     if let Some(args) = step.args.clone() {
         let (scrubbed, scrubbed_redacted) = scrubber.scrub_value(&args);
         step.args = Some(scrubbed);

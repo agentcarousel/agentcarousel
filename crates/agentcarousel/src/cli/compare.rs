@@ -75,12 +75,15 @@ pub struct CompareResult {
     pub p_value: Option<f64>,
     /// Whether the effectiveness delta is statistically significant at `significance` level.
     pub significant: Option<bool>,
+    pub comparability_warnings: Vec<String>,
     pub cases: Vec<CaseCompare>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct CaseCompare {
     pub case_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behavior_change: Option<String>,
     pub baseline_effectiveness: Option<f32>,
     pub current_effectiveness: Option<f32>,
     pub delta: Option<f32>,
@@ -323,7 +326,11 @@ fn build_compare_result(
             samples_baseline.push(b as f64);
             samples_current.push(c as f64);
         }
+        let behavior_change = baseline_cases
+            .get(case.case_id.0.as_str())
+            .and_then(|before| compare_attempts(before, case));
         cases.push(CaseCompare {
+            behavior_change,
             case_id: case.case_id.0.clone(),
             baseline_effectiveness: baseline_eff,
             current_effectiveness: current_eff,
@@ -354,6 +361,7 @@ fn build_compare_result(
     let regression = overall_regression || cases.iter().any(|c| c.regression);
 
     CompareResult {
+        comparability_warnings: comparability(baseline, current),
         baseline_run_id: baseline.id.0.clone(),
         current_run_id: current.id.0.clone(),
         skill_or_agent: current.skill_or_agent.clone(),
@@ -370,6 +378,63 @@ fn build_compare_result(
     }
 }
 
+fn compare_attempts(
+    before: &crate::core::CaseResult,
+    after: &crate::core::CaseResult,
+) -> Option<String> {
+    use crate::core::CaseStatus::*;
+    let a = before.metrics.rotations_v1.as_ref()?;
+    let b = after.metrics.rotations_v1.as_ref()?;
+    let (pa, na) = (a.count(Passed), a.attempts.len());
+    let (pb, nb) = (b.count(Passed), b.attempts.len());
+    let label = if !a.variable() && b.variable() {
+        "newly inconsistent"
+    } else if a.count(Failed) == 0 && b.count(Failed) > 0 {
+        "newly failing"
+    } else if a.count(Error) != b.count(Error) || a.count(TimedOut) != b.count(TimedOut) {
+        "execution errors or timeouts changed"
+    } else if pb as u128 * na as u128 > pa as u128 * nb as u128 {
+        "improved pass rate"
+    } else if pb as u128 * (na as u128) < pa as u128 * nb as u128 {
+        "lower pass rate"
+    } else if na != nb || before.status != after.status {
+        "outcome or attempt count changed"
+    } else {
+        return None;
+    };
+    Some(format!("{label} ({pa}/{na} → {pb}/{nb} passed)"))
+}
+
+fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let left = a.subject.as_ref();
+    let right = b.subject.as_ref();
+    if left.map(|s| &s.fixture_files) != right.map(|s| &s.fixture_files) {
+        warnings.push("Fixture fingerprints differ. Repeat with the same fixtures.".into());
+    }
+    if left.map(|s| (&s.agent, &s.system_prompt)) != right.map(|s| (&s.agent, &s.system_prompt)) {
+        warnings.push("Agent identity or prompt changed.".into());
+    }
+    if a.summary.generator_model != b.summary.generator_model
+        || a.summary.judge_model != b.summary.judge_model
+        || left.map(|s| &s.judge) != right.map(|s| &s.judge)
+    {
+        warnings.push("Reported model or judge settings changed.".into());
+    }
+    let x = a.summary.integration.as_ref();
+    let y = b.summary.integration.as_ref();
+    if x.map(|i| &i.application_sha256) != y.map(|i| &i.application_sha256) {
+        warnings.push("Application fingerprint changed.".into());
+    }
+    if x.map(|i| &i.integration_sha256) != y.map(|i| &i.integration_sha256)
+        || left.map(|s| (&s.agent_adapter, &s.generation_mode))
+            != right.map(|s| (&s.agent_adapter, &s.generation_mode))
+    {
+        warnings.push("Execution settings changed. Check tool observation capabilities.".into());
+    }
+    warnings
+}
+
 fn print_compare_terminal(result: &CompareResult) {
     let skill = result.skill_or_agent.as_deref().unwrap_or("unknown");
     println!(
@@ -379,6 +444,14 @@ fn print_compare_terminal(result: &CompareResult) {
         skill,
     );
 
+    for warning in &result.comparability_warnings {
+        println!("  Comparison warning: {warning}");
+    }
+    for case in &result.cases {
+        if let Some(change) = &case.behavior_change {
+            println!("  {} · {change}", case.case_id);
+        }
+    }
     if let Some(delta) = result.overall_effectiveness_delta {
         let arrow = if delta < 0.0 { "▼" } else { "▲" };
         let label = if result.regression {
