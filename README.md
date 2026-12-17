@@ -11,7 +11,27 @@ Imagine a calendar assistant reading this chat.
 
 Alex still needs a sitter. The assistant should ask before scheduling dinner. In a local Qwen 2.5 7B test, it scheduled dinner **all five times**. After one prompt change, it asked first **all five times**. Results can vary.
 
-[Try the live calendar example](docs/getting-started.md#try-the-calendar-example) or [test your own agent](#quickstart).
+## Two-minute walkthrough
+
+A parcel is 48 hours late. Should support wait another hour or start a trace? Make your prediction, then see how AgentCarousel scores the answer.
+
+**One-time setup** — Clone this repository and build its CLI with Rust. The first build may download dependencies and takes extra time.
+
+```sh
+git clone https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel
+cargo build --release
+```
+
+**Start the offline tour** — From the repository root, run this with Python 3. No API key, model or internet connection is needed for the tour.
+
+```sh
+python3 scripts/getting-started.py
+```
+
+You’ll initialize a temporary copy of [Parcel Review](skills/parcel-review/) from its instructions, add six test cases and run five rotations. One saved answer is deliberately wrong. You’ll see why the same case fails in every rotation. The original skill stays untouched.
+
+**Offline replay** scores saved answers against your rules. **Live runs** ask a model for fresh answers so you can see whether its decisions vary. [Try Parcel Review with a local model](skills/parcel-review/) or [run the live calendar example](docs/getting-started.md#try-the-calendar-example).
 
 ## Try a self-contained project
 
