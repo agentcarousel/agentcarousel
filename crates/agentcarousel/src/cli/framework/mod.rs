@@ -2,6 +2,7 @@
 pub mod discover;
 mod init;
 pub mod review;
+mod scan;
 pub mod trust;
 pub use init::{init, InitArgs};
 use serde::{Deserialize, Serialize};
@@ -74,7 +75,10 @@ fn catalog(id: &str) -> Result<&'static Framework, String> {
         .ok_or_else(|| "Unknown framework. Run agc init --help".into())
 }
 fn checked(path: &Path) -> Result<(), String> {
-    let mut p = std::path::PathBuf::new();
+    checked_under(Path::new("."), path)
+}
+fn checked_under(root: &Path, path: &Path) -> Result<(), String> {
+    let mut p = root.to_owned();
     for c in path.components() {
         if !matches!(c, std::path::Component::Normal(_)) {
             return Err("Expected a project-relative path".into());

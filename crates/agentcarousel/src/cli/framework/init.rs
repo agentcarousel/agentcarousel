@@ -2,6 +2,12 @@ use super::*;
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
 pub struct InitArgs {
+    /// Scan and initialize this project directory.
+    #[arg(long, default_value = ".")]
+    dir: PathBuf,
+    /// List possible integrations and project clues without writing files.
+    #[arg(long, conflicts_with_all=["starter","entry"])]
+    list: bool,
     /// Select a built-in integration.
     #[arg(long,value_parser=["google-adk","openai-agents","langgraph","http"])]
     framework: Option<String>,
@@ -22,76 +28,15 @@ pub struct InitArgs {
     yes: bool,
 }
 
-fn detect() -> Vec<(String, String, String)> {
-    let mut candidates = Vec::new();
-    let assignment=regex::Regex::new(r"(?m)^([a-zA-Z_]\w*)\s*(?::[^=\n]+)?=\s*(?:[\w.]*\b(?:LlmAgent|Agent)\s*\(|[^\n]*\.compile\s*\()").unwrap();
-    let name = regex::Regex::new(r#"\bname\s*=\s*["']([\w-]+)["']"#).unwrap();
-    for item in walkdir::WalkDir::new(".")
-        .max_depth(10)
-        .into_iter()
-        .filter_entry(|e| {
-            let n = e.file_name().to_string_lossy();
-            e.depth() == 0
-                || (!n.starts_with('.')
-                    && !matches!(
-                        &*n,
-                        "venv" | "build" | "target" | "node_modules" | "dist" | "__pycache__"
-                    ))
-        })
-        .take(5000)
-        .flatten()
-    {
-        let p = item.path();
-        if !item.file_type().is_file()
-            || p.extension().is_none_or(|e| e != "py")
-            || !item.metadata().is_ok_and(|m| m.len() < 512000)
-        {
-            continue;
-        }
-        let Ok(src) = fs::read_to_string(p) else {
-            continue;
-        };
-        let module = p
-            .strip_prefix(".")
-            .unwrap_or(p)
-            .with_extension("")
-            .to_string_lossy()
-            .replace(['/', '\\'], ".");
-        for cap in assignment.captures_iter(&src) {
-            let id = if cap[0].contains(".compile") {
-                "langgraph"
-            } else if src.contains("google.adk") {
-                "google-adk"
-            } else if src.contains("from agents") || src.contains("import agents") {
-                "openai-agents"
-            } else {
-                continue;
-            };
-            let body = src[cap.get(0).unwrap().end()..]
-                .split(')')
-                .next()
-                .unwrap_or("");
-            let label = name
-                .captures(body)
-                .map(|c| c[1].to_owned())
-                .unwrap_or_else(|| cap[1].to_owned());
-            candidates.push((id.into(), label, format!("{module}:{}", &cap[1])));
-        }
-    }
-    candidates.sort();
-    candidates
-}
-fn select(args: &InitArgs) -> Result<(String, String, String), String> {
+type Selection = (String, String, String);
+fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection>, String> {
     if let Some(id) = &args.framework {
-        if id == "http" && !args.starter && args.entry.is_none() {
-            return Err("Supply --entry with a literal loopback URL for your service".into());
-        }
         if args.starter || args.entry.is_some() {
             let entry = args
                 .entry
                 .clone()
                 .unwrap_or_else(|| catalog(id).unwrap().entry.into());
-            return Ok((
+            return Ok(Some((
                 id.clone(),
                 args.agent.clone().unwrap_or_else(|| {
                     if args.starter {
@@ -105,21 +50,37 @@ fn select(args: &InitArgs) -> Result<(String, String, String), String> {
                     }
                 }),
                 entry,
-            ));
+            )));
         }
     }
-    let mut found = detect();
-    found.retain(|(id, name, _)| {
-        args.framework.as_ref().is_none_or(|v| id == v)
-            && args.agent.as_ref().is_none_or(|v| v == name)
+    let mut scan = scan::inspect(&args.dir)?;
+    scan.candidates.retain(|c| {
+        args.framework.as_ref().is_none_or(|v| &c.framework == v)
+            && args.agent.as_ref().is_none_or(|v| v == &c.name)
+            && args.entry.as_ref().is_none_or(|v| v == &c.entry)
     });
-    if found.len() == 1 {
-        return Ok(found.remove(0));
+    let report = scan.describe();
+    if args.list && (verbose || !json) {
+        eprintln!("{report}");
     }
-    if !found.is_empty() && io::stdin().is_terminal() {
-        for (i, (id, name, entry)) in found.iter().enumerate() {
-            eprintln!("{}  {name}  {id}  {entry}", i + 1)
+    if args.list {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string(&scan).map_err(|e| e.to_string())?
+            );
         }
+        return Ok(None);
+    }
+    let mut found = scan.candidates;
+    if found.len() == 1 && !scan.incomplete {
+        if verbose {
+            eprintln!("{report}");
+        }
+        return Ok(Some(found.remove(0).into()));
+    }
+    if !found.is_empty() && io::stdin().is_terminal() && !args.yes && !json {
+        eprintln!("{report}");
         eprintln!("Select an agent by number");
         let mut answer = String::new();
         io::stdin()
@@ -127,17 +88,36 @@ fn select(args: &InitArgs) -> Result<(String, String, String), String> {
             .map_err(|e| e.to_string())?;
         if let Ok(n) = answer.trim().parse::<usize>() {
             if n > 0 && n <= found.len() {
-                return Ok(found.remove(n - 1));
+                return Ok(Some(found.remove(n - 1).into()));
             }
         }
     }
-    Err(format!(
-        "Select --framework and --entry module:variable. Candidates {found:?}"
-    ))
+    if found.is_empty()
+        && args.framework.is_none()
+        && args.agent.is_none()
+        && args.entry.is_none()
+        && scan.has_suite
+    {
+        return Err(format!("{report}\nThis looks like an existing fixture suite. From the suite directory, run agc test cases.yaml for a mock run. To connect a live agent, use --dir with its application directory."));
+    }
+    let hint=match args.framework.as_deref(){
+        Some("http")=>"Supply --entry with your service's literal loopback URL, e.g. http://127.0.0.1:8000/agent.",
+        _=>"Specify --framework and --entry (e.g. agent:root_agent for root_agent in agent.py), or use --framework http --entry with a literal loopback URL."
+    };
+    Err(format!("{report}\n{hint}"))
 }
 
-pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
-    let (id, name, entry) = select(&args)?;
+pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
+    let root = &args.dir;
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Err(format!(
+            "Expected an existing directory without a final symlink: {}",
+            root.display()
+        ));
+    }
+    let Some((id, name, entry)) = select(&args, json, verbose)? else {
+        return Ok(());
+    };
     let f = catalog(&id)?;
     validate_entry(&id, &entry)?;
     if !valid_id(&name) {
@@ -189,10 +169,11 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
     let mut new = Vec::new();
     let mut conflicts = Vec::new();
     for (p, data) in &files {
-        checked(p)?;
-        if !p.try_exists().map_err(|e| e.to_string())? {
+        checked_under(root, p)?;
+        let dest = root.join(p);
+        if !dest.try_exists().map_err(|e| e.to_string())? {
             new.push(p)
-        } else if !p.is_file() || fs::read(p).map_err(|e| e.to_string())? != data.as_bytes() {
+        } else if !dest.is_file() || fs::read(dest).map_err(|e| e.to_string())? != data.as_bytes() {
             conflicts.push(p)
         }
     }
@@ -205,14 +186,14 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
     ];
     for d in dirs {
         let p = Path::new(d);
-        checked(p)?;
-        if p.exists() && !p.is_dir() {
+        checked_under(root, p)?;
+        if root.join(p).exists() && !root.join(p).is_dir() {
             return Err(format!("{d} must be a directory"));
         }
     }
     if args.starter
         && !new.is_empty()
-        && fs::read_dir(".")
+        && fs::read_dir(root)
             .map_err(|e| e.to_string())?
             .next()
             .is_some()
@@ -225,7 +206,7 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
  (_,true)=>"Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
  _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
  };
-    let summary = serde_json::json!({"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
+    let summary = serde_json::json!({"directory":root,"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
     if !json || !args.yes && !args.dry_run {
         eprintln!("{}", serde_json::to_string_pretty(&summary).unwrap())
     }
@@ -234,7 +215,7 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
             "Existing files differ {conflicts:?}. Preview with --dry-run"
         ));
     }
-    if !args.dry_run && (!new.is_empty() || dirs.iter().any(|d| !Path::new(d).exists())) {
+    if !args.dry_run && (!new.is_empty() || dirs.iter().any(|d| !root.join(d).exists())) {
         if !args.yes {
             confirm("Create missing integration files?")?
         }
@@ -242,14 +223,14 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
         let mut made = Vec::new();
         let result = (|| -> io::Result<()> {
             for d in dirs {
-                if !Path::new(d).exists() {
-                    fs::create_dir(d)?;
+                if !root.join(d).exists() {
+                    fs::create_dir(root.join(d))?;
                     made.push(d)
                 }
             }
             for p in new {
-                checked(p).map_err(io::Error::other)?;
-                let mut file = fs::File::create_new(p)?;
+                checked_under(root, p).map_err(io::Error::other)?;
+                let mut file = fs::File::create_new(root.join(p))?;
                 created.push(p);
                 file.write_all(files[p].as_bytes())?;
             }
@@ -257,10 +238,10 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
         })();
         if let Err(e) = result {
             for p in created {
-                let _ = fs::remove_file(p);
+                let _ = fs::remove_file(root.join(p));
             }
             for d in made.into_iter().rev() {
-                let _ = fs::remove_dir(d);
+                let _ = fs::remove_dir(root.join(d));
             }
             return Err(e.to_string());
         }
