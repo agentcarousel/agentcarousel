@@ -4,14 +4,22 @@ Run your agent on the same examples several times. AgentCarousel records each ac
 
 [Install the CLI from source](getting-started.md#install-agentcarousel). For the Python starters on macOS or Linux, check that `python --version` reports Python 3.12. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md#try-the-calendar-example) exercises a real model.
 
-## Find an existing agent
+## Find an existing agent or skill
 
 Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
-The list shows selectable Python agent entries with source locations. Add --verbose to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both --framework and --entry. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
+The list shows Python agent entries and standalone skills with their source locations. Add --verbose to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both --framework and --entry. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
 
 For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
 
 Static detection can miss dynamically constructed agents. Scans skip hidden directories, common build and dependency directories, and symlinks. If a scan reaches a limit or skips unreadable source, narrow the directory or specify the framework and entry. If you already have a fixture suite, you can run `agc test cases.yaml` from its directory without initializing an agent.
+
+### Test a standalone skill
+
+Run `agc init` in a folder containing `SKILL.md`. If the project contains several agents or skills, choose one by number or use `agc init --skill parcel-review` to select a skill by name. Press Enter to leave a menu without running anything.
+
+AgentCarousel looks for `cases.yaml` or `cases.yml` beside the instructions, in `fixtures/`, or in `fixtures/<skill-name>/`. Choose validation to check the cases. When `mocks/responses.json` is present, you can also replay the recorded answers for five rotations. Replay checks scoring with fixed answers. It does not execute the skill instructions or call a model.
+
+Use `--dry-run` to preview commands. Skill discovery creates no integration files. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
 
 ## Try a starter
 

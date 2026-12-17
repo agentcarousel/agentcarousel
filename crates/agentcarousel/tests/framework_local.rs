@@ -203,3 +203,76 @@ fn python_inspection_binds_runtime_dependencies_adapter_and_target_without_execu
         fs::write(path, original).unwrap();
     }
 }
+
+#[test]
+fn parcel_desk_discovery_keeps_the_skill_separate_from_the_graph() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let skill = p.join("parcel-review");
+    fs::create_dir_all(skill.join("fixtures/parcel-review")).unwrap();
+    fs::create_dir(skill.join("mocks")).unwrap();
+    fs::create_dir(p.join("agent")).unwrap();
+    fs::write(
+        p.join("agent/agent.py"),
+        "from langgraph.graph import StateGraph\ngraph = builder.compile()\n",
+    )
+    .unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: parcel-review\n---\nInstructions",
+    )
+    .unwrap();
+    for file in [
+        "fixtures/parcel-review/cases.yaml",
+        "fixtures/parcel-review/prompt.md",
+        "mocks/responses.json",
+    ] {
+        fs::write(skill.join(file), "").unwrap();
+    }
+    let list = ok(p, &["init", "--list"]);
+    assert_eq!(list["candidates"][0]["entry"], "agent.agent:graph");
+    assert_eq!(list["skills"][0]["name"], "parcel-review");
+    assert_eq!(
+        list["skills"][0]["suites"][0],
+        "parcel-review/fixtures/parcel-review/cases.yaml"
+    );
+    assert_eq!(list["has_suite"], true);
+    reject(p, &["init", "--yes"], "--skill");
+    assert_eq!(
+        ok(p, &["init", "--skill", "parcel-review", "--dry-run"])["skill"],
+        list["skills"][0]
+    );
+    assert_eq!(
+        ok(p, &["init", "--agent", "graph", "--dry-run"])["entry"],
+        "agent.agent:graph"
+    );
+    let direct = ok(&skill, &["init"]);
+    assert_eq!(direct["skill"]["instructions"], "SKILL.md");
+    assert_eq!(
+        direct["skill"]["prompt"],
+        "fixtures/parcel-review/prompt.md"
+    );
+    assert_eq!(direct["skill"]["mocks"], "mocks/responses.json");
+    assert!(!p.join(".agc").exists() && !skill.join(".agc").exists());
+}
+
+#[test]
+fn standalone_skills_are_scoped_and_missing_metadata_is_reported() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    fs::create_dir_all(p.join("one/fixtures")).unwrap();
+    fs::create_dir(p.join("two")).unwrap();
+    fs::write(p.join("one/SKILL.md"), "---\nname: 'review'\n---\n").unwrap();
+    fs::write(p.join("one/fixtures/cases.yml"), "").unwrap();
+    fs::write(p.join("two/SKILL.md"), "---\nname: [\n---").unwrap();
+    let list = ok(p, &["init", "--list", "--json"]);
+    assert_eq!(list["skills"].as_array().unwrap().len(), 2);
+    assert_eq!(list["skills"][0]["name"], "review");
+    assert_eq!(list["skills"][0]["suites"][0], "one/fixtures/cases.yml");
+    let second = ok(p, &["init", "--skill", "two", "--yes"]);
+    assert!(second["skill"]["warning"].is_string());
+    assert_eq!(second["skill"]["suites"], serde_json::json!([]));
+    reject(p, &["init", "--skill", "missing"], "No standalone skill");
+    fs::remove_file(p.join("one/SKILL.md")).unwrap();
+    reject(&p.join("one"), &["init", "--dry-run"], "fixtures/cases.yml");
+}

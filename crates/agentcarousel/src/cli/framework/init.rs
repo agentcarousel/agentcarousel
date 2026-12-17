@@ -5,9 +5,12 @@ pub struct InitArgs {
     /// Scan and initialize this project directory.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
-    /// List agent entries without writing files. Add --verbose for project clues.
+    /// List agents and standalone skills without writing files. Add --verbose for project clues.
     #[arg(long, conflicts_with_all=["starter","entry"])]
     list: bool,
+    /// Select a standalone skill by name.
+    #[arg(long, conflicts_with_all=["framework","agent","entry","starter"])]
+    skill: Option<String>,
     /// Select a built-in integration.
     #[arg(long,value_parser=["google-adk","openai-agents","langgraph","http"])]
     framework: Option<String>,
@@ -55,9 +58,16 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
     }
     let mut scan = scan::inspect(&args.dir, verbose)?;
     scan.candidates.retain(|c| {
-        args.framework.as_ref().is_none_or(|v| &c.framework == v)
+        args.skill.is_none()
+            && args.framework.as_ref().is_none_or(|v| &c.framework == v)
             && args.agent.as_ref().is_none_or(|v| v == &c.name)
             && args.entry.as_ref().is_none_or(|v| v == &c.entry)
+    });
+    scan.skills.retain(|s| {
+        args.framework.is_none()
+            && args.agent.is_none()
+            && args.entry.is_none()
+            && args.skill.as_ref().is_none_or(|v| v == &s.name)
     });
     let report = scan.describe();
     if args.list && !json {
@@ -72,33 +82,38 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         }
         return Ok(None);
     }
-    let mut found = scan.candidates;
-    if found.len() == 1 && !scan.incomplete {
-        if verbose {
-            eprintln!("{report}");
-        }
-        return Ok(Some(found.remove(0).into()));
-    }
-    if !found.is_empty() && io::stdin().is_terminal() && !args.yes && !json {
-        eprintln!("{report}");
-        eprintln!("Select an agent by number");
-        let mut answer = String::new();
-        io::stdin()
-            .read_line(&mut answer)
-            .map_err(|e| e.to_string())?;
-        if let Ok(n) = answer.trim().parse::<usize>() {
-            if n > 0 && n <= found.len() {
-                return Ok(Some(found.remove(n - 1).into()));
+    let count = scan.candidates.len() + scan.skills.len();
+    if count > 0 {
+        let index = if count == 1 && !scan.incomplete {
+            if verbose && !json {
+                eprintln!("{report}");
             }
+            0
+        } else if io::stdin().is_terminal() && !args.yes && !json {
+            eprintln!("{report}");
+            let Some(index) = choose("Select a target", count)? else {
+                return Ok(None);
+            };
+            index
+        } else {
+            return Err(format!(
+                "{report}\nNarrow --dir or select --agent or --skill by name."
+            ));
+        };
+        if index < scan.candidates.len() {
+            return Ok(Some(scan.candidates.remove(index).into()));
         }
+        show_skill(args, &scan.skills[index - scan.candidates.len()], json)?;
+        return Ok(None);
     }
-    if found.is_empty()
-        && args.framework.is_none()
-        && args.agent.is_none()
-        && args.entry.is_none()
-        && scan.has_suite
-    {
-        return Err(format!("{report}\nThis looks like an existing fixture suite. From the suite directory, run agc test cases.yaml for a mock run. To connect a live agent, use --dir with its application directory."));
+    if let Some(name) = &args.skill {
+        return Err(format!(
+            "No standalone skill named {name}. Run agc init --list."
+        ));
+    }
+    if args.framework.is_none() && args.agent.is_none() && args.entry.is_none() && scan.has_suite {
+        let path = command_path(&args.dir.join(&scan.suites[0]))?;
+        return Err(format!("{report}\nThis looks like an existing fixture suite. Run agc validate {path}. To connect a live agent, use --dir with its application directory."));
     }
     let hint=match args.framework.as_deref(){
         Some("http")=>"Supply --entry with your service's literal loopback URL, e.g. http://127.0.0.1:8000/agent.",
@@ -263,6 +278,118 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     }
     if json {
         println!("{summary}")
+    }
+    Ok(())
+}
+
+fn choose(label: &str, count: usize) -> Result<Option<usize>, String> {
+    loop {
+        eprint!("\n{label} [1–{count}, Enter to finish] ");
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(|e| e.to_string())?;
+        match answer.trim() {
+            "" | "q" => return Ok(None),
+            s => {
+                if let Ok(n) = s.parse::<usize>() {
+                    if (1..=count).contains(&n) {
+                        return Ok(Some(n - 1));
+                    }
+                }
+            }
+        }
+        eprintln!("Choose a number from 1 to {count}.");
+    }
+}
+
+fn command_path(path: &Path) -> Result<String, String> {
+    let s = path
+        .to_str()
+        .filter(|s| !s.contains(char::is_control))
+        .ok_or("Cannot display this path safely")?;
+    shlex::try_quote(s)
+        .map(|s| s.into_owned())
+        .map_err(|e| e.to_string())
+}
+
+fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), String> {
+    let dir = args.dir.join(skill.directory());
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"directory":args.dir,"skill":skill,"create":[],"dry_run":args.dry_run})
+        );
+        return Ok(());
+    }
+    eprintln!("\nStandalone skill  ·  {}\n", skill.name);
+    eprintln!("  Directory      {}", command_path(&dir)?);
+    eprintln!("  Instructions   SKILL.md");
+    if let Some(warning) = &skill.warning {
+        eprintln!("  {warning}");
+    }
+    let local = |p: &Path| Path::new(".").join(p.strip_prefix(skill.directory()).unwrap());
+    if let Some(p) = &skill.prompt {
+        eprintln!("  Prompt         {}", command_path(&local(p))?);
+    }
+    if let Some(p) = &skill.mocks {
+        eprintln!("  Recordings     {}", command_path(&local(p))?);
+    }
+    eprintln!("\nNo integration files needed.");
+    if skill.suites.is_empty() {
+        eprintln!(
+            "Add cases.yaml beside SKILL.md or in fixtures/{}/ to test this skill.",
+            skill.name
+        );
+        return Ok(());
+    }
+    let interactive = !args.dry_run && !args.yes && io::stdin().is_terminal();
+    let mut actions = Vec::new();
+    eprintln!("\nRun from the skill directory");
+    if dir != Path::new(".") {
+        eprintln!("  cd -- {}", command_path(&dir)?);
+    }
+    for suite in &skill.suites {
+        let path = local(suite);
+        let path = path.to_str().unwrap();
+        let mut add = |label: &str, argv: Vec<&str>| -> Result<(), String> {
+            eprintln!(
+                "\n  {}  {label}\n     agc {}",
+                actions.len() + 1,
+                shlex::try_join(argv.iter().copied()).map_err(|e| e.to_string())?
+            );
+            actions.push(argv.into_iter().map(String::from).collect::<Vec<_>>());
+            Ok(())
+        };
+        add("Validate cases", vec!["validate", path])?;
+        if skill.mocks.is_some() {
+            add(
+                "Replay recorded answers offline (5 rotations)",
+                vec![
+                    "eval",
+                    path,
+                    "--execution-mode",
+                    "mock",
+                    "--mock-dir",
+                    "mocks",
+                    "--runs",
+                    "5",
+                ],
+            )?;
+        }
+    }
+    if interactive {
+        if let Some(i) = choose("Run an action", actions.len())? {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let status = std::process::Command::new(exe)
+                .args(&actions[i])
+                .current_dir(dir)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("Skill action failed ({status})"));
+            }
+        }
     }
     Ok(())
 }
