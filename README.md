@@ -1,72 +1,48 @@
 # AgentCarousel
 
-Test your AI agent with the same real-world tasks again and again. See what changed when you update a prompt, model, or agent.
-
-AgentCarousel is a command line tool. You write conversations your agent should handle, run them as tests, and compare later results with a baseline. Repeating the same set of tasks is called **carouseling**.
-
-[![CI](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml/badge.svg?branch=main)](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml)
-[![Release](https://img.shields.io/github/v/release/agentcarousel/agentcarousel)](https://github.com/agentcarousel/agentcarousel/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Install with Homebrew](https://img.shields.io/badge/Homebrew-install-FBB040?logo=homebrew&logoColor=white)](docs/getting-started.md#install-another-way)
-[![Install with Cargo](https://img.shields.io/badge/Cargo-install-CE422B?logo=rust&logoColor=white)](docs/getting-started.md#install-another-way)
+AgentCarousel tests your AI agent. Give it a question and the answer you expect. Run the test again after you change your code, prompt or model to see what broke.
 
 ## Try it in two minutes
 
-[Listen to the simulated Scribe visit](https://agentcarousel.com/scribe-demo).
-The clinician says **trazodone**. One note says **trasodone**. Run a Python
-adapter that returns the published excerpt and see which check catches it.
-You need Python 3 and Git. No model or API key is required.
+Meet Pizza Bot. Each pizza has **8 slices**. If you need **9 slices**, will the bot order a second pizza?
 
-On macOS or Linux, download and review the installer, then run these commands.
+You’ll test a tiny Python program that does the math. You don’t need an AI account, an API key or a model.
+
+### 1. Install AgentCarousel
+
+On a Mac or Linux computer with Git and Python 3, open Terminal and paste these lines. `agc` is short for AgentCarousel.
 
 ```sh
-curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/download/v0.15.1/install.sh -o install-agc.sh
-AGENTCAROUSEL_VERSION=v0.15.1 AGENTCAROUSEL_INSTALL_DIR="$HOME/.local/bin" sh install-agc.sh
+curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 agc --version
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-agc eval examples/scribe --execution-mode live --agent-cmd "python3 examples/scribe/adapter.py failing"
 ```
 
-Expect one failure and exit 1. Change `failing` to `passing` to see all four
-checks pass. Live mode starts the adapter. This adapter reads saved text.
-[Get started](docs/getting-started.md) to compare the runs, connect your
-agent and verify evidence, or [try local inference](docs/scribe-local.md).
+See a version number? You’re ready. [Windows and other install options](docs/getting-started.md#install-another-way)
 
-For fixture development, replay mocks directly without starting Python.
+### 2. Test Pizza Bot
+
+Paste these lines into the same terminal.
 
 ```sh
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/examples/pizza
+agc eval . --execution-mode live --agent-cmd "python3 bot.py"
 ```
 
-## How it works
+Look for **2 / 2 passed**. AgentCarousel asked the bot two questions and checked both answers.
 
-1. **Write a case:** show your agent a message and say what a good answer should do.
-2. **Run your cases:** use saved answers for a quick check, or connect a live model or your own agent.
-3. **Compare runs:** save one run as a baseline and check later runs for changes.
-4. **Share the record:** export the results so another person can verify the files offline.
-
-Start with simple checks like “contains this phrase” or “matches this answer.” Add a judge model when a task needs human-like judgment, such as checking tone.
-
-## Next steps
-
-| I want to… | Start here |
+| Slices needed | Expected answer |
 |---|---|
-| Run, inspect, and compare tests | [Getting started](docs/getting-started.md) |
-| Write test cases | [Fixture format](docs/fixture-format.md) |
-| Connect my own agent | [Agent adapter](docs/agent-adapter.md) |
-| Share results from several runs | [Carousel evidence](docs/carousel.md) |
-| Find a command or option | [CLI reference](docs/reference.md) |
-| Understand scores and evidence | [Concepts](docs/concepts.md) |
-| Connect results to a framework | [Compliance guide](docs/reference.md#agc-compliance) |
+| 8 | Order 1 pizza. |
+| 9 | Order 2 pizzas. |
 
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
+**[Now break the bot with one edit and watch the test catch it.](docs/getting-started.md#break-the-bot)**
 
-## Install another way
+## Test your own agent
 
-- **macOS or Linux:** `brew install agentcarousel/agentcarousel/agentcarousel`
-- **From source:** install Rust 1.95 or newer, then run `cargo install --locked agentcarousel`.
-- **Windows:** download the zip from [Releases](https://github.com/agentcarousel/agentcarousel/releases/latest), unzip it, and add the folder containing `agc.exe` to PATH.
+Replace Pizza Bot with your app and write questions your users actually ask. Running the same tasks several times helps you spot answers that change between runs. We call this **carouseling**.
 
-More setup details are in [Getting started](docs/getting-started.md#install-another-way).
+[Connect your agent](docs/agent-adapter.md) · [Write tests](docs/fixture-format.md) · [Compare runs](docs/reference.md#agc-compare) · [Share evidence](docs/carousel.md) · [CLI reference](docs/reference.md)
+
+[Releases](https://github.com/agentcarousel/agentcarousel/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

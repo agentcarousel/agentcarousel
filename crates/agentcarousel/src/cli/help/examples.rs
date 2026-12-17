@@ -3,8 +3,8 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
     match path {
         "agc" => [
             (
-                "Run a saved note after cd examples/scribe",
-                r#"eval . --execution-mode live --agent-cmd "python3 adapter.py passing""#,
+                "Test the pizza bot after cd examples/pizza",
+                r#"eval . --execution-mode live --agent-cmd "python3 bot.py""#,
             ),
             ("Run offline with recorded responses", "test fixtures/"),
             (
@@ -29,8 +29,8 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
                 "fixtures/ -x live -n 5",
             ),
             (
-                "Run a saved note after cd examples/scribe",
-                r#". --execution-mode live --agent-cmd "python3 adapter.py passing""#,
+                "Test the pizza bot after cd examples/pizza",
+                r#". --execution-mode live --agent-cmd "python3 bot.py""#,
             ),
         ],
         "agc batch" => [

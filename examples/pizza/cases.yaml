@@ -1,0 +1,22 @@
+schema_version: 1
+skill_or_agent: pizza
+cases:
+  - id: pizza/eight-slices
+    input:
+      messages:
+        - role: user
+          content: We need 8 slices. How many pizzas should we order?
+    expected:
+      output:
+        - kind: equals
+          value: Order 1 pizza.
+
+  - id: pizza/nine-slices
+    input:
+      messages:
+        - role: user
+          content: We need 9 slices. How many pizzas should we order?
+    expected:
+      output:
+        - kind: equals
+          value: Order 2 pizzas.
