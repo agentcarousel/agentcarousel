@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.agc/adapters/
+.agc/project.toml
+.agc/.gitignore
+.agc/drafts/
