@@ -7,7 +7,7 @@ Run your agent on the same examples several times. AgentCarousel records each ac
 ## Find an existing agent
 
 Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
-The list shows Python entries with source locations and separate clues such as prompts, fixture suites, manifests and possible HTTP services. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
+The list shows selectable Python agent entries with source locations. Add --verbose to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both --framework and --entry. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
 
 For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
 

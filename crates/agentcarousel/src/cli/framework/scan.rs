@@ -20,6 +20,7 @@ impl From<Candidate> for (String, String, String) {
 #[derive(Default, Serialize)]
 pub(super) struct Scan {
     pub candidates: Vec<Candidate>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     clues: BTreeMap<PathBuf, &'static str>,
     pub incomplete: bool,
     pub has_suite: bool,
@@ -50,18 +51,80 @@ impl Scan {
             lines.push(format!("  {} — {kind}", path.display()));
         }
         if self.clues.len() > 20 {
-            lines.push("More files found. Use --list --json for all paths.".into());
+            lines.push("More files found. Use --list --verbose --json for all paths.".into());
         }
         lines.join("\n")
     }
 }
 
-pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
+// Keep byte offsets for source locations and the original name argument.
+// Quoted examples can themselves contain complete imports and assignments.
+fn python_code(source: &str) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            quote @ (b'"' | b'\'') => {
+                let width = if bytes[i..].starts_with(&[quote; 3]) {
+                    3
+                } else {
+                    1
+                };
+                let delimiter = &[quote; 3][..width];
+                i += width;
+                while i < bytes.len() {
+                    if bytes[i..].starts_with(delimiter) {
+                        i += width;
+                        break;
+                    }
+                    if width == 1 && bytes[i] == b'\n' {
+                        break;
+                    }
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+        for byte in &mut bytes[start..i] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("masking whole literals preserves UTF-8")
+}
+
+fn test_module(path: &Path) -> bool {
+    let file = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    file.starts_with("test_")
+        || file.ends_with("_test.py")
+        || file == "tests.py"
+        || path
+            .iter()
+            .any(|part| matches!(part.to_str(), Some("tests" | "test" | "__tests__")))
+}
+
+pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
     let mut scan = Scan::default();
     let assignment=Regex::new(r"(?m)^([a-zA-Z_]\w*)[ \t]*(?::[^=\n]+)?=\s*(?:[^\n#]*?\.compile\s*\(|([\w.]+)(?:\[[^\]\n]+\])?\s*\()").unwrap();
     let import=Regex::new(r"(?m)^(?:from[ \t]+(google\.adk(?:\.\w+)*|agents(?:\.\w+)*|langgraph(?:\.\w+)*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+(agents|google\.adk(?:\.\w+)*|langgraph(?:\.\w+)*)\b(?:[ \t]+as[ \t]+(\w+))?)").unwrap();
     let name = Regex::new(r#"\bname\s*=\s*["']([\w-]+)["']"#).unwrap();
-    let service=Regex::new(r"FastAPI\(|Flask\(|@[\w.]+\.post\(|\.listen\(|\.post\(|http\.ListenAndServe|axum::|HTTPServer\(|createServer\(").unwrap();
+    let service=Regex::new(r"FastAPI\(|Flask\(|@[\w.]+\.post\(|\.listen\(|http\.ListenAndServe|axum::serve\(|HTTPServer\(|createServer\(").unwrap();
     let mut budget = 32 * 1024 * 1024;
     let walk = walkdir::WalkDir::new(root)
         .follow_root_links(false)
@@ -110,6 +173,12 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
         if path == Path::new("cases.yaml") {
             scan.has_suite = true;
         }
+        if test_module(path) {
+            if verbose && path.extension().is_some_and(|ext| ext == "py") {
+                scan.clues.insert(path.into(), "Test module skipped");
+            }
+            continue;
+        }
         let file = item.file_name().to_string_lossy();
         let clue = match &*file {
             "cases.yaml" | "cases.yml" => Some(
@@ -129,7 +198,7 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
             | "server.ts" | "main.rs" | "main.go" => Some("Possible application entry file"),
             _ => None,
         };
-        if let Some(kind) = clue {
+        if let Some(kind) = clue.filter(|_| verbose) {
             scan.clues.insert(path.into(), kind);
         }
         let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("");
@@ -149,7 +218,7 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
             scan.incomplete = true;
             continue;
         };
-        if service.is_match(&src) {
+        if verbose && service.is_match(&src) {
             scan.clues.insert(
                 path.into(),
                 "Possible HTTP service. Confirm the protocol and local URL.",
@@ -158,9 +227,10 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
         if ext != "py" {
             continue;
         }
+        let code = python_code(&src);
         let mut constructors = BTreeMap::new();
         let mut graph = false;
-        for cap in import.captures_iter(&src) {
+        for cap in import.captures_iter(&code) {
             let package = cap.get(1).or(cap.get(3)).unwrap().as_str();
             let framework = if package.starts_with("google.") {
                 "google-adk"
@@ -170,7 +240,9 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
             } else {
                 "openai-agents"
             };
-            scan.clues.insert(path.into(), framework);
+            if verbose {
+                scan.clues.insert(path.into(), framework);
+            }
             if let Some(names) = cap.get(2) {
                 for spec in names.as_str().trim_matches(['(', ')']).split(',') {
                     let mut parts = spec.split_whitespace();
@@ -197,7 +269,7 @@ pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
         let module = module.strip_suffix(".__init__").unwrap_or(&module);
         let mut previous = 0;
         let mut line = 1;
-        for cap in assignment.captures_iter(&src) {
+        for cap in assignment.captures_iter(&code) {
             let call = cap.get(2).map_or("", |m| m.as_str());
             let framework = if graph && call.is_empty() {
                 "langgraph"
