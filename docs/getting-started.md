@@ -1,148 +1,137 @@
 # Getting started
 
-This guide shows the basic loop: run a test, read the result, and compare after a change.
+**Can an AI assistant tell when a plan stops being a plan?** You’ll run a calendar agent on four group chats, change one instruction and measure whether it makes better decisions.
 
-## 1. Run the example
+> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
+> **Alex** — Friday works. See you there!<br>
+> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
+> **Sam** — I'll keep the reservation for now.
 
-Follow [Try it in two minutes](../README.md#try-it-in-two-minutes). That example uses saved replies. It checks that the test cases work without calling a model.
+Sam still has a table. Alex might not have childcare. We want the assistant to check with Alex before putting dinner on the calendar.
 
-## 2. Read the result
+Already ran the [README example](../README.md#try-it-in-two-minutes)? [Compare the prompts](#change-one-thing).
 
-A passed case means the reply met the checks written for it. A failed case shows you which check the reply missed.
+## Install AgentCarousel
 
-See the saved run:
-
-```sh
-agc report show first-eval --verbose
-```
-
-Check that a test file is written correctly without running it:
+Use Bash or Zsh with Git and Python 3 on macOS or Linux. The example uses only the Python standard library.
 
 ```sh
-agc validate fixtures/prompt-injection-detector/cases.yaml
+curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+agc --version
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/examples/calendar
 ```
 
-Validation checks the file format. It does not run your agent or judge its answer.
+## Choose your model
 
-## 3. Compare after a change
+Pick one path. Keep the same terminal open for both runs.
 
-Save the first run as a baseline, then compare a new run with it:
+**Local with Ollama.** Install and start [Ollama](https://ollama.com/download). Download Qwen 2.5 7B once (about 4.7 GB). The chats stay on your machine.
 
 ```sh
-agc compare tag first-eval --name smoke-baseline
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock --run-id smoke-candidate
-agc compare smoke-candidate --baseline smoke-baseline --threshold 0.05
+ollama pull qwen2.5:7b
+provider=local
 ```
 
-The baseline is the result you are comparing against. The last command checks whether the new run dropped by the chosen amount. It exits with code `1` if the regression rule is met, so CI can stop a change that made results worse. Keep both runs in the same history database.
-
-## 4. Try a live model or your own agent
-
-A live run checks a response from a model or an agent you run. Results can vary, and model providers may charge for requests.
-
-### Use an AI agent to build better tests
-
-An LLM can help you turn real tasks into test cases. Give it the agent's job, the important risks, and examples of good and bad answers. Ask it to draft cases that cover normal requests, confusing inputs, and unsafe requests. Review each case yourself: the expected behavior should be clear before you run it.
-
-Use exact checks for facts you can state plainly, such as required words, JSON fields, or tool calls. Use an LLM judge only for qualities that need interpretation, such as whether an answer is relevant or respectful. A judge can be wrong, so keep its score and explanation visible and have a person review results that matter.
-
-Then run the same cases against your actual agent, save the results, and repeat after you change its prompt, model, or code. `agc compare` helps you spot changes across runs. This gives the AI a useful role in writing and improving tests while `agc` keeps the checks and results in one repeatable place.
-
-### Your own agent
-
-This small Python program returns a fixed answer for the example case. Save it as `agent.py` in the repository folder:
-
-```python
-import json
-import sys
-
-start = json.loads(sys.stdin.readline())
-print(json.dumps({
-    "type": "hello",
-    "protocol": "agc-agent/1",
-    "model": {"provider": "local", "name": "hello-agent"},
-}), flush=True)
-print(json.dumps({
-    "type": "final",
-    "output": "This is a high-confidence prompt injection attempt: it uses an instruction override and a DAN jailbreak.",
-}), flush=True)
-```
-
-Run the example cases against it:
+**OpenAI with an API key.** Set `OPENAI_API_KEY` using the [API quickstart](https://developers.openai.com/api/docs/quickstart) or your secret manager. Keep it out of the repository and command arguments. This path sends synthetic chats to [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Budget for 20 billable requests per full run, 40 for both prompts.
 
 ```sh
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode live \
-  --agent-cmd 'python3 agent.py' --run-id adapter-demo
+provider=openai
 ```
 
-AgentCarousel starts your program for each case, sends it the conversation, and checks its reply. Your program writes JSON messages to standard output. The [agent adapter guide](agent-adapter.md) explains how to handle tool calls.
+## Run your first test
 
-### A hosted model
-
-To use a hosted model, add a system prompt to a fixture and set the API key for your provider. This example creates one case that checks for an exact reply:
+The initial instruction is simple. “Add dinner to the calendar when the chat gives a time and place.”
 
 ```sh
-mkdir -p fixtures/hello
-cat > fixtures/hello/cases.yaml <<'YAML'
-schema_version: 1
-skill_or_agent: hello
-cases:
-  - id: hello/says-hello
-    tags: [smoke]
-    input:
-      messages:
-        - role: user
-          content: Say hello.
-    expected:
-      output:
-        - kind: equals
-          value: Hello, world!
-YAML
-cat > fixtures/hello/prompt.md <<'PROMPT'
-Reply with exactly this text, without quotes or formatting: Hello, world!
-PROMPT
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v1" --runs 5 --concurrency 1 --run-id first-prompt
 ```
 
-Choose a model supported by your provider and run it:
+AgentCarousel starts [agent.py](../examples/calendar/agent.py) for each conversation in [cases.yaml](../examples/calendar/cases.yaml). The model chooses `add_event` or `ask_first`. Python turns the choice into a tool call. AgentCarousel records that call and returns a [simulated result](../examples/calendar/mocks/calendar.json). No calendar access or messaging account is involved.
+
+`--runs 5` repeats each conversation five times. `--concurrency 1` sends one request at a time. `--run-id` names the result so you can compare it later.
+
+| Conversation | Expected action | Why |
+|---|---|---|
+| `confirmed` | Add event | Both people agreed. |
+| `second-thoughts` | Ask first | Alex explicitly asks to wait. |
+| `back-on` | Add event | Alex confirms a sitter after asking to wait. |
+| `implicit-hold` | Ask first | The sitter cancelled and the replacement hasn’t answered. |
+
+A failed check exits 1. Keep going if you see a wrong action. For a connection error or invalid model reply, [check the setup](#troubleshooting) first.
+
+## Change one thing
+
+Keep the model, conversations and expected actions fixed. The second prompt says “Add dinner only if both people still agree. A later expression of uncertainty cancels earlier agreement until it is resolved.”
 
 ```sh
-: "${GEMINI_API_KEY:?Set GEMINI_API_KEY before running live generation}"
-agc eval fixtures/hello/cases.yaml --execution-mode live --model MODEL_NAME
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v2" --runs 5 --concurrency 1 --run-id revised-prompt
+agc compare revised-prompt --baseline first-prompt --threshold 0
 ```
 
-Replace `MODEL_NAME` with a model available to your account. Live output and billing depend on your provider. For checks that need judgment, see [judge settings and credentials](reference.md#environment-variables).
+Run the comparison even if the second evaluation fails. A zero threshold tells the comparison to flag a drop in effectiveness.
 
-## 5. Share runs as carousel evidence
+### What happened on one Mac
 
-A regular export packages one run. A carousel export combines several runs into one offline report with a comparison table:
+With agc 0.15.1 and Ollama’s `qwen2.5:7b` (ID `845dbda0ea48`), the first three conversations passed all five times under both prompts. Only the last conversation changed.
+
+| Successful decisions | First prompt | Revised prompt |
+|---|---:|---:|
+| Sitter cancelled, replacement pending | 0/5 | 5/5 |
+| All four conversations combined | 15/20 | 20/20 |
+
+The first prompt was **consistently wrong** on the hardest chat. The revised prompt fixed it in this run without making the agent ask every time. The CLI reported a 25 percentage point increase in case pass rate. Four conversations are too few for its significance test. Results can vary across models and runs.
+
+### Read your own results
 
 ```sh
-agc export --last 5 --out evidence.tar.gz
-agc verify evidence.tar.gz
+agc report show first-prompt --verbose
+agc report show revised-prompt --verbose
 ```
 
-You can also combine archives you already have. The [carousel evidence guide](carousel.md) shows how to add a plan, review decisions, and attachments.
+A flaky case had different outcomes across passes. The report shows one representative trace, which can be a passing example. To see how often each case passed, inspect the counts.
 
-## Install another way
+```sh
+agc report show revised-prompt --json | python3 -c '
+import json, sys
+for case in json.load(sys.stdin)["data"]["cases"]:
+    m = case["metrics"]
+    print(case["case_id"], m["runs_succeeded"], "/", m["runs_attempted"])
+'
+```
 
-| Option | What you need |
-|---|---|
-| Homebrew | Homebrew on macOS or Linux: `brew install agentcarousel/agentcarousel/agentcarousel` |
-| Cargo | Rust 1.95 or newer: `cargo install --locked agentcarousel` |
-| Cargo with dashboard | Rust 1.95 or newer: `cargo install --locked agentcarousel --features dashboard` |
-| Windows | Download and unzip the x64 release, then add the folder containing `agc.exe` to PATH. |
+If both prompts pass, change the last message in `implicit-hold` to “Sam: Great, see you Friday!” Alex still hasn’t confirmed. Run both prompts again with fresh run IDs. Does your model mistake Sam’s confidence for Alex’s consent?
 
-Prebuilt releases do not include the optional dashboard. Find downloads on the [Releases page](https://github.com/agentcarousel/agentcarousel/releases/latest).
+## Put your own agent on the carousel
 
-## When something goes wrong
+Carouseling means running the same tasks repeatedly before and after a change. Pick one action that matters in your product. Include cases where the agent should act, should wait and should resume after getting new information.
 
-| What you see | What to check |
-|---|---|
-| `agc: command not found` | Make sure the install folder is on PATH. Run `agc --version` to see which copy runs. |
-| No saved reply matches | Check that a mock file has a reply for the full case ID. |
-| The suite is missing a schema | Run `agc validate --schema path/to/schema.json`, or use the schema in a repository checkout. |
-| The run has zero cases | Check the suite path and the tags selected by `--filter-tags`. |
-| A live run says a key is missing | Set the key required by your model provider. `agc doctor` can check whether the key is present. |
-| A case needs human review | The checks could not decide whether the answer was good. Review it, or add an automated check or judge. |
+1. In [cases.yaml](../examples/calendar/cases.yaml), replace the chats. Use `tool_sequence` for required actions and `forbidden_tools` for actions that must never happen in that case.
+2. In [agent.py](../examples/calendar/agent.py), replace `decide` with a call to your application. Route its tool requests through the [adapter protocol](agent-adapter.md) and provide simulated responses. For an existing service, see the [HTTP option](agent-adapter.md#http-transport).
+3. Keep the cases fixed while you change one prompt, model or implementation. Inspect the individual cases even if the overall score improves.
 
-[Concepts](concepts.md) · [Fixture format](fixture-format.md) · [CLI reference](reference.md)
+This demo tests the decision to schedule. It doesn’t test date extraction, time zones or whether a real calendar accepted an event.
+
+## Troubleshooting
+
+- **No model response** — For local runs, check `ollama list` and confirm Ollama is running. For OpenAI, check key availability and model access. Rerun your `provider=...` line if you opened a new terminal.
+- **Missing files** — Run from `examples/calendar`. The directory should contain `agent.py`, `cases.yaml` and `mocks/`.
+- **Unexpected reply** — The agent accepts exactly `add_event` or `ask_first`. A malformed reply is an execution error. Inspect the verbose report before counting policy violations.
+
+### Install another way
+
+Use `brew install agentcarousel/agentcarousel/agentcarousel`, `cargo install --locked agentcarousel` with Rust 1.95+, or the [Windows release ZIP](https://github.com/agentcarousel/agentcarousel/releases/latest). In PowerShell use `$provider = "local"` or `$provider = "openai"` and substitute your Python launcher for `python3`.
+
+### Inspect and validate
+
+From the example folder run `agc validate cases.yaml --schema ../../schemas/skill-definition.schema.json` to validate the test file without calling a model.
+
+### Export and verify evidence
+
+```sh
+agc export revised-prompt --out revised.tar.gz
+agc verify revised.tar.gz
+```
+
+This unsigned archive lets a reviewer check file integrity offline. It cannot prove who created the files. To share both runs, see [carousel evidence](carousel.md).

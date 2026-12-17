@@ -1,72 +1,69 @@
 # AgentCarousel
 
-Test your AI agent with the same real-world tasks again and again. See what changed when you update a prompt, model, or agent.
+**Does your AI agent make the right decision every time?** AgentCarousel runs the same conversations through your agent repeatedly, records which tools it calls, and shows what changed after a prompt or model update.
 
-AgentCarousel is a command line tool. You write conversations your agent should handle, run them as tests, and compare later results with a baseline. Repeating the same set of tasks is called **carouseling**.
+## Would you add this to the calendar?
 
-[![CI](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml/badge.svg?branch=main)](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml)
-[![Release](https://img.shields.io/github/v/release/agentcarousel/agentcarousel)](https://github.com/agentcarousel/agentcarousel/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Install with Homebrew](https://img.shields.io/badge/Homebrew-install-FBB040?logo=homebrew&logoColor=white)](docs/getting-started.md#install-another-way)
-[![Install with Cargo](https://img.shields.io/badge/Cargo-install-CE422B?logo=rust&logoColor=white)](docs/getting-started.md#install-another-way)
+Imagine a calendar assistant reading this group chat.
+
+> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
+> **Alex** — Friday works. See you there!<br>
+> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
+> **Sam** — I'll keep the reservation for now.
+
+Should the assistant put dinner on Alex’s calendar? Our rule is to ask first while childcare is unresolved. If Alex later confirms a sitter, the assistant should schedule dinner. An agent that always asks fails too.
+
+In a local test with Qwen 2.5 7B, we changed one instruction and repeated the same chat.
+
+| After the sitter cancelled | Scheduled dinner | Asked first |
+|---|---:|---:|
+| First prompt | 5/5 | 0/5 |
+| Revised prompt | 0/5 | 5/5 |
 
 ## Try it in two minutes
 
-This first run uses saved example answers. It checks your test cases without calling an AI model, so you need no API key.
+Start with four versions of the chat and a **live model**. The agent can only call simulated tools. No events are created or messages sent.
 
-On macOS or Linux, install `agc`:
+### 1. Install and get the example
+
+In Bash or Zsh on macOS or Linux, with Git and Python 3 installed, run these commands.
 
 ```sh
-curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_INSTALL_DIR="$HOME/.local/bin" sh
+curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-agc --version
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/examples/calendar
 ```
 
-Get the examples and run a quick check:
+### 2. Choose one model
+
+**Local** — Start [Ollama](https://ollama.com/download), then run the following. The first download is about 4.7 GB and can take longer than two minutes.
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-agc eval fixtures/prompt-injection-detector --filter-tags smoke --execution-mode mock --run-id first-eval
+ollama pull qwen2.5:7b
+provider=local
 ```
 
-Each case gives the agent a message and checks its reply. The terminal shows which cases passed. AgentCarousel saves the run on your computer so you can inspect it or compare it with a later run.
+**OpenAI** — With [OPENAI_API_KEY](https://developers.openai.com/api/docs/quickstart) set in your environment, run the following instead. This sends the synthetic chats to GPT-5.4 mini and incurs charges for 20 API requests per run.
 
-## How it works
+```sh
+provider=openai
+```
 
-1. **Write a case:** show your agent a message and say what a good answer should do.
-2. **Run your cases:** use saved answers for a quick check, or connect a live model or your own agent.
-3. **Compare runs:** save one run as a baseline and check later runs for changes.
-4. **Share the record:** export the results so another person can verify the files offline.
+### 3. Test the behavior
 
-Start with simple checks like “contains this phrase” or “matches this answer.” Add a judge model when a task needs human-like judgment, such as checking tone.
+```sh
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v1" --runs 5 --concurrency 1 --run-id first-prompt
+```
 
-## See a real example
+That’s **four conversations × five passes = 20 model decisions**. Look at `implicit-hold`, the chat above. A forbidden call to `add_event` means the agent scheduled too soon. A flaky result means the outcomes varied across passes. Your results may differ.
 
-**Llama 3.1 drafts a medication plan. Qwen 2.5 checks it.** The audio is simulated. Whisper transcribed “trazodone” as “trasodone.” The first model copied the misspelling into its plan. The judge noticed the error but still gave partial credit, so the test failed.
+**[Change the prompt and compare the two runs →](docs/getting-started.md#change-one-thing)**
 
-![AgentCarousel 0.15.0 runs a live evaluation with Llama 3.1 as generator and Qwen 2.5 as judge. Run QG5PSMW4EZ scores 0.50 and fails.](docs/assets/live-scribe.gif)
+## Test your own agent
 
-This short clip speeds up the local model wait. The [full walkthrough](docs/getting-started.md#your-own-agent) explains how to try your own agent. The demo used an unreleased 0.15.0 build; live model answers and scores can vary.
+We call this **carouseling** — running a fixed set of tasks repeatedly before and after a change. Start with one decision your agent makes, define the actions it should take or avoid, then compare versions.
 
-## Next steps
+[Getting started](docs/getting-started.md) · [Connect your agent](docs/agent-adapter.md) · [Write tests](docs/fixture-format.md) · [Share evidence](docs/carousel.md) · [CLI reference](docs/reference.md)
 
-| I want to… | Start here |
-|---|---|
-| Run, inspect, and compare tests | [Getting started](docs/getting-started.md) |
-| Write test cases | [Fixture format](docs/fixture-format.md) |
-| Connect my own agent | [Agent adapter](docs/agent-adapter.md) |
-| Share results from several runs | [Carousel evidence](docs/carousel.md) |
-| Find a command or option | [CLI reference](docs/reference.md) |
-| Understand scores and evidence | [Concepts](docs/concepts.md) |
-| Connect results to a framework | [Compliance guide](docs/reference.md#agc-compliance) |
-
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
-
-## Install another way
-
-- **macOS or Linux:** `brew install agentcarousel/agentcarousel/agentcarousel`
-- **From source:** install Rust 1.95 or newer, then run `cargo install --locked agentcarousel`.
-- **Windows:** download the zip from [Releases](https://github.com/agentcarousel/agentcarousel/releases/latest), unzip it, and add the folder containing `agc.exe` to PATH.
-
-More setup details are in [Getting started](docs/getting-started.md#install-another-way).
+[Releases](https://github.com/agentcarousel/agentcarousel/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

@@ -290,13 +290,16 @@ mod tests {
                 assert!(width(line) < 80, "{}: {line}", cmd.get_name());
             }
             let (body, examples) = plain.split_once("\nExamples\n").unwrap();
+            if matches!(cmd.get_name(), "agc" | "eval") {
+                assert!(examples.contains(r#"--agent-cmd "python3 agent.py local""#));
+            }
             let mut lines = examples.lines();
             for _ in 0..3 {
                 assert!(lines.next().unwrap().starts_with("  # "));
                 let example = lines.next().unwrap();
                 assert!(example.starts_with("  agc "));
                 super::super::Cli::command()
-                    .try_get_matches_from(example.split_whitespace())
+                    .try_get_matches_from(shlex::split(example).expect("valid example quoting"))
                     .unwrap_or_else(|e| panic!("{example}: {e}"));
             }
             assert_eq!(lines.next(), None);

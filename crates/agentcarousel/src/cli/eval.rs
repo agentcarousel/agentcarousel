@@ -106,8 +106,8 @@ pub struct EvalArgs {
         value_name = "P0|P1|P2|P3"
     )]
     fail_on_severity: Option<crate::core::Severity>,
-    /// Run the agent under test as a subprocess speaking the `agc-agent/1` JSON-lines
-    /// protocol, instead of sending the prompt to a model. Tool calls the agent makes are
+    /// Command AgentCarousel uses to start your program. It must speak the
+    /// `agc-agent/1` JSON-lines protocol. Tool calls the agent makes are
     /// recorded as observed and answered from the mocks directory. Requires
     /// --execution-mode live. Quoted like a shell command: --agent-cmd "python agent.py".
     #[arg(help_heading = "Agent", long = "agent-cmd", value_name = "CMD")]

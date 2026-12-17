@@ -2,7 +2,10 @@
 pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
     match path {
         "agc" => [
-            ("Check a suite before running it", "validate fixtures/"),
+            (
+                "Test a local AI after cd examples/calendar",
+                r#"eval . --execution-mode live --agent-cmd "python3 agent.py local""#,
+            ),
             ("Run offline with recorded responses", "test fixtures/"),
             (
                 "Package the latest run for review",
@@ -26,8 +29,8 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
                 "fixtures/ -x live -n 5",
             ),
             (
-                "Score live outputs with a judge",
-                "fixtures/ -x live --judge",
+                "Test a local AI after cd examples/calendar",
+                r#". --execution-mode live --agent-cmd "python3 agent.py local""#,
             ),
         ],
         "agc batch" => [
