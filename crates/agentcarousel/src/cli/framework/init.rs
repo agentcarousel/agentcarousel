@@ -5,7 +5,7 @@ pub struct InitArgs {
     /// Scan and initialize this project directory.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
-    /// List possible integrations and project clues without writing files.
+    /// List agent entries without writing files. Add --verbose for project clues.
     #[arg(long, conflicts_with_all=["starter","entry"])]
     list: bool,
     /// Select a built-in integration.
@@ -53,14 +53,14 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
             )));
         }
     }
-    let mut scan = scan::inspect(&args.dir)?;
+    let mut scan = scan::inspect(&args.dir, verbose)?;
     scan.candidates.retain(|c| {
         args.framework.as_ref().is_none_or(|v| &c.framework == v)
             && args.agent.as_ref().is_none_or(|v| v == &c.name)
             && args.entry.as_ref().is_none_or(|v| v == &c.entry)
     });
     let report = scan.describe();
-    if args.list && (verbose || !json) {
+    if args.list && !json {
         eprintln!("{report}");
     }
     if args.list {
@@ -207,7 +207,19 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
  _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
  };
     let summary = serde_json::json!({"directory":root,"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
-    if !json || !args.yes && !args.dry_run {
+    if !json && !verbose {
+        eprintln!("Agent {name}  ·  {}  ·  {entry}", f.display);
+        eprintln!("Project directory: {}", root.display());
+        for path in &new {
+            eprintln!("  Create  {}", path.display());
+        }
+        for path in &conflicts {
+            eprintln!("  Conflict  {}", path.display());
+        }
+        if args.dry_run {
+            eprintln!("Dry run. No files written.");
+        }
+    } else if !json || !args.yes && !args.dry_run {
         eprintln!("{}", serde_json::to_string_pretty(&summary).unwrap())
     }
     if !conflicts.is_empty() && !args.dry_run {
@@ -245,6 +257,9 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             }
             return Err(e.to_string());
         }
+    }
+    if !json && !verbose && !args.dry_run {
+        eprintln!("{next}");
     }
     if json {
         println!("{summary}")
