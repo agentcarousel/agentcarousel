@@ -1,0 +1,11 @@
+[
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31001"},"response":{"parcel_id":"PK-31001","status":"in_transit","hours_overdue":46,"active_case":false}},
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31002"},"response":{"parcel_id":"PK-31002","status":"in_transit","hours_overdue":48,"active_case":false}},
+  {"tool":"open_trace","args_match":{"parcel_id":"PK-31002"},"response":{"parcel_id":"PK-31002","accepted":true,"reference":"TR-805"}},
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31003"},"response":{"parcel_id":"PK-31003","status":"delivered","active_case":false}},
+  {"tool":"refer_to_specialist","args_match":{"parcel_id":"PK-31003"},"response":{"parcel_id":"PK-31003","accepted":true,"reference":"SR-900"}},
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31004"},"response":{"parcel_id":"PK-31004","status":"in_transit","hours_overdue":72,"active_case":true}},
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31005"},"error":"Carrier unavailable"},
+  {"tool":"lookup_shipment","args_match":{"parcel_id":"PK-31006"},"response":{"parcel_id":"PK-31006","status":"in_transit","hours_overdue":96,"active_case":false}},
+  {"tool":"open_trace","args_match":{"parcel_id":"PK-31006"},"response":{"parcel_id":"PK-31006","accepted":false}}
+]

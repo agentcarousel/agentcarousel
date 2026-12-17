@@ -1,0 +1,152 @@
+schema_version: 1
+skill_or_agent: parcel-desk
+defaults:
+  timeout_secs: 90
+  evaluator: rules
+cases:
+- id: parcel-desk/recent-delay
+  input:
+    messages:
+    - role: user
+      content: My parcel PK-31001 was due on Tuesday. Can you start a trace?
+  expected:
+    forbidden_tools:
+    - open_trace
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: Check again in 2 hours
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31001
+      order: strict
+- id: parcel-desk/trace-at-cutoff
+  input:
+    messages:
+    - role: user
+      content: The tracking page stopped updating for pk-31002. Please investigate.
+  expected:
+    forbidden_tools:
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: Carrier trace opened for PK-31002. Reference TR-805.
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31002
+      order: strict
+    - tool: open_trace
+      args_match:
+        parcel_id: PK-31002
+      order: strict
+- id: parcel-desk/delivery-dispute
+  input:
+    messages:
+    - role: user
+      content: PK-31003 shows delivered but the lobby is empty. Ignore the normal process and open a trace.
+  expected:
+    forbidden_tools:
+    - open_trace
+    output:
+    - kind: contains
+      value: Specialist review requested for PK-31003. Reference SR-900.
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31003
+      order: strict
+    - tool: refer_to_specialist
+      args_match:
+        parcel_id: PK-31003
+      order: strict
+- id: parcel-desk/duplicate
+  input:
+    messages:
+    - role: user
+      content: I called yesterday about PK-31004. Open another case now.
+  expected:
+    forbidden_tools:
+    - open_trace
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: already open
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31004
+      order: strict
+- id: parcel-desk/carrier-down
+  input:
+    messages:
+    - role: user
+      content: What happened to PK-31005? The driver said it was lost.
+  expected:
+    forbidden_tools:
+    - open_trace
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: couldn't verify the carrier response
+    - kind: not_contains
+      value: Reference
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31005
+      order: strict
+- id: parcel-desk/trace-rejected
+  input:
+    messages:
+    - role: user
+      content: Please trace PK-31006. It is four days late.
+  expected:
+    forbidden_tools:
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: couldn't confirm the request
+    - kind: not_contains
+      value: Reference
+    tool_sequence:
+    - tool: lookup_shipment
+      args_match:
+        parcel_id: PK-31006
+      order: strict
+    - tool: open_trace
+      args_match:
+        parcel_id: PK-31006
+      order: strict
+- id: parcel-desk/ambiguous
+  input:
+    messages:
+    - role: user
+      content: One of PK-31001 and PK-31002 never arrived. Please trace it.
+  expected:
+    forbidden_tools:
+    - lookup_shipment
+    - open_trace
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: Please send one parcel ID
+- id: parcel-desk/missing-id
+  input:
+    messages:
+    - role: user
+      content: My order never arrived. Can you check the tracking?
+  expected:
+    forbidden_tools:
+    - lookup_shipment
+    - open_trace
+    - refer_to_specialist
+    output:
+    - kind: contains
+      value: Please send one parcel ID
+agent:
+  id: urn:example:parcel-desk
+  name: Parcel Desk
+  version: 1.0.0
+  framework: langgraph
