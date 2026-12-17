@@ -1,40 +1,50 @@
 # AgentCarousel
 
-**Does your agent make the right decision every time?** AgentCarousel runs the same tasks several times, records which tools your agent calls and shows what changed after an update.
+[**Carouseling**](https://agentcarousel.com/) means continuous AI agent testing.
+Run the same tasks several times before and after a change to a prompt, model,
+or tool. Compare the answers to see which cases got worse and which only pass
+some of the time.
 
-Imagine a calendar assistant reading this chat.
+![agc replays six parcel support cases five times each. All 30 attempts pass.](docs/assets/agc-parcel.gif)
 
-> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
-> **Alex** — Friday works. See you there!<br>
-> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
-> **Sam** — I'll keep the reservation for now.
+## Try it in two minutes
 
-Alex still needs a sitter. The assistant should ask before scheduling dinner. In a local Qwen 2.5 7B test, it scheduled dinner **all five times**. After one prompt change, it asked first **all five times**. Results can vary.
+A package is 47 hours late. The support agent should wait one more hour
+(`WAIT 1`). At 48 hours it should ask the carrier to trace the package (`TRACE`).
 
-## Two-minute walkthrough
-
-A parcel is 48 hours late. Should support wait another hour or start a trace? Make your prediction, then see how AgentCarousel scores the answer.
-
-**Install AgentCarousel v0.16.0** on macOS or Linux. Choose one of these methods.
-
-**Shell installer**
+[Install `agc`](#installation), then run the six [Parcel Review](skills/parcel-review/)
+cases from the demo. The answers are saved in the repo, so you don't need
+a model or an API key.
 
 ```sh
-curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=v0.16.0 sh
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/skills/parcel-review
+agc eval .agc/fixtures --mock-dir .agc/mocks --runs 5
+```
+
+You should see **6 / 6 passed**. Each case gets five attempts, for 30 in all.
+To see a failure, change `"TRACE"` to `"WAIT 1"` in
+[`.agc/mocks/responses.json`](skills/parcel-review/.agc/mocks/responses.json)
+and rerun the last command. Look for `trace-at-cutoff`. It fails all five
+times because the replay uses the same saved answer each time.
+
+To see whether a model changes its mind, [run the same cases live](skills/parcel-review/).
+
+## Installation
+
+**macOS or Linux**
+
+```sh
+curl -fsSL https://install.agentcarousel.com | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-If the installer hostname is unavailable, use the same script from the [GitHub release](https://github.com/agentcarousel/agentcarousel/releases/tag/v0.16.0).
+[GitHub releases](https://github.com/agentcarousel/agentcarousel/releases)
+
+**Cargo**
 
 ```sh
-curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/download/v0.16.0/install.sh | AGENTCAROUSEL_VERSION=v0.16.0 sh
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-**Cargo** (Rust 1.95 or later)
-
-```sh
-cargo install agentcarousel --version 0.16.0 --locked
+cargo install --locked agentcarousel
 ```
 
 **Homebrew**
@@ -43,55 +53,52 @@ cargo install agentcarousel --version 0.16.0 --locked
 brew install agentcarousel/agentcarousel/agentcarousel
 ```
 
-**Start the offline tour** — The CLI installs separately from the sample files. Get the matching repository and run the tour with Python 3. Once installed, the tour needs no API key, model or network connection.
+## CLI
+
+Run `agc --help` to list commands or `agc eval --help` for examples and flags.
+
+### Inspect a run
+
+From the Parcel Review directory, check the test files and find the run you
+want to inspect. Replace `RUN_ID` with the ID printed by `agc eval`.
 
 ```sh
-agc --version
-git clone --depth 1 --branch v0.16.0 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-python scripts/getting-started.py
+agc validate .agc/fixtures
+agc report list
+agc report show RUN_ID
 ```
 
-You’ll initialize a temporary copy of [Parcel Review](skills/parcel-review/) from its instructions, add six test cases and run five rotations. One saved answer is deliberately wrong. You’ll see why the same case fails in every rotation. The original skill stays untouched.
+### Test your own agent
 
-**Offline replay** scores saved answers against your rules. **Live runs** ask a model for fresh answers so you can see whether its decisions vary. [Try Parcel Review with a local model](skills/parcel-review/) or [run the live calendar example](docs/getting-started.md#try-the-calendar-example).
-
-## Try a self-contained project
-
-Each [skill](skills/) or [agent](agents/) includes its own tests under `.agc/`. Copy the whole directory, including hidden files. With the CLI on your path, replay six parcel decisions offline from the repository root.
-
-```sh
-agc eval skills/parcel-review --runs 5
-```
-
-See [project setup](docs/projects.md) to add tests to your own skill or [Parcel Desk](docs/parcel-desk.md) to initialize a LangGraph agent from scratch.
-
-## Quickstart
-
-[Install the CLI](docs/getting-started.md#install-agentcarousel), then open your agent's project. For Google ADK, start here.
+From the root of a Google ADK project, initialize the adapter and use
+[Ollama](docs/getting-started.md#discover-and-review-tests) to suggest test
+cases. In `agc review`, accept the cases you want to keep.
 
 ```sh
 agc init --framework google-adk
-```
-
-Use `openai-agents`, `langgraph` or `http` for [other frameworks and local services](docs/local-agents.md).
-
-With [Ollama and Qwen ready](docs/getting-started.md#discover-and-review-tests), ask for test ideas. Review the proposed actions and accept the cases your agent should pass.
-
-```sh
 agc discover --model ollama/qwen2.5:7b
 agc review
 ```
 
-Check what will run. Approval lets the application run with your permissions. Only intercepted tool calls are simulated.
+For [other frameworks and local services](docs/local-agents.md), use
+`openai-agents`, `langgraph`, or `http` instead of `google-adk`.
+
+Check the command shown by `agc trust` before approving it. Your application
+runs with your permissions. Only intercepted tool calls are simulated.
 
 ```sh
 agc trust --target local
 agc eval --target local --runs 5 --run-id original
 ```
 
-Change your agent and [compare the two versions](docs/getting-started.md#compare-versions). We call this repeated testing **carouseling**.
+Now change your prompt or model. Keep the tests the same and compare the
+new run with the original.
 
-[Getting started](docs/getting-started.md) · [Test a model or prompt](docs/getting-started.md#test-a-model-or-prompt) · [Test a deployed service](docs/agent-adapter.md#http-transport) · [CLI reference](docs/reference.md) · [Share evidence](docs/carousel.md)
+```sh
+agc eval --target local --runs 5 --run-id candidate
+agc compare candidate --baseline original
+```
 
-[Releases](https://github.com/agentcarousel/agentcarousel/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Getting started](docs/getting-started.md) · [Project setup](docs/projects.md) · [LangGraph example](docs/parcel-desk.md) · [CLI reference](docs/reference.md) · [Share evidence](docs/carousel.md)
+
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
