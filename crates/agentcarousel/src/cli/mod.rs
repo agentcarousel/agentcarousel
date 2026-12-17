@@ -239,7 +239,10 @@ pub fn run() -> i32 {
         .as_deref()
         .map(config::expand_tilde);
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
-        Command::Init(a) => framework::finish(framework::init(a, json_mode), json_mode),
+        Command::Init(a) => framework::finish(
+            framework::init(a, json_mode, globals.verbose > 0),
+            json_mode,
+        ),
         Command::Discover(a) => framework::finish(framework::discover::run(a), json_mode),
         Command::Review(a) => framework::finish(framework::review::run(a), json_mode),
         Command::Trust(a) => framework::finish(framework::trust::run(a), json_mode),

@@ -1,0 +1,239 @@
+//! Bounded static inspection. Only adapter-compatible declarations can be selected.
+use super::*;
+use regex::Regex;
+use std::path::PathBuf;
+
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Candidate {
+    pub framework: String,
+    pub name: String,
+    pub entry: String,
+    source: PathBuf,
+    line: usize,
+}
+impl From<Candidate> for (String, String, String) {
+    fn from(c: Candidate) -> Self {
+        (c.framework, c.name, c.entry)
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Scan {
+    pub candidates: Vec<Candidate>,
+    clues: BTreeMap<PathBuf, &'static str>,
+    pub incomplete: bool,
+    pub has_suite: bool,
+}
+impl Scan {
+    pub fn describe(&self) -> String {
+        let mut lines = vec![];
+        if self.incomplete {
+            lines.push("Partial scan. Narrow --dir or specify the entry explicitly.".into());
+        }
+        if self.candidates.is_empty() {
+            lines.push("No matching agent entry point found.".into());
+        } else {
+            lines.push("Candidates".into());
+        }
+        for (i, c) in self.candidates.iter().enumerate() {
+            lines.push(format!(
+                "{}  {}  {}  {}  ({}:{})",
+                i + 1,
+                c.name,
+                c.framework,
+                c.entry,
+                c.source.display(),
+                c.line
+            ));
+        }
+        for (path, kind) in self.clues.iter().take(20) {
+            lines.push(format!("  {} — {kind}", path.display()));
+        }
+        if self.clues.len() > 20 {
+            lines.push("More files found. Use --list --json for all paths.".into());
+        }
+        lines.join("\n")
+    }
+}
+
+pub(super) fn inspect(root: &Path) -> Result<Scan, String> {
+    let mut scan = Scan::default();
+    let assignment=Regex::new(r"(?m)^([a-zA-Z_]\w*)[ \t]*(?::[^=\n]+)?=\s*(?:[^\n#]*?\.compile\s*\(|([\w.]+)(?:\[[^\]\n]+\])?\s*\()").unwrap();
+    let import=Regex::new(r"(?m)^(?:from[ \t]+(google\.adk(?:\.\w+)*|agents(?:\.\w+)*|langgraph(?:\.\w+)*)[ \t]+import[ \t]+([^\n#]+)|import[ \t]+(agents|google\.adk(?:\.\w+)*|langgraph(?:\.\w+)*)\b(?:[ \t]+as[ \t]+(\w+))?)").unwrap();
+    let name = Regex::new(r#"\bname\s*=\s*["']([\w-]+)["']"#).unwrap();
+    let service=Regex::new(r"FastAPI\(|Flask\(|@[\w.]+\.post\(|\.listen\(|\.post\(|http\.ListenAndServe|axum::|HTTPServer\(|createServer\(").unwrap();
+    let mut budget = 32 * 1024 * 1024;
+    let walk = walkdir::WalkDir::new(root)
+        .follow_root_links(false)
+        .max_depth(10)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            let n = e.file_name().to_string_lossy();
+            e.depth() == 0
+                || (!n.starts_with('.')
+                    && !matches!(
+                        &*n,
+                        "venv"
+                            | "build"
+                            | "target"
+                            | "node_modules"
+                            | "dist"
+                            | "__pycache__"
+                            | "vendor"
+                    ))
+        });
+    for (i, item) in walk.enumerate() {
+        if i >= 5000 {
+            scan.incomplete = true;
+            break;
+        }
+        let item = match item {
+            Ok(v) => v,
+            Err(e) if e.depth() == 0 => return Err(e.to_string()),
+            Err(_) => {
+                scan.incomplete = true;
+                continue;
+            }
+        };
+        if item.file_type().is_dir() && item.depth() == 10 {
+            scan.incomplete = true;
+        }
+        if !item.file_type().is_file() {
+            continue;
+        }
+        let path = item.path().strip_prefix(root).unwrap();
+        if path.to_str().is_none() {
+            scan.incomplete = true;
+            continue;
+        }
+        if path == Path::new("cases.yaml") {
+            scan.has_suite = true;
+        }
+        let file = item.file_name().to_string_lossy();
+        let clue = match &*file {
+            "cases.yaml" | "cases.yml" => Some(
+                "Possible fixture suite. Run agc test with this path from the project directory.",
+            ),
+            "prompt.md" => Some("Prompt"),
+            "scope.yaml" => Some("Scope profile"),
+            "bundle.manifest.json" => Some("Bundle manifest"),
+            "Dockerfile"
+            | "docker-compose.yaml"
+            | "docker-compose.yml"
+            | "compose.yaml"
+            | "compose.yml" => Some("Service configuration"),
+            "package.json" | "Cargo.toml" | "pyproject.toml" | "requirements.txt" | "go.mod"
+            | "Pipfile" | "langgraph.json" => Some("Project manifest"),
+            "main.py" | "app.py" | "agent.py" | "index.ts" | "index.js" | "server.js"
+            | "server.ts" | "main.rs" | "main.go" => Some("Possible application entry file"),
+            _ => None,
+        };
+        if let Some(kind) = clue {
+            scan.clues.insert(path.into(), kind);
+        }
+        let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("");
+        if !matches!(ext, "py" | "ts" | "js" | "mjs" | "rs" | "go") {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            scan.incomplete = true;
+            continue;
+        };
+        if meta.len() > 512000 || meta.len() > budget {
+            scan.incomplete = true;
+            continue;
+        }
+        budget -= meta.len();
+        let Ok(src) = fs::read_to_string(item.path()) else {
+            scan.incomplete = true;
+            continue;
+        };
+        if service.is_match(&src) {
+            scan.clues.insert(
+                path.into(),
+                "Possible HTTP service. Confirm the protocol and local URL.",
+            );
+        }
+        if ext != "py" {
+            continue;
+        }
+        let mut constructors = BTreeMap::new();
+        let mut graph = false;
+        for cap in import.captures_iter(&src) {
+            let package = cap.get(1).or(cap.get(3)).unwrap().as_str();
+            let framework = if package.starts_with("google.") {
+                "google-adk"
+            } else if package.starts_with("langgraph") {
+                graph = true;
+                "langgraph"
+            } else {
+                "openai-agents"
+            };
+            scan.clues.insert(path.into(), framework);
+            if let Some(names) = cap.get(2) {
+                for spec in names.as_str().trim_matches(['(', ')']).split(',') {
+                    let mut parts = spec.split_whitespace();
+                    let Some(symbol) = parts.next() else { continue };
+                    let alias = parts.nth(1).unwrap_or(symbol);
+                    if matches!(
+                        symbol,
+                        "Agent" | "LlmAgent" | "create_react_agent" | "create_agent"
+                    ) {
+                        constructors.insert(alias.to_owned(), framework);
+                    }
+                }
+            } else {
+                let prefix = cap.get(4).map_or(package, |m| m.as_str());
+                for symbol in ["Agent", "LlmAgent", "create_react_agent"] {
+                    constructors.insert(format!("{prefix}.{symbol}"), framework);
+                }
+            }
+        }
+        let module = path
+            .with_extension("")
+            .to_string_lossy()
+            .replace(['/', '\\'], ".");
+        let module = module.strip_suffix(".__init__").unwrap_or(&module);
+        let mut previous = 0;
+        let mut line = 1;
+        for cap in assignment.captures_iter(&src) {
+            let call = cap.get(2).map_or("", |m| m.as_str());
+            let framework = if graph && call.is_empty() {
+                "langgraph"
+            } else if let Some(id) = constructors.get(call) {
+                *id
+            } else {
+                continue;
+            };
+            let entry = format!("{module}:{}", &cap[1]);
+            if validate_entry(framework, &entry).is_err() {
+                continue;
+            }
+            let matched = cap.get(0).unwrap();
+            line += src[previous..matched.start()]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count();
+            previous = matched.start();
+            let rest = &src[matched.end()..];
+            let body = rest[..rest.floor_char_boundary(rest.len().min(4096))]
+                .split(')')
+                .next()
+                .unwrap_or("");
+            let label = name
+                .captures(body)
+                .filter(|c| valid_id(&c[1]))
+                .map_or(&cap[1], |c| c.get(1).unwrap().as_str());
+            scan.candidates.push(Candidate {
+                framework: framework.into(),
+                name: label.into(),
+                entry,
+                source: path.into(),
+                line,
+            });
+        }
+    }
+    scan.candidates.sort();
+    Ok(scan)
+}

@@ -4,6 +4,15 @@ Run your agent on the same examples several times. AgentCarousel records each ac
 
 [Install the CLI from source](getting-started.md#install-agentcarousel). For the Python starters on macOS or Linux, check that `python --version` reports Python 3.12. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md#try-the-calendar-example) exercises a real model.
 
+## Find an existing agent
+
+Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
+The list shows Python entries with source locations and separate clues such as prompts, fixture suites, manifests and possible HTTP services. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
+
+For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
+
+Static detection can miss dynamically constructed agents. Scans skip hidden directories, common build and dependency directories, and symlinks. If a scan reaches a limit or skips unreadable source, narrow the directory or specify the framework and entry. If you already have a fixture suite, you can run `agc test cases.yaml` from its directory without initializing an agent.
+
 ## Try a starter
 
 Choose one section and start in a new, empty directory. Each starter includes four reviewed calendar cases and two simulated tools. Check the generated source before authorizing it.
