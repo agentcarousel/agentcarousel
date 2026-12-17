@@ -1,12 +1,20 @@
 # CLI Reference
 
-`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#try-it-in-two-minutes).
+`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#quickstart).
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 
 ## Local agents
 
-The [source preview](local-agents.md) adds `init` for safe scaffolding, `discover` for draft tests, `review` for explicit acceptance and `trust` for execution approval. Run each command with `--help` for supported flags and examples.
+Start in your project directory. Select `google-adk`, `openai-agents`, `langgraph` or `http` with `agc init --framework`. See [Getting Started](getting-started.md#test-your-own-agent) for setup and [the framework guide](local-agents.md) for supported versions.
+
+```sh
+agc init --framework google-adk
+agc discover --model ollama/qwen2.5:7b
+agc review
+agc trust --target local
+agc eval --target local --runs 5
+```
 
 ## Global options
 
@@ -35,7 +43,7 @@ The [source preview](local-agents.md) adds `init` for safe scaffolding, `discove
 
 ## Write a suite and run it
 
-Examples using `fixtures/hello/` assume a suite you created at that path. For a checked-in example, follow [Getting Started](getting-started.md#inspect-and-validate).
+Examples using `fixtures/hello/` assume a suite you created at that path. For a working example, try a [framework starter](local-agents.md#try-a-starter).
 
 ## agc validate
 
@@ -99,7 +107,7 @@ Exits `0` when the test gate passes, `1` when it fails, and `3` when a discovere
 
 ## agc eval
 
-Score fixture cases against mock replies, a live model, or an agent subprocess. Paths default to `fixtures`. Local eval attempts a best-effort public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
+Use `agc eval --target local --runs 5` for an approved agent. For custom subprocess options, see `agc eval --help`. Paths default to `fixtures`. Without a named target, eval attempts a public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
 
 ```bash
 agc eval [paths] [flags]
@@ -115,7 +123,6 @@ agc eval [paths] [flags]
 | `--judge-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` judge |
 | `--generator-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` generator |
 | `--target local` | string | — | No | Run the approved local integration live with reviewed fixtures and mocks. |
-| `--agent-cmd <cmd>` | string | — | No | Run the agent under test as a subprocess over the `agc-agent/1` protocol instead of calling a model; its tool calls are recorded as observed. Tool calls are answered from mocks. Needs `live`. See [agent-adapter.md](agent-adapter.md) |
 | `--agent-url <url>` | URL | — | No | Run the agent over HTTP using `agc-agent/1`. Requires live mode. See [HTTP transport](agent-adapter.md#http-transport) |
 | `--agent-token-env <var>` | string | — | No | Runner environment variable containing the HTTP agent bearer token |
 | `--allow-loopback-agent-http` | boolean | off | No | Allow a literal loopback IP to use cleartext HTTP |
@@ -124,7 +131,7 @@ agc eval [paths] [flags]
 | `--filter-tags <tags>` | string | — | No | Comma-separated tags; keep cases having any of them (e.g. `smoke,certification`) |
 | `-c, --concurrency <n>` | integer | config | No | Maximum cases in parallel |
 | `-t, --timeout <secs>` | integer | config | No | Per-case timeout |
-| `--mock-dir <dir>` | path | config | No | Directory of mock responses: model replies in `mock` mode and tool results for `--agent-cmd`/`--agent-url`. Overrides `runner.mock_dir`. Same as `agc test -m, --mock-dir` |
+| `--mock-dir <dir>` | path | config | No | Directory of mock responses: model replies in `mock` mode and tool results for explicit transports. Overrides `runner.mock_dir`. Same as `agc test -m, --mock-dir` |
 | `-s, --seed <n>` | integer | `0` | No | Random seed for mock generation |
 | `-M, --disable-max-tokens` | boolean | off | No | Omit `max_tokens` from generator requests (not supported for Anthropic models) |
 | `--fail-on-severity <P0\|P1\|P2\|P3>` | string | off | No | Exit 1 only when a failing case's `severity` is at or above this level (P0 is most severe). Failures below it are reported on stderr but don't fail the run; failures in cases without a severity still fail it. Without the flag, any failure exits 1. Also on `agc test` |

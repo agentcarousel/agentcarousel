@@ -164,7 +164,7 @@ Each run records its *subject*: the declared agent, the SHA-256 of every fixture
 
 Evidence also records provenance that a single score hides:
 
-- **Trace source.** Model output is `observed` (live or batch) or `mock`. Tool calls are `observed` when the agent runs through the agent adapter (`--agent-cmd`, see [agent-adapter.md](agent-adapter.md)). Otherwise they are `fixture_expectation`: the runner synthesizes them from `expected.tool_sequence`.
+- **Trace source.** Model output is `observed` (live or batch) or `mock`. Tool calls are `observed` when the agent runs through a [framework integration](local-agents.md) or the [adapter protocol](agent-adapter.md). Otherwise they are `fixture_expectation`: the runner synthesizes them from `expected.tool_sequence`.
 - **Evaluator class.** Each rubric score says whether a deterministic check, golden diff, process evaluator, or LLM judge decided it, including when a failing `auto_check` overrode the judge or decided an item the judge left out. A failing deterministic precheck can add a `rules` score entry. The evidence assertion array is built from score entries.
 - **Not tested.** Cases filtered out of a run appear with status `not_tested` and are never counted as passed.
 

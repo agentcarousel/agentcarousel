@@ -2,15 +2,12 @@
 pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
     match path {
         "agc" => [
+            ("Connect a Google ADK agent", "init --framework google-adk"),
             (
-                "Test a local AI after cd examples/calendar",
-                r#"eval . --execution-mode live --agent-cmd "python3 agent.py local""#,
+                "Propose tests with a local model",
+                "discover --model ollama/qwen2.5:7b",
             ),
-            ("Run offline with recorded responses", "test fixtures/"),
-            (
-                "Package the latest run for review",
-                "export --last 1 --out evidence.tar.gz",
-            ),
+            ("Check the proposed tests before accepting them", "review"),
         ],
         "agc init" => [
             ("Inspect a project", "--dry-run"),
@@ -49,14 +46,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Run four cases at a time", "fixtures/ --concurrency 4"),
         ],
         "agc eval" => [
+            ("Test an approved local agent", "--target local --runs 5"),
             ("Replay recorded responses", "fixtures/"),
             (
-                "Run each case five times against a live model",
-                "fixtures/ -x live -n 5",
-            ),
-            (
-                "Test a local AI after cd examples/calendar",
-                r#". --execution-mode live --agent-cmd "python3 agent.py local""#,
+                "Test a hosted model (billable)",
+                "fixtures/ -x live --model gpt-4o-mini",
             ),
         ],
         "agc batch" => [

@@ -1,18 +1,14 @@
 # Agent adapter protocol (`agc-agent/1`)
 
-An AI agent is more than its final answer: it may call tools, too. The agent adapter lets `agc` test a running agent and record those calls. This guide explains how to connect an agent and what the recorded results mean.
+For Google ADK, OpenAI Agents SDK, LangGraph or local HTTP, [start with your framework](local-agents.md). This reference describes the messages exchanged with custom programs and services.
 
-Tool calls captured this way are `observed` in the run trace and in `evidence.json`. `expected.tool_sequence` is then checked against what the agent did, not against the fixture's own expectation, and the evidence carries no `tool_calls_not_observed` limitation. [`expected.forbidden_tools`](fixture-format.md#forbidden_tools) is checked against these calls too: an agent that calls a forbidden tool fails the case as a critical failure.
+AgentCarousel marks calls it receives as `observed` in the trace and `evidence.json`. It checks those calls against `expected.tool_sequence`. A call to a [forbidden tool](fixture-format.md#forbidden_tools) causes a critical failure.
 
 ## Running it
 
-```bash
-agc eval fixtures/my-agent/ --execution-mode live --agent-cmd "python agent.py"
-```
+For a local project, follow [Getting Started](getting-started.md#test-your-own-agent) to select a framework, review tests and approve execution. For a deployed service, see [HTTP transport](#http-transport). Custom subprocess options are listed in `agc eval --help`.
 
-- `--agent-cmd` takes a shell-quoted string. Use it for a custom program. [Built-in integrations](local-agents.md) use a fixed launcher with separate approval.
-- Both explicit transports require `--execution-mode live`. Select one with `--agent-cmd` or `--agent-url`.
-- agc answers every tool call from the mocks directory (`mocks/*.json` by default; choose another with `--mock-dir` or `runner.mock_dir`), matched on tool name and `args_match` ([mock files](fixture-format.md#mock-files)). A stub can answer with a result or, with `error`, a tool error. agc supplies mock results through the protocol. Run a trusted adapter that routes its tool calls through that protocol. The evidence records this with an `x-tool_results_mocked` limitation.
+- agc answers intercepted calls from `.agc/mocks/` for local targets. Explicit transports use the mocks directory (`mocks/*.json` by default; choose another with `--mock-dir` or `runner.mock_dir`), matched on tool name and `args_match` ([mock files](fixture-format.md#mock-files)). A stub can answer with a result or, with `error`, a tool error. agc supplies mock results through the protocol. Run a trusted adapter that routes its tool calls through that protocol. The evidence records this with an `x-tool_results_mocked` limitation.
 - When no mock matches a call, agc returns an error `tool_result` to the agent and the case continues. An agent that calls the wrong tool or passes the wrong arguments should get a chance to recover. With `agentcarousel_MOCK_STRICT=1`, a miss fails the case as an error instead. A miss on a tool the case lists in `forbidden_tools` is the exception: the agent still gets the error and the case continues, so it fails as a forbidden-tool call rather than as a missing mock.
 
 A suite from someone else isn't automatically safe to run. A case's `process` evaluator (`evaluator_config.process_cmd`) runs an executable shipped with the suite, so review suites before you run them.
@@ -20,7 +16,7 @@ A suite from someone else isn't automatically safe to run. A case's `process` ev
 ## Subprocess transport
 
 - agc starts one process per case, in the current directory.
-- With explicit `--agent-cmd`, the agent gets your environment as-is, plus the case's `env_overrides`, plus:
+- A custom subprocess inherits your environment and the case's `env_overrides`. Built-in Python integrations pass only approved credentials. Both receive these protocol variables.
   - `AGC_AGENT_PROTOCOL=agc-agent/1`
   - `AGC_CASE_ID=<case id>`
 - stdin and stdout carry protocol messages: one JSON object per line, UTF-8. **Don't write anything else to stdout.** A line that isn't JSON fails the case. Use stderr for logs.
@@ -147,7 +143,7 @@ Every message has a `type`. The examples below show individual messages.
 
 ## Runnable Python example
 
-Use the [calendar agent example](getting-started.md#run-your-first-test) to run a subprocess locally. To wire in tool mocks, emit `tool_call` from your agent's tool dispatcher, wait for the corresponding `tool_result`, and return the result or error to the dispatcher.
+Use the [calendar starter](local-agents.md#google-adk) to run a subprocess locally. To wire in tool mocks, emit `tool_call` from your agent's tool dispatcher, wait for the corresponding `tool_result`, and return the result or error to the dispatcher.
 
 ## What ends up in evidence
 

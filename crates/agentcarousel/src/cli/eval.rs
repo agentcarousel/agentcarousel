@@ -24,7 +24,7 @@ use super::GlobalOptions;
 /// Run a suite against a live model or your own agent, and score the results.
 #[derive(Debug, Parser)]
 #[command(
-    long_about = "Run your test suite and see which cases pass, fail, or need attention.\n\nBy default, agc eval replays recorded mock responses, so no API key is needed and runs finish in seconds. Use --execution-mode live to call a real model, or pair live mode with --agent-cmd or --agent-url to run your own agent. Add --judge to score outputs with an LLM judge.\n\nToken counts and USD cost are shown automatically after each run when data is available.",
+    long_about = "Run your test suite and see which cases pass, fail, or need attention.\n\nFor your own agent, start with agc init --framework from the project directory. After review and approval, use --target local --runs 5.\n\nWith fixture paths alone, agc eval replays recorded responses. Use --execution-mode live to call a model directly. Add --judge to score outputs with an LLM judge.\n\nToken counts and USD cost are shown automatically after each run when data is available.",
     after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
 )]
 pub struct EvalArgs {
@@ -109,7 +109,7 @@ pub struct EvalArgs {
         value_name = "P0|P1|P2|P3"
     )]
     fail_on_severity: Option<crate::core::Severity>,
-    /// Command AgentCarousel uses to start your program. It must speak the
+    /// Advanced option for starting a custom program. It must speak the
     /// `agc-agent/1` JSON-lines protocol. Tool calls the agent makes are
     /// recorded as observed and answered from the mocks directory. Requires
     /// --execution-mode live. Quoted like a shell command: --agent-cmd "python agent.py".

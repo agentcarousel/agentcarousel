@@ -2,7 +2,7 @@
 
 Run your agent on the same examples several times. AgentCarousel records each action it receives, answers intercepted calls with simulated results and compares the actions with your requirements.
 
-These commands are a source preview. In this checkout run `cargo install --locked --path crates/agentcarousel`, then `agc init --help`. The Python starters use Python 3.12 on macOS or Linux. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md) exercises a real model.
+[Install the CLI from source](getting-started.md#install-agentcarousel). For the Python starters on macOS or Linux, check that `python --version` reports Python 3.12. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md#try-the-calendar-example) exercises a real model.
 
 ## Try a starter
 
@@ -12,10 +12,10 @@ Choose one section and start in a new, empty directory. Each starter includes fo
 
 ```sh
 agc init --framework google-adk --starter --yes
-python3.12 -m venv .venv
+python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 agc trust --target local
-agc eval --target local --runs 5
+agc eval --target local --runs 5 --run-id original
 ```
 
 For an existing application use `agc init --framework google-adk --entry agent:root_agent`. The adapter supports google-adk 2.17.0 and a single LlmAgent with Python functions or FunctionTool objects. A callback supplies simulated results. Each attempt uses a fresh in-memory runner and one turn containing a role-labelled transcript. Subagents and existing before-tool callbacks are unsupported.
@@ -24,10 +24,10 @@ For an existing application use `agc init --framework google-adk --entry agent:r
 
 ```sh
 agc init --framework openai-agents --starter --yes
-python3.12 -m venv .venv
+python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 agc trust --target local
-agc eval --target local --runs 5
+agc eval --target local --runs 5 --run-id original
 ```
 
 For an existing application use `agc init --framework openai-agents --entry agent:agent`. The adapter uses openai-agents 0.27.0. It replaces FunctionTool invocation handlers in a fresh process for each attempt. It declines handoffs, MCP servers and other tool types. SDK tracing is disabled for the run.
@@ -36,10 +36,10 @@ For an existing application use `agc init --framework openai-agents --entry agen
 
 ```sh
 agc init --framework langgraph --starter --yes
-python3.12 -m venv .venv
+python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 agc trust --target local
-agc eval --target local --runs 5
+agc eval --target local --runs 5 --run-id original
 ```
 
 For an existing application use `agc init --framework langgraph --entry agent:graph`. Use langgraph 1.3.4 and langgraph-prebuilt 1.1.3. The compiled graph must accept messages, use a direct ToolNode and finish with an AI message. The adapter replaces tools on that node and uses a fresh thread ID. Persistent checkpoints are unsupported. Calls inside arbitrary nodes are outside observation.
@@ -48,10 +48,10 @@ For an existing application use `agc init --framework langgraph --entry agent:gr
 
 ```sh
 agc init --framework http --starter --yes
-python3 agent.py
+python agent.py
 ```
 
-Leave the server running. In another terminal in the same directory run `agc trust --target local` and `agc eval --target local --runs 5`. Stop the server with Ctrl-C. If the port is occupied, stop here and select a free port in both `agent.py` and `.agc/project.toml` before authorizing.
+Leave the server running. In another terminal in the same directory run `agc trust --target local` and `agc eval --target local --runs 5 --run-id original`. Stop the server with Ctrl-C. If the port is occupied, stop here and select a free port in both `agent.py` and `.agc/project.toml` before authorizing.
 
 For an existing [protocol service](agent-adapter.md#http-transport), run `agc init --framework http --entry http://127.0.0.1:41793/agent`. Only literal loopback addresses are supported. Redirects and proxies are disabled. The service must isolate each invocation ID and send tool requests to AgentCarousel before acting. Only the service can ensure it actually uses the returned results. For discovery supply a short `--source description.md` with one `Tool: name` line per tool.
 
@@ -90,9 +90,8 @@ agc eval --target local --runs 5
 Keep the fixtures fixed. Change your application and repeat the run.
 
 ```sh
-agc compare tag original --name baseline
 agc eval --target local --runs 5 --run-id candidate
-agc compare candidate --baseline baseline
+agc compare candidate --baseline original
 agc report show candidate --verbose
 agc export candidate --out candidate.tar.gz
 agc verify candidate.tar.gz
