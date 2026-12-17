@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "calendar"
+EXAMPLE = Path(__file__).resolve().parents[1] / "agents" / "calendar"
 
 
 def stub_chat(request, timeout):

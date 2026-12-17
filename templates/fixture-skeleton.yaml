@@ -1,6 +1,6 @@
 # agentcarousel fixture skeleton
 # ─────────────────────────────────────────────────────────────────────────────
-# Copy this file, rename it to `fixtures/<domain>/<skill-or-agent-id>.yaml`,
+# Copy this file, rename it to `.agc/fixtures/cases.yaml`,
 # and replace every placeholder marked with <ANGLE_BRACKETS>.
 #
 # Schema reference: https://agentcarousel.com/schemas/fixture/v1.json

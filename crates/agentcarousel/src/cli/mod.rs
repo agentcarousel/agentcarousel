@@ -21,6 +21,7 @@ mod local_config;
 mod metrics;
 mod minisign;
 mod output;
+mod project;
 mod promote;
 mod report;
 mod reviewer_mappings;
@@ -97,7 +98,7 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Find standalone skills or add an agent integration
+    /// Set up tests for a skill or agent without changing application files
     Init(framework::InitArgs),
     /// Propose behavioral tests using a selected model
     Discover(framework::discover::DiscoverArgs),
@@ -154,7 +155,7 @@ pub fn run() -> i32 {
     }
 
     // Only build the full help tree when clap requests it.
-    let cli = match Cli::command()
+    let mut cli = match Cli::command()
         .try_get_matches()
         .or_else(|err| match err.kind() {
             clap::error::ErrorKind::DisplayHelp
@@ -175,6 +176,9 @@ pub fn run() -> i32 {
     let json_mode = cli.json || !stdout_is_tty;
     crate::core::tls::set_allow_classical(cli.allow_classical_tls);
 
+    if let Err(e) = project::prepare(&mut cli.command) {
+        return framework::finish(Err(e), cli.json);
+    }
     let config_path: Option<&std::path::Path> = match &cli.command {
         Command::Validate(a) => a.config.as_deref(),
         Command::Test(a) => a.config.as_deref(),

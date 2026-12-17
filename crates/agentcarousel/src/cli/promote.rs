@@ -27,8 +27,8 @@ pub struct PromoteArgs {
     /// Run ID to load from history.
     run_id: String,
     /// Fixture dirs or files used to load case metadata (rubric + golden_path).
-    #[arg(value_name = "PATHS", default_value = "fixtures")]
-    paths: Vec<PathBuf>,
+    #[arg(value_name = "PATHS")]
+    pub(super) paths: Vec<PathBuf>,
     /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
@@ -272,7 +272,7 @@ fn bootstrap_golden_cases(
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let golden_dir = fixture_dir.join("golden");
+        let golden_dir = super::scope::profile_dir(&fixture_dir).join("golden");
         let leaf = case_id.rsplit('/').next().unwrap_or(case_id.as_str());
         let golden_path = golden_dir.join(format!("{leaf}.txt"));
 

@@ -1,0 +1,8 @@
+drafts/
+*.tmp
+__pycache__/
+runs/
+reports/
+cache/
+trust/
+batch_state/

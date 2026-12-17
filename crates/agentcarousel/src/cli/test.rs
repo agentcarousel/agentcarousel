@@ -18,9 +18,9 @@ use super::GlobalOptions;
     after_help = "Exit Codes\n  0  all cases passed\n  1  one or more cases failed\n  4  runtime error (IO, network)\n  5  fixture path not found"
 )]
 pub struct TestArgs {
-    /// Fixture files or dirs.
-    #[arg(value_name = "PATHS", default_value = "fixtures")]
-    paths: Vec<PathBuf>,
+    /// Project or fixture paths. Defaults to the nearest project or fixtures/.
+    #[arg(value_name = "PATHS")]
+    pub(super) paths: Vec<PathBuf>,
     /// Config file (defaults to ./agentcarousel.toml).
     #[arg(long)]
     pub config: Option<PathBuf>,
@@ -52,7 +52,9 @@ pub struct TestArgs {
     no_offline_default: bool,
     /// Directory to load or write mock responses from.
     #[arg(short = 'm', long)]
-    mock_dir: Option<PathBuf>,
+    pub(super) mock_dir: Option<PathBuf>,
+    #[arg(skip)]
+    pub(super) prompt: Option<super::project::Prompt>,
     /// Stop after the first failing case.
     #[arg(short = 'F', long)]
     fail_fast: bool,
@@ -68,6 +70,10 @@ pub struct TestArgs {
 
 pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
     let fixture_paths = collect_fixture_paths(&args.paths);
+    if fixture_paths.is_empty() {
+        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
+        return ExitCode::NotFound.as_i32();
+    }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
         match load_fixture(path) {
@@ -123,7 +129,11 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
         .enable_time()
         .build()
         .expect("tokio runtime");
-    let subject = super::subject::build_run_subject(&fixture_paths, &fixtures, "mock", None, None);
+    let mut subject =
+        super::subject::build_run_subject(&fixture_paths, &fixtures, "mock", None, None);
+    if let Some(prompt) = args.prompt {
+        subject.system_prompt = prompt.resolve(&mut fixtures, false);
+    }
     let mut run = runtime.block_on(run_fixtures(fixtures, runner_config));
     run.subject = Some(subject);
 

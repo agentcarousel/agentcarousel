@@ -23,7 +23,7 @@ Mock runs replay responses keyed by case ID for repeatable local and CI checks. 
 
 ## Fixture
 
-A `FixtureFile` describes one skill or agent. A typical suite stores its test cases in `fixtures/<skill>/cases.yaml`, optional golden reference outputs in `golden/`, and fixture bundle metadata in `bundle.manifest.json`. For a live model, agc uses the first inline system message when present, otherwise it looks for `fixtures/<skill>/prompt.md` from the working directory. Write the cases and tag them by the behavior they exercise. [Fixture format](fixture-format.md)
+A `FixtureFile` describes one skill or agent. A [self-contained project](projects.md) keeps its cases in `.agc/fixtures/` and selects its instructions in `.agc/project.toml`. A legacy suite stores its test cases in `fixtures/<skill>/cases.yaml`, optional golden reference outputs in `golden/`, and fixture bundle metadata in `bundle.manifest.json`. For live generation, an inline system message takes priority. Otherwise AGC uses the project instructions or, for legacy suites, looks for `fixtures/<skill>/prompt.md` from the working directory. Write the cases and tag them by the behavior they exercise. [Fixture format](fixture-format.md)
 
 ## Case
 

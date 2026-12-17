@@ -15,12 +15,16 @@ use std::path::{Path, PathBuf};
 /// `sha256:<hex>` of a file's raw bytes, or `None` if it cannot be read.
 pub(crate) fn file_digest(path: &Path) -> Option<FileDigest> {
     let bytes = std::fs::read(path).ok()?;
+    Some(content_digest(path, &bytes))
+}
+
+pub(super) fn content_digest(path: &Path, bytes: &[u8]) -> FileDigest {
     let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    Some(FileDigest {
+    hasher.update(bytes);
+    FileDigest {
         path: display_path(path),
         sha256: format!("sha256:{}", hex_lower(hasher.finalize().as_ref())),
-    })
+    }
 }
 
 fn display_path(path: &Path) -> String {

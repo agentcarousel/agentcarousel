@@ -34,12 +34,12 @@ Open an issue with the title `Fixture proposal: <skill-or-agent-id>` and fill in
 
 | Section | Your answers |
 |---|---|
-| **Skill / agent id** | Stable kebab-case id matching the fixture filename. |
+| **Skill / agent id** | Stable kebab-case id matching the project directory. |
 | **Goal** | One sentence: what user intent does this fixture prove? |
 | **Cases** | Table or list: case id, one-line description, tags (`smoke`, `happy-path`, `error-handling`). |
 | **Tool calls** | Names and trigger conditions, or "none". |
 
-After issue acceptance, copy [templates/fixture-skeleton.yaml](templates/fixture-skeleton.yaml) to `fixtures/<skill-or-agent-id>/cases.yaml`. Then run `validate` and `test` until both pass before opening a PR.
+After issue acceptance, copy [templates/fixture-skeleton.yaml](templates/fixture-skeleton.yaml) to `.agc/fixtures/cases.yaml` inside your [project](docs/projects.md). Validate the suite and run it from the project directory before opening a PR.
 
 See [docs/getting-started.md](docs/getting-started.md) for the full process and [docs/fixture-format.md](docs/fixture-format.md) for field reference.
 
@@ -68,8 +68,8 @@ Requires stable Rust (1.95+; the repo pins a toolchain in `rust-toolchain.toml`)
 git clone https://github.com/agentcarousel/agentcarousel && cd agentcarousel
 cargo build -p agentcarousel                         # debug binary at target/debug/agc
 cargo test --all                                     # unit and integration tests, all offline
-./target/debug/agc validate fixtures/                # the example suites are well formed
-./target/debug/agc test fixtures/ --filter-tags smoke --offline true   # offline smoke run, no API key
+for project in skills/* agents/*; do ./target/debug/agc validate "$project"; done
+./target/debug/agc test skills/ambient-scribe --filter-tags smoke --offline true   # offline smoke run, no API key
 ```
 
 Before you push, run the same gates CI runs:
@@ -109,7 +109,7 @@ To add a command: create `cli/<name>.rs`, register it in the `Command` enum in `
 
 ## Good first issues
 
-Look for the [`good first issue`](https://github.com/agentcarousel/agentcarousel/labels/good%20first%20issue) label. Small fixture additions to `fixtures/prompt-injection-detector/` and doc fixes are always welcome.
+Look for the [`good first issue`](https://github.com/agentcarousel/agentcarousel/labels/good%20first%20issue) label. Small fixture additions to `skills/prompt-injection-detector/` and doc fixes are always welcome.
 
 ---
 

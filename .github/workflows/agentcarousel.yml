@@ -105,31 +105,35 @@ jobs:
             --with-requirements crates/agentcarousel/frameworks/langgraph/requirements.txt \
             python crates/agentcarousel/tests/framework_adapters.py
       - name: Validate fixtures
-        run: ./target/debug/agc validate fixtures/ --json | tee validate-report.json
+        run: |
+          for dir in skills/* agents/*; do
+            ./target/debug/agc validate "$dir" --json | tee "validate-${dir##*/}.json"
+          done
       - name: Check the ATF summary in the validate report
-        run: jq -e '.data.atf_summary.fixture_files_loaded > 0' validate-report.json
+        run: jq -e '.data.atf_summary.fixture_files_loaded > 0' validate-*.json
       - name: Bundle verify (every bundle, directory and manifest forms)
         run: |
-          for dir in fixtures/*/; do
-            dir="${dir%/}"
+          for manifest in skills/*/.agc/bundle.manifest.json; do
+            dir="${manifest%/.agc/*}"
             ./target/debug/agc bundle verify "$dir"
-            ./target/debug/agc bundle verify "$dir/bundle.manifest.json"
+            ./target/debug/agc bundle verify "$manifest"
           done
       - name: Bundle manifest hashes are current
         run: |
-          for dir in fixtures/*/; do
+          for manifest in skills/*/.agc/bundle.manifest.json; do
+            dir="${manifest%/.agc/*}"
             ./target/debug/agc bundle pack "${dir%/}"
           done
-          if ! git diff --exit-code -- 'fixtures/*/bundle.manifest.json'; then
+          if ! git diff --exit-code -- 'skills/*/.agc/bundle.manifest.json'; then
             echo "::error::Bundle manifest sha256 values are stale. Run 'agc bundle pack' on each bundle and commit the updated manifests."
             exit 1
           fi
       - name: Offline smoke tests
-        # Every smoke case needs an agent_response stub in mocks/ (one file per bundle).
         run: |
-          ./target/debug/agc test fixtures/ \
-            --filter-tags smoke \
-            --offline true | tee test-results-smoke.json
+          for dir in skills/ambient-scribe skills/prompt-injection-detector; do
+            ./target/debug/agc test "$dir" --filter-tags smoke --offline true | tee "test-results-${dir##*/}.json"
+          done
+          ./target/debug/agc eval skills/parcel-review --runs 5 | tee test-results-parcel-review.json
       - name: OSCAL Assessment Results conform to NIST schema
         env:
           OSCAL_AR_SCHEMA: https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-results_schema.json
@@ -189,7 +193,7 @@ jobs:
         with:
           name: fixture-reports
           path: |
-            validate-report.json
-            test-results-smoke.json
+            validate-*.json
+            test-results-*.json
           retention-days: 7
           if-no-files-found: ignore

@@ -217,9 +217,9 @@ jobs:
           BIN="target/${TARGET}/release/agc"
           "${BIN}" --version | tee version.txt
           grep -F "${VERSION}" version.txt
-          "${BIN}" validate fixtures/
-          "${BIN}" bundle verify fixtures/prompt-injection-detector
-          "${BIN}" test fixtures/prompt-injection-detector/ --filter-tags smoke --offline true
+          "${BIN}" validate skills/prompt-injection-detector
+          "${BIN}" bundle verify skills/prompt-injection-detector
+          "${BIN}" test skills/prompt-injection-detector/ --filter-tags smoke --offline true
 
       - name: Note cross-built target
         if: ${{ !matrix.can_run }}

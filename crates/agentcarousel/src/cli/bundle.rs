@@ -31,7 +31,7 @@ pub struct BundleArgs {
 enum BundleCommand {
     /// Update manifest hashes and create a .tar.gz archive.
     Pack {
-        /// Directory containing bundle.manifest.json.
+        /// Project with .agc/bundle.manifest.json or legacy bundle directory.
         #[arg(value_name = "DIR", default_value = ".")]
         dir: PathBuf,
         /// Archive path (defaults to a file in bundle_packs/).
@@ -131,12 +131,31 @@ fn resolve_bundle_artifact_path(bundle_root: &Path, relative: &str) -> Result<Pa
     if !named {
         return Err(format!("manifest path `{relative}` does not name a file"));
     }
+    super::framework::checked_under(
+        bundle_root,
+        out.strip_prefix(bundle_root).map_err(|e| e.to_string())?,
+    )?;
     Ok(out)
+}
+
+const PROJECT_MANIFEST: &str = ".agc/bundle.manifest.json";
+
+fn manifest_in(root: &Path) -> PathBuf {
+    let legacy = root.join("bundle.manifest.json");
+    if legacy.exists() || !root.join(PROJECT_MANIFEST).exists() {
+        legacy
+    } else {
+        root.join(PROJECT_MANIFEST)
+    }
 }
 
 fn pack_bundle(dir: &Path, out: Option<&Path>) -> Result<PathBuf, String> {
     let dir = dir.canonicalize().map_err(|err| err.to_string())?;
-    let manifest_path = dir.join("bundle.manifest.json");
+    let manifest_path = manifest_in(&dir);
+    let project = manifest_path.ends_with(PROJECT_MANIFEST);
+    if project {
+        super::framework::checked_under(&dir, Path::new(PROJECT_MANIFEST))?;
+    }
     if manifest_path.exists() {
         update_manifest_hashes(&manifest_path, &dir)?;
     } else {
@@ -156,8 +175,27 @@ fn pack_bundle(dir: &Path, out: Option<&Path>) -> Result<PathBuf, String> {
     let archive = fs::File::create(&out_path).map_err(|err| err.to_string())?;
     let encoder = GzEncoder::new(archive, Compression::default());
     let mut tar = Builder::new(encoder);
-    tar.append_dir_all(".", &dir)
-        .map_err(|err| err.to_string())?;
+    if project {
+        // A project can contain credentials, local history, and a virtualenv.
+        // Only distribute the files explicitly covered by the manifest.
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let mut listed = BTreeSet::new();
+        verify_entries(&manifest, "fixtures", &dir, &mut listed)?;
+        verify_entries(&manifest, "mocks", &dir, &mut listed)?;
+        if listed.is_empty() {
+            return Err("No project bundle files listed".into());
+        }
+        listed.insert(PROJECT_MANIFEST.into());
+        for relative in listed {
+            tar.append_path_with_name(dir.join(&relative), relative)
+                .map_err(|e| e.to_string())?;
+        }
+    } else {
+        tar.append_dir_all(".", &dir)
+            .map_err(|err| err.to_string())?;
+    }
     tar.finish().map_err(|err| err.to_string())?;
     Ok(out_path)
 }
@@ -177,6 +215,13 @@ fn verify_bundle(path: Option<&Path>) -> Result<PathBuf, String> {
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
+            let root = if root.file_name().is_some_and(|n| n == ".agc") {
+                root.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."))
+            } else {
+                root
+            };
             verify_manifest(path, root)?;
             return Ok(root.to_path_buf());
         }
@@ -185,7 +230,7 @@ fn verify_bundle(path: Option<&Path>) -> Result<PathBuf, String> {
             // outside the temp dir; the temp dir is removed on every return path.
             let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
             super::safe_extract::extract_tar_gz(path, tmp.path()).map_err(|err| err.to_string())?;
-            let manifest_path = tmp.path().join("bundle.manifest.json");
+            let manifest_path = manifest_in(tmp.path());
             verify_manifest(&manifest_path, tmp.path())?;
             return Ok(path.to_path_buf());
         }
@@ -194,7 +239,7 @@ fn verify_bundle(path: Option<&Path>) -> Result<PathBuf, String> {
             path.display()
         ));
     }
-    let manifest_path = path.join("bundle.manifest.json");
+    let manifest_path = manifest_in(path);
     verify_manifest(&manifest_path, path)?;
     Ok(path.to_path_buf())
 }
@@ -230,6 +275,9 @@ fn update_entries(manifest: &mut Value, field: &str, root: &Path) -> Result<(), 
 }
 
 fn verify_manifest(manifest_path: &Path, root: &Path) -> Result<(), String> {
+    if manifest_path.ends_with(PROJECT_MANIFEST) {
+        super::framework::checked_under(root, Path::new(PROJECT_MANIFEST))?;
+    }
     if !manifest_path.exists() {
         return Err("bundle.manifest.json not found".to_string());
     }

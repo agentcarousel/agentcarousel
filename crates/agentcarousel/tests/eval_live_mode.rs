@@ -20,7 +20,7 @@ fn eval_live_requires_generator_key() {
         .env_remove("AGENTCAROUSEL_JUDGE_KEY")
         .args([
             "eval",
-            "examples/example-skill.yaml",
+            "skills/parcel-review",
             "--execution-mode",
             "live",
             "--model",

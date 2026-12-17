@@ -4,6 +4,12 @@
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 
+## Project directories
+
+Run `agc init --skill SKILL.md` to prepare tests for a skill. Substitute `prompt.md` if that file holds the instructions. Use `--dir` to select a project or `--dry-run` to preview the files.
+
+The commands `agc eval`, `agc test`, `agc validate` and `agc promote` accept a [project directory](projects.md) in place of fixture paths. With no paths, they look for the nearest project. For example, run `agc eval skills/parcel-review` from this checkout or `agc eval` from the skill directory.
+
 ## Local agents
 
 Start in your project directory. Select `google-adk`, `openai-agents`, `langgraph` or `http` with `agc init --framework`. See [Getting Started](getting-started.md#test-your-own-agent) for setup and [the framework guide](local-agents.md) for supported versions.
@@ -47,7 +53,7 @@ Examples using `fixtures/hello/` assume a suite you created at that path. For a 
 
 ## agc validate
 
-Check fixtures for schema errors, ID format, weight sums, and path safety. Scans `.` when no path is given.
+Check fixtures for schema errors, ID format, weight sums, and path safety. Outside a project, scans `.` when no path is given.
 
 ```bash
 agc validate [paths] [flags]
@@ -170,7 +176,7 @@ Exits `0` when the eval gate passes and `1` for failed cases, held cases, or sco
 |---|---|---|---|---|
 | `--config <file>` | path | auto-discovered | No | Config file for `batch fetch`. |
 
-Check on or collect an Anthropic async batch eval. Set `ANTHROPIC_API_KEY` and use a Claude model. Run fetch from the submission directory so it can read `.agc/batch_state`.
+Check on or collect an Anthropic async batch eval. Set `ANTHROPIC_API_KEY` and use a Claude model. For a project, run fetch from its root. For explicit fixtures, run fetch from the submission directory so it can read `.agc/batch_state`.
 
 ```bash
 agc eval fixtures/hello/ --execution-mode batch --model claude-haiku-4-5-20251001
@@ -461,10 +467,10 @@ When the bundle carries `evidence.json` and `attestation.intoto.json`, verify al
 
 ## agc bundle
 
-Pack or verify fixture bundles.
+For [projects](projects.md), pass the project root to pack or verify the files listed in `.agc/bundle.manifest.json`. The archive contains those files and the manifest. Legacy bundles with a root-level manifest still include the full directory.
 
 ```bash
-agc bundle pack [dir] [-o <out.tar.gz>]       # dir holds bundle.manifest.json (default: .)
+agc bundle pack [dir] [-o <out.tar.gz>]       # project or legacy bundle directory (default: .)
 agc bundle verify [path]                      # check a bundle directory or .tar.gz against its manifest
 ```
 

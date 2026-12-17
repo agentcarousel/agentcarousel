@@ -68,7 +68,7 @@ ollama pull qwen2.5:7b
 python scripts/check-calendar.py
 ```
 
-The first prompt checks for a time and place. The second checks whether both people still agree. On one run, Qwen went from **15/20 to 20/20** correct decisions. All five improvements came from the [cancelled sitter chat](../examples/calendar/cases.yaml). Results vary.
+The first prompt checks for a time and place. The second checks whether both people still agree. On one run, Qwen went from **15/20 to 20/20** correct decisions. All five improvements came from the [cancelled sitter chat](../agents/calendar/.agc/fixtures/cases.yaml). Results vary.
 
 For a working example without a model download, [create a framework starter](local-agents.md#try-a-starter).
 

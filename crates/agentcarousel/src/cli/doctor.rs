@@ -40,9 +40,9 @@ pub fn run_doctor(args: DoctorArgs, config: &ResolvedConfig) -> i32 {
     ];
 
     if Path::new(".agc/project.toml").exists() {
-        let result = super::framework::trust::diagnostic();
+        let result = super::project::diagnostic();
         checks.push(Check {
-            label: "Framework integration",
+            label: "Project integration",
             status: if result.is_ok() {
                 CheckStatus::Ok
             } else {

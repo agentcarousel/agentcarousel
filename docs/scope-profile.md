@@ -1,6 +1,6 @@
 # Scope profile (`scope.yaml`)
 
-A test result is easier to understand when you know what the test did and did not cover. A scope profile records that information beside the fixture, including the agent's purpose, its tools and data, and areas left out of testing. It lives next to `cases.yaml`:
+A test result is easier to understand when you know what the test did and did not cover. A scope profile records that information beside the fixture, including the agent's purpose, its tools and data, and areas left out of testing. In a [project](projects.md), put the profile in `.agc/scope.yaml` and the cases in `.agc/fixtures/cases.yaml`. Try `agc scope check skills/ambient-scribe` from the repository root. Legacy suites keep the files together.
 
 ```
 fixtures/my-agent/
@@ -40,6 +40,6 @@ The schema is `schemas/scope-profile.schema.json`. Unknown fields are rejected.
 | `risk_distribution` | | `{category, share_pct, rationale, tags}`; shares sum to 100 (±0.5). A case counts toward a category when it carries one of the category's tags |
 | `tool_calls_observed` | | Must be `false` in the scope profile. Adapter run evidence separately records observed calls. |
 
-See [the ambient scribe scope profile](../fixtures/ambient-scribe/scope.yaml) for a worked example. Risk categories can name tags from a crosswalk such as [AIUC-1](frameworks/aiuc-1.md) (for example `aiuc-1:D001`) so the planned split lines up with the controls you report on.
+See [the ambient scribe scope profile](../skills/ambient-scribe/.agc/scope.yaml) for a worked example. Risk categories can name tags from a crosswalk such as [AIUC-1](frameworks/aiuc-1.md) (for example `aiuc-1:D001`) so the planned split lines up with the controls you report on.
 
 [Fixture format](fixture-format.md) · [Agent adapter](agent-adapter.md)

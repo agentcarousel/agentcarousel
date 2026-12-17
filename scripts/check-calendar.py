@@ -36,11 +36,11 @@ def check(data):
 def live():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "calendar"
-        shutil.copytree(Path(__file__).resolve().parents[1] / "examples/calendar", work)
+        shutil.copytree(Path(__file__).resolve().parents[1] / "agents/calendar", work)
         (work / "agentcarousel.toml").write_text('[report]\nhistory_db = "test.db"\n')
         for version in ("v1", "v2"):
             result = subprocess.run(
-                ["agc", "eval", "cases.yaml", "--execution-mode", "live", "--agent-cmd",
+                ["agc", "eval", ".", "--execution-mode", "live", "--agent-cmd",
                  "python agent.py local " + version, "--runs", "5", "--concurrency", "1",
                  "--run-id", version, "--json"],
                 cwd=work, stdout=subprocess.PIPE, timeout=3600,
