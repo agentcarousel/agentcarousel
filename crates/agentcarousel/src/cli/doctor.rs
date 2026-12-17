@@ -31,7 +31,7 @@ struct Check {
 }
 
 pub fn run_doctor(args: DoctorArgs, config: &ResolvedConfig) -> i32 {
-    let checks = vec![
+    let mut checks = vec![
         check_api_keys(),
         check_config_file(),
         check_history_db(),
@@ -39,6 +39,18 @@ pub fn run_doctor(args: DoctorArgs, config: &ResolvedConfig) -> i32 {
         check_schema_file(config),
     ];
 
+    if Path::new(".agc/project.toml").exists() {
+        let result = super::framework::trust::diagnostic();
+        checks.push(Check {
+            label: "Framework integration",
+            status: if result.is_ok() {
+                CheckStatus::Ok
+            } else {
+                CheckStatus::Fail
+            },
+            detail: result.unwrap_or_else(|e| e),
+        });
+    }
     if args.json {
         return output_json(&checks);
     }
@@ -210,7 +222,11 @@ fn check_history_db() -> Check {
 }
 
 fn check_fixtures_dir() -> Check {
-    let fixtures = Path::new("fixtures");
+    let fixtures = Path::new(if Path::new(".agc/project.toml").exists() {
+        ".agc/fixtures"
+    } else {
+        "fixtures"
+    });
     if fixtures.is_dir() {
         let count = std::fs::read_dir(fixtures)
             .map(|iter| iter.count())
@@ -218,7 +234,7 @@ fn check_fixtures_dir() -> Check {
         Check {
             label: "Fixtures directory",
             status: CheckStatus::Ok,
-            detail: format!("fixtures/ ({count} entries)"),
+            detail: format!("{}/ ({count} entries)", fixtures.display()),
         }
     } else {
         Check {
@@ -231,7 +247,13 @@ fn check_fixtures_dir() -> Check {
 
 fn check_schema_file(config: &ResolvedConfig) -> Check {
     let schema_path = resolve_schema_path(config);
-    if schema_path.exists() {
+    if config.validate.schema_dir == Path::new("schemas") && !schema_path.exists() {
+        Check {
+            label: "JSON Schema",
+            status: CheckStatus::Ok,
+            detail: "Embedded fixture schema".into(),
+        }
+    } else if schema_path.exists() {
         Check {
             label: "JSON Schema",
             status: CheckStatus::Ok,

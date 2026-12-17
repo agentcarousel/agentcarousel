@@ -28,6 +28,9 @@ use super::GlobalOptions;
     after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
 )]
 pub struct EvalArgs {
+    /// Run the trusted local agent live against reviewed .agc/fixtures.
+    #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["paths","agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
+    target: Option<String>,
     /// Suite files or directories.
     #[arg(value_name = "PATHS", default_value = "fixtures")]
     paths: Vec<PathBuf>,
@@ -169,11 +172,23 @@ fn adapter_reported_model(run: &crate::core::Run) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
+pub fn run_eval_command(
+    mut args: EvalArgs,
+    config: &ResolvedConfig,
+    globals: &GlobalOptions,
+) -> i32 {
     if globals.verbose >= 2 {
         std::env::set_var("AGENTCAROUSEL_DEBUG_JUDGE", "1");
     }
 
+    if args.target.is_some() {
+        if let Err(e) = super::framework::load() {
+            return super::framework::finish(Err(e), globals.json);
+        }
+        args.paths = vec![".agc/fixtures".into()];
+        args.mock_dir = Some(".agc/mocks".into());
+        args.execution_mode = GenerationMode::Live;
+    }
     let fixture_paths = collect_fixture_paths(&args.paths);
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
@@ -190,6 +205,35 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
         }
     }
 
+    if args.target.is_some() {
+        let cases: Vec<_> = fixtures.iter().flat_map(|f| &f.cases).collect();
+        if cases.is_empty() || args.runs == 0 {
+            return super::framework::finish(
+                Err(
+                    "No accepted cases or rotations. Run agc review and use --runs 1 or more"
+                        .into(),
+                ),
+                globals.json,
+            );
+        }
+        if args.evaluator != "rules"
+            || config.eval.default_evaluator != "rules"
+            || fixtures.iter().any(|f| {
+                f.defaults
+                    .as_ref()
+                    .and_then(|d| d.evaluator.as_deref())
+                    .is_some_and(|v| v != "rules")
+            })
+            || cases.iter().any(|c| {
+                c.input.env_overrides.is_some()
+                    || c.evaluator_config.as_ref().is_some_and(|e| {
+                        e.evaluator != "rules" || e.process_cmd.is_some() || e.golden_path.is_some()
+                    })
+            })
+        {
+            return super::framework::finish(Err("Named targets require rules without environment overrides or executable evaluators".into()),globals.json);
+        }
+    }
     let judge_selected = is_judge_selected(&args, &fixtures);
     if judge_selected && !args.judge {
         eprintln!("error: judge evaluator selected; rerun with --judge");
@@ -222,7 +266,18 @@ pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &Globa
         return ExitCode::ConfigError.as_i32();
     }
     let judge_enabled = args.judge && judge_selected;
-    let agent_adapter = match resolve_agent_adapter(&args) {
+    let plan = if args.target.is_some() {
+        match super::framework::trust::authorize() {
+            Ok(plan) => Some(plan),
+            Err(e) => return super::framework::finish(Err(e), globals.json),
+        }
+    } else {
+        None
+    };
+    let agent_adapter = match plan.as_ref().map_or_else(
+        || resolve_agent_adapter(&args),
+        |p| Ok(Some(p.adapter.clone())),
+    ) {
         Ok(adapter) => adapter,
         Err(err) => {
             eprintln!("error: {err}");
@@ -405,7 +460,9 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         }
     }
 
-    prefetch_pricing();
+    if plan.is_none() {
+        prefetch_pricing();
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_io()
@@ -420,6 +477,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         agent_adapter.as_ref(),
     );
     let mut run = runtime.block_on(run_eval(fixtures, eval_config));
+    run.summary.integration = plan.map(|p| p.identity);
     run.subject = Some(subject);
 
     let judge_model_for_cost = if args.judge {

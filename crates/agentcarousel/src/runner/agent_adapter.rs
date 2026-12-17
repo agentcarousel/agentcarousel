@@ -33,7 +33,13 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// Runner-selected transport for the agent under test.
 #[derive(Debug, Clone)]
 pub enum AgentAdapterConfig {
-    Stdio { command: Vec<String> },
+    Stdio {
+        command: Vec<String>,
+    },
+    Framework {
+        command: Vec<String>,
+        credentials: Vec<String>,
+    },
     Http(HttpAgentConfig),
 }
 
@@ -301,7 +307,11 @@ pub async fn run_agent_case(
     let forbidden_tools = case.expected.forbidden_tools.as_deref().unwrap_or_default();
     let state = ProtocolState::new(mock_engine, mock_strict, forbidden_tools);
     match adapter {
-        AgentAdapterConfig::Stdio { command } => run_stdio(case, command, state).await,
+        AgentAdapterConfig::Stdio { command } => run_stdio(case, command, state, None).await,
+        AgentAdapterConfig::Framework {
+            command,
+            credentials,
+        } => run_stdio(case, command, state, Some(credentials)).await,
         AgentAdapterConfig::Http(http) => http.run_case(case, state).await,
     }
 }
@@ -310,6 +320,7 @@ async fn run_stdio(
     case: &Case,
     command: &[String],
     mut state: ProtocolState<'_>,
+    credentials: Option<&[String]>,
 ) -> AdapterOutcome {
     let Some((program, args)) = command.split_first() else {
         state.outcome.error = Some("agent command is empty".to_string());
@@ -317,15 +328,22 @@ async fn run_stdio(
     };
 
     let mut command = Command::new(program);
+    if let Some(names) = credentials {
+        command.env_clear();
+        for name in names {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+    } else {
+        command.envs(case.input.env_overrides.iter().flatten());
+    }
     // Own process group on Unix, so a timeout kills everything the agent started (e.g. the
     // python under `sh -c`), not just the direct child.
     #[cfg(unix)]
     command.process_group(0);
     let mut child = match command
         .args(args)
-        // The operator chose this command, so it gets their environment as-is, plus the
-        // case's overrides. Secrets are scrubbed from what agc records, not from the agent.
-        .envs(case.input.env_overrides.iter().flatten())
         .env("AGC_AGENT_PROTOCOL", PROTOCOL)
         .env("AGC_CASE_ID", &case.id.0)
         .stdin(Stdio::piped())

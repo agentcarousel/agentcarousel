@@ -94,7 +94,9 @@ fn adapter_identity(adapter: &AgentAdapterConfig) -> AgentAdapterIdentity {
                 endpoint_sha256: Some(format!("sha256:{}", hex_lower(digest.as_ref()))),
             };
         }
-        AgentAdapterConfig::Stdio { command } => command,
+        AgentAdapterConfig::Stdio { command } | AgentAdapterConfig::Framework { command, .. } => {
+            command
+        }
     };
     let cwd = std::env::current_dir().ok();
     let files = command

@@ -11,6 +11,12 @@ Sam still has a table. Alex might not have childcare. We want the assistant to c
 
 Already ran the [README example](../README.md#try-it-in-two-minutes)? [Compare the prompts](#change-one-thing).
 
+## Choose what to test
+
+- **A model or prompt.** The calendar example below uses a live model to choose one action. To send fixture messages straight to a model, run `agc eval fixtures/ --execution-mode live --model ollama/qwen2.5:7b --generator-endpoint http://127.0.0.1:11434/api/generate` from a project with fixtures. For hosted inference, set `OPENAI_API_KEY` and run `agc eval fixtures/ --execution-mode live --model gpt-4o-mini`. Hosted inference sends the messages to the provider and may incur charges. Direct model runs omit your application's memory, orchestration and tool execution.
+- **An agent you built.** Use the [local framework guide](local-agents.md) to initialize, discover tests, review assumptions and authorize your agent. Framework dependencies and inference take additional time.
+- **A deployed service.** Use [explicit HTTP transport](agent-adapter.md#http-transport) with an authorized endpoint. Named targets only support local applications.
+
 ## Install AgentCarousel
 
 Use Bash or Zsh with Git and Python 3 on macOS or Linux. The example uses only the Python standard library.
