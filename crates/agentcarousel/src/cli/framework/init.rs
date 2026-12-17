@@ -1,4 +1,6 @@
 use super::*;
+use console::style;
+use init_view::{field, heading, section};
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
 pub struct InitArgs {
@@ -222,19 +224,58 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
  _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
  };
     let summary = serde_json::json!({"directory":root,"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
-    if !json && !verbose {
-        eprintln!("Agent {name}  ·  {}  ·  {entry}", f.display);
-        eprintln!("Project directory: {}", root.display());
-        for path in &new {
-            eprintln!("  Create  {}", path.display());
+    let missing_dirs = dirs.iter().filter(|d| !root.join(d).exists()).count();
+    if !json {
+        eprintln!(
+            "\n{}  ·  {}",
+            heading("Agent setup"),
+            style(&name).bold().green()
+        );
+        field("Framework", f.display);
+        field("Directory", command_path(root)?);
+        field("Entry", &entry);
+        field(
+            "Target",
+            if id == "http" {
+                "local · HTTP"
+            } else {
+                "local · standard input and output"
+            },
+        );
+        if id != "http" {
+            field(
+                "Tested with",
+                f.requirements.lines().collect::<Vec<_>>().join(", "),
+            );
         }
-        for path in &conflicts {
-            eprintln!("  Conflict  {}", path.display());
+        section("Integration files");
+        for path in files.keys() {
+            eprintln!(
+                "{}",
+                init_view::planned_file(path, new.contains(&path), conflicts.contains(&path))
+            );
         }
-        if args.dry_run {
-            eprintln!("Dry run. No files written.");
+        if missing_dirs > 0 {
+            eprintln!("\n  Directories to create for the local integration  {missing_dirs}");
         }
-    } else if !json || !args.yes && !args.dry_run {
+        if !conflicts.is_empty() {
+            eprintln!(
+                "\n{}",
+                style("Setup blocked. Existing files will be preserved.")
+                    .red()
+                    .bold()
+            );
+        } else if args.dry_run {
+            eprintln!("\n{}", style("Dry run. No files written.").yellow());
+            if !new.is_empty() || missing_dirs > 0 {
+                eprintln!("Run again without --dry-run to apply this plan.");
+            }
+        } else if !new.is_empty() || missing_dirs > 0 {
+            eprintln!(
+                "\nOnly missing files and directories will be created. The agent will not run."
+            );
+        }
+    } else if !args.yes && !args.dry_run {
         eprintln!("{}", serde_json::to_string_pretty(&summary).unwrap())
     }
     if !conflicts.is_empty() && !args.dry_run {
@@ -242,9 +283,15 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             "Existing files differ {conflicts:?}. Preview with --dry-run"
         ));
     }
-    if !args.dry_run && (!new.is_empty() || dirs.iter().any(|d| !root.join(d).exists())) {
+    let changed = !new.is_empty() || missing_dirs > 0;
+    if !args.dry_run && changed {
         if !args.yes {
-            confirm("Create missing integration files?")?
+            confirm(
+                &style("Create missing integration files?")
+                    .bold()
+                    .cyan()
+                    .to_string(),
+            )?
         }
         let mut created = Vec::new();
         let mut made = Vec::new();
@@ -273,8 +320,51 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             return Err(e.to_string());
         }
     }
-    if !json && !verbose && !args.dry_run {
-        eprintln!("{next}");
+    if !json && !args.dry_run {
+        let status = if changed {
+            "Integration created"
+        } else {
+            "Already initialized"
+        };
+        eprintln!(
+            "\n{}  ·  {}",
+            style(status).green().bold(),
+            style(".agc/project.toml").bold()
+        );
+        section("Next steps");
+        if root != Path::new(".") {
+            eprintln!("  cd -- {}", command_path(root)?);
+        }
+        if args.starter {
+            if id == "http" {
+                eprintln!("  Start the service in a separate terminal");
+                eprintln!("  {}", style("python agent.py").cyan());
+            } else {
+                eprintln!("  Prepare the Python environment");
+                eprintln!("  {}", style("python -m venv .venv").cyan());
+                eprintln!(
+                    "  {}",
+                    style(".venv/bin/python -m pip install -r requirements.txt").cyan()
+                );
+            }
+        }
+        eprintln!("  Inspect the local target before authorizing it");
+        eprintln!("  {}", style("agc trust --target local --show").cyan());
+        if !args.starter {
+            let source = if id == "http" {
+                " --source description.md"
+            } else {
+                ""
+            };
+            eprintln!("  Preview suggested tests with a local model");
+            eprintln!(
+                "  {}",
+                style(format!(
+                    "agc discover{source} --model ollama/qwen2.5:7b --preview"
+                ))
+                .cyan()
+            );
+        }
     }
     if json {
         println!("{summary}")
@@ -284,7 +374,11 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
 
 fn choose(label: &str, count: usize) -> Result<Option<usize>, String> {
     loop {
-        eprint!("\n{label} [1–{count}, Enter to finish] ");
+        eprint!(
+            "\n{} {} ",
+            style(label).bold().cyan(),
+            style(format!("[1–{count}, Enter to finish]")).bold()
+        );
         let mut answer = String::new();
         io::stdin()
             .read_line(&mut answer)
@@ -299,7 +393,10 @@ fn choose(label: &str, count: usize) -> Result<Option<usize>, String> {
                 }
             }
         }
-        eprintln!("Choose a number from 1 to {count}.");
+        eprintln!(
+            "{}",
+            style(format!("Choose a number from 1 to {count}.")).yellow()
+        );
     }
 }
 
@@ -322,20 +419,36 @@ fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), St
         );
         return Ok(());
     }
-    eprintln!("\nStandalone skill  ·  {}\n", skill.name);
-    eprintln!("  Directory      {}", command_path(&dir)?);
-    eprintln!("  Instructions   SKILL.md");
+    eprintln!(
+        "\n{}  ·  {}",
+        heading("Standalone skill"),
+        style(&skill.name).bold().magenta()
+    );
+    field("Directory", command_path(&dir)?);
+    section("Skill files");
+    field("Instructions", "SKILL.md");
     if let Some(warning) = &skill.warning {
-        eprintln!("  {warning}");
+        eprintln!("  {}", style(warning).yellow());
     }
     let local = |p: &Path| Path::new(".").join(p.strip_prefix(skill.directory()).unwrap());
     if let Some(p) = &skill.prompt {
-        eprintln!("  Prompt         {}", command_path(&local(p))?);
+        field("Prompt", command_path(&local(p))?);
+    }
+    for suite in &skill.suites {
+        field("Test cases", command_path(&local(suite))?);
     }
     if let Some(p) = &skill.mocks {
-        eprintln!("  Recordings     {}", command_path(&local(p))?);
+        field("Recordings", command_path(&local(p))?);
+    } else {
+        field(
+            "Recordings",
+            style("No mocks/responses.json found. Replay unavailable.").yellow(),
+        );
     }
-    eprintln!("\nNo integration files needed.");
+    eprintln!("\n{}", style("No integration files needed.").green().bold());
+    if args.dry_run {
+        eprintln!("{}", style("Dry run. No action will run.").yellow());
+    }
     if skill.suites.is_empty() {
         eprintln!(
             "Add cases.yaml beside SKILL.md or in fixtures/{}/ to test this skill.",
@@ -345,18 +458,34 @@ fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), St
     }
     let interactive = !args.dry_run && !args.yes && io::stdin().is_terminal();
     let mut actions = Vec::new();
-    eprintln!("\nRun from the skill directory");
+    section(if interactive {
+        "Choose a check"
+    } else {
+        "Available checks"
+    });
+    eprintln!("  Validation checks the fixture format without running the skill.");
+    if skill.mocks.is_some() {
+        eprintln!("  Replay scores fixed answers. It makes no model calls.");
+    }
     if dir != Path::new(".") {
-        eprintln!("  cd -- {}", command_path(&dir)?);
+        eprintln!("\n  To run these commands manually, first change directories");
+        eprintln!(
+            "  {}",
+            style(format!("cd -- {}", command_path(&dir)?)).cyan()
+        );
     }
     for suite in &skill.suites {
         let path = local(suite);
         let path = path.to_str().unwrap();
         let mut add = |label: &str, argv: Vec<&str>| -> Result<(), String> {
             eprintln!(
-                "\n  {}  {label}\n     agc {}",
-                actions.len() + 1,
-                shlex::try_join(argv.iter().copied()).map_err(|e| e.to_string())?
+                "\n{}\n       {}",
+                init_view::option(actions.len() + 1, label),
+                style(format!(
+                    "agc {}",
+                    shlex::try_join(argv.iter().copied()).map_err(|e| e.to_string())?
+                ))
+                .cyan()
             );
             actions.push(argv.into_iter().map(String::from).collect::<Vec<_>>());
             Ok(())
@@ -381,7 +510,16 @@ fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), St
     if interactive {
         if let Some(i) = choose("Run an action", actions.len())? {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let status = std::process::Command::new(exe)
+            let mut command = std::process::Command::new(exe);
+            if !console::colors_enabled() {
+                // The replay progress bar checks stderr color support independently.
+                command
+                    .arg("--no-color")
+                    .env("NO_COLOR", "1")
+                    .env("CLICOLOR_FORCE", "0");
+            }
+            eprintln!();
+            let status = command
                 .args(&actions[i])
                 .current_dir(dir)
                 .status()

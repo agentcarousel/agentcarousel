@@ -1,5 +1,6 @@
 //! Bounded static inspection. Discover agent declarations and standalone skills without executing them.
 use super::*;
+use console::style;
 use regex::Regex;
 use std::path::PathBuf;
 
@@ -29,25 +30,29 @@ pub(super) struct Scan {
 }
 impl Scan {
     pub fn describe(&self) -> String {
-        let mut lines = vec![];
+        let mut lines = vec![init_view::heading("Candidates")];
         if self.incomplete {
-            lines.push("Partial scan. Narrow --dir or specify the entry explicitly.".into());
+            lines.push(
+                style("Partial scan. Narrow --dir or specify the entry explicitly.")
+                    .yellow()
+                    .to_string(),
+            );
         }
         if self.candidates.is_empty() && self.skills.is_empty() {
             lines.push("No matching agent entry point found.".into());
         } else {
             lines.push(format!(
-                "Candidates  ·  Agents {}  ·  Skills {}",
-                self.candidates.len(),
-                self.skills.len()
+                "  Agents {}    Skills {}",
+                style(self.candidates.len()).bold().green(),
+                style(self.skills.len()).bold().magenta()
             ));
         }
         for (i, c) in self.candidates.iter().enumerate() {
+            let framework = catalog(&c.framework).map_or(c.framework.as_str(), |f| f.display);
             lines.push(format!(
-                "\n  {}  {}  ·  {}\n     Entry         {}  ({}:{})",
-                i + 1,
-                c.name,
-                c.framework,
+                "\n{}  ·  {}\n       Entry    {}\n       Source   {}:{}",
+                init_view::option(i + 1, &c.name),
+                style(format!("{framework} agent")).green(),
                 c.entry,
                 c.source.display(),
                 c.line
@@ -55,20 +60,26 @@ impl Scan {
         }
         for (i, skill) in self.skills.iter().enumerate() {
             lines.push(format!(
-                "\n  {}  {}  ·  Standalone skill\n     Instructions  {}",
-                self.candidates.len() + i + 1,
-                skill.name,
+                "\n{}  ·  {}\n       Skill    {}",
+                init_view::option(self.candidates.len() + i + 1, &skill.name),
+                style("Standalone skill").magenta(),
                 skill.instructions.display()
             ));
             if let Some(issue) = &skill.warning {
-                lines.push(format!("   {issue}"));
+                lines.push(format!("       {}", style(issue).yellow()));
             }
             for suite in &skill.suites {
-                lines.push(format!("     Suite         {}", suite.display()));
+                lines.push(format!("       Suite    {}", suite.display()));
+            }
+            if skill.suites.is_empty() {
+                lines.push(format!(
+                    "       {}",
+                    style("No matching test suite found").yellow()
+                ));
             }
         }
         if !self.clues.is_empty() {
-            lines.push("\nProject clues".into());
+            lines.push(format!("\n{}", style("Project clues").bold().cyan()));
         }
         for (path, kind) in self.clues.iter().take(20) {
             lines.push(format!("  {} — {kind}", path.display()));
@@ -76,9 +87,8 @@ impl Scan {
         if self.clues.len() > 20 {
             lines.push("More files found. Use --list --verbose --json for all paths.".into());
         }
-        lines
-            .join("\n")
-            .replace(|c: char| c.is_control() && c != '\n', "?")
+        // Paths with control characters are excluded during inspection.
+        lines.join("\n")
     }
 }
 
