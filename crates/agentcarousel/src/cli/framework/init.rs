@@ -10,9 +10,9 @@ pub struct InitArgs {
     /// List agents and standalone skills without writing files. Add --verbose for project clues.
     #[arg(long, conflicts_with_all=["starter","entry"])]
     list: bool,
-    /// Initialize a skill using this project-relative instruction file (for example SKILL.md).
-    #[arg(long, value_name="FILE", conflicts_with_all=["framework","agent","entry","list","starter"])]
-    skill: Option<PathBuf>,
+    /// Initialize from an instruction file (e.g. SKILL.md) or select a standalone skill by name.
+    #[arg(long, value_name="FILE_OR_NAME", conflicts_with_all=["framework","agent","entry","list","starter"])]
+    skill: Option<String>,
     /// Select a built-in integration.
     #[arg(long,value_parser=["google-adk","openai-agents","langgraph","http"])]
     framework: Option<String>,
@@ -138,8 +138,13 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         "drafts/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n".into(),
     );
     let mut dirs = vec![".agc", ".agc/fixtures", ".agc/mocks"];
-    let (label, next, mut summary) = if let Some(path) = &args.skill {
+    let instructions = args.skill.as_deref().map(Path::new);
+    if let Some(path) = instructions {
         checked_under(root, path)?;
+    }
+    let (label, next, mut summary, framework) = if let Some(path) =
+        instructions.filter(|p| root.join(p).is_file())
+    {
         if fs::read_to_string(root.join(path))
             .map_err(|e| format!("{}: {e}", path.display()))?
             .trim()
@@ -149,7 +154,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         }
         let project = super::super::project::Skill {
             version: 1,
-            instructions: path.clone(),
+            instructions: path.to_owned(),
         };
         files.insert(
             ".agc/project.toml".into(),
@@ -159,6 +164,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             format!("Skill  ·  {}", path.display()),
             "Add cases to .agc/fixtures and recorded responses to .agc/mocks, then run agc eval.",
             serde_json::json!({"instructions":path}),
+            None,
         )
     } else {
         dirs.extend([".agc/adapters", ".agc/drafts"]);
@@ -224,6 +230,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
                 "capabilities": ["final response", "observed protocol calls", "simulated tool results"],
                 "isolation": if id == "http" {"service must isolate invocation IDs"} else {"one process per attempt"}
             }),
+            Some(id),
         )
     };
     let mut new = Vec::new();
@@ -237,10 +244,13 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             conflicts.push(p)
         }
     }
+    let mut missing_dirs = 0;
     for &d in &dirs {
         let p = Path::new(d);
         checked_under(root, p)?;
-        if root.join(p).exists() && !root.join(p).is_dir() {
+        if !root.join(p).exists() {
+            missing_dirs += 1;
+        } else if !root.join(p).is_dir() {
             return Err(format!("{d} must be a directory"));
         }
     }
@@ -262,9 +272,6 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     if !json && !verbose {
         eprintln!("{label}");
         eprintln!("Project directory: {}", root.display());
-        for path in &new {
-            eprintln!("  Create  {}", path.display());
-        }
         section("Integration files");
         for path in files.keys() {
             eprintln!(
@@ -352,6 +359,10 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         if root != Path::new(".") {
             eprintln!("  cd -- {}", command_path(root)?);
         }
+        let Some(id) = framework else {
+            eprintln!("  {next}");
+            return Ok(());
+        };
         if args.starter {
             if id == "http" {
                 eprintln!("  Start the service in a separate terminal");
