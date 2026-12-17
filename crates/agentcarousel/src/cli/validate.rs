@@ -204,7 +204,14 @@ fn validate_path(
 
     let schema_location = schema_path
         .map(|path| SchemaLocation::Path(path.to_path_buf()))
-        .unwrap_or_else(|| SchemaLocation::Path(resolve_schema_path(config)));
+        .unwrap_or_else(|| {
+            let path = resolve_schema_path(config);
+            if config.validate.schema_dir == Path::new("schemas") && !path.exists() {
+                SchemaLocation::Default
+            } else {
+                SchemaLocation::Path(path)
+            }
+        });
 
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
