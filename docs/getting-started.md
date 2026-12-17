@@ -6,7 +6,9 @@ Start with [your own agent](#test-your-own-agent), [a model or prompt](#test-a-m
 
 ## Install AgentCarousel
 
-Build the framework commands from source with Rust 1.95 or later on macOS or Linux.
+[Choose the shell installer, Cargo or Homebrew](../README.md#two-minute-walkthrough) for v0.16.0. Run `agc --version` to check which binary is on your path. The [installer script](../packaging/install.sh) places `agc` in `~/.local/bin`.
+
+To try changes before a release, build from source with Rust 1.95 or later on macOS or Linux.
 
 ```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git

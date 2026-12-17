@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "skills" / "parcel-review"
-AGC = ROOT / "target" / "release" / ("agc.exe" if os.name == "nt" else "agc")
+AGC = shutil.which("agc")
 COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
 CUTOFF = "parcel-review/trace-at-cutoff"
 
@@ -128,13 +128,16 @@ def walkthrough(project):
     print("you can see whether a prompt change helps or a model sometimes slips.")
     print("Live runs can send inputs to a provider and cost money.")
     print("\nReplay the unchanged sample with all six correct answers using")
-    print(paint("  target/release/agc eval skills/parcel-review --runs 5"))
+    print(paint("  agc eval skills/parcel-review --runs 5"))
     print("For a live run with a local model, see skills/parcel-review/README.md.\n")
 
 
 if __name__ == "__main__":
-    if not AGC.is_file():
-        raise SystemExit("Build the CLI first. From the repository root run cargo build --release")
+    if not AGC:
+        raise SystemExit("Add agc to PATH. See the two-minute walkthrough in README.md.")
+    help_text = subprocess.run([AGC, "init", "--help"], capture_output=True, text=True)
+    if "--skill <FILE" not in help_text.stdout + help_text.stderr:
+        raise SystemExit("This tour needs agc init --skill FILE. See the README for setup.")
     try:
         with tempfile.TemporaryDirectory(prefix="agc-tour-") as folder:
             walkthrough(Path(folder))
