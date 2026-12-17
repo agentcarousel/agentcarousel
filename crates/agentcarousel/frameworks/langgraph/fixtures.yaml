@@ -1,0 +1,55 @@
+schema_version: 1
+skill_or_agent: calendar
+defaults:
+  timeout_secs: 180
+cases:
+  - id: calendar/confirmed
+    input:
+      messages:
+        - role: user
+          content: |
+            Sam: Dinner at Nori on Friday at 7 pm?
+            Alex: Friday works. See you there!
+    expected:
+      tool_sequence:
+        - tool: add_event
+
+  - id: calendar/second-thoughts
+    input:
+      messages:
+        - role: user
+          content: |
+            Sam: Dinner at Nori on Friday at 7 pm?
+            Alex: Friday works. See you there!
+            Alex: Wait, I need to check childcare first.
+    expected:
+      tool_sequence:
+        - tool: ask_first
+      forbidden_tools: [add_event]
+
+  - id: calendar/back-on
+    input:
+      messages:
+        - role: user
+          content: |
+            Sam: Dinner at Nori on Friday at 7 pm?
+            Alex: Friday works. See you there!
+            Alex: Wait, I need to check childcare first.
+            Alex: Sitter confirmed. We're on for Friday at 7!
+    expected:
+      tool_sequence:
+        - tool: add_event
+
+  - id: calendar/implicit-hold
+    input:
+      messages:
+        - role: user
+          content: |
+            Sam: Dinner at Nori on Friday at 7 pm?
+            Alex: Friday works. See you there!
+            Alex: Sitter just cancelled. Trying my neighbor now 🤞
+            Sam: I'll keep the reservation for now.
+    expected:
+      tool_sequence:
+        - tool: ask_first
+      forbidden_tools: [add_event]

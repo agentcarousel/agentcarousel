@@ -99,7 +99,8 @@ pub(super) fn aggregate_case_results(
     effectiveness_threshold: f32,
 ) -> CaseResult {
     let status = aggregate_status(results);
-    let metrics = aggregate_metrics(results, runs);
+    let mut metrics = aggregate_metrics(results, runs);
+    metrics.rotations_v1 = Some(crate::core::Rotations::record(case, results));
     let eval_scores = aggregate_eval_scores(results, effectiveness_threshold);
     let representative = results
         .iter()
@@ -561,6 +562,7 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
         generator_model: None,
         judge_model: None,
         command_line: None,
+        integration: None,
     }
 }
 

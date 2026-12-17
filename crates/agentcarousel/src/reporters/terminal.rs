@@ -347,6 +347,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     );
     println!();
     println!("{}", run_subtitle(run));
+    print_rotation_summary(run);
     println!();
 
     let col_w = run
@@ -422,6 +423,10 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         {
             println!();
             print_case_details(case);
+        }
+
+        if let Some(r) = &case.metrics.rotations_v1 {
+            print_attempts(r, verbose);
         }
 
         if case.metrics.runs_attempted > 1 {
@@ -623,6 +628,78 @@ fn format_provider_errors(errors: &crate::core::ProviderErrorMetrics) -> Option<
         None
     } else {
         Some(format!("provider errors: {}", parts.join(", ")))
+    }
+}
+
+fn print_rotation_summary(run: &Run) {
+    if let Some(id) = &run.summary.integration {
+        println!(
+            "Framework {} · target {} · model {}",
+            id.framework,
+            id.target,
+            run.summary.generator_model.as_deref().unwrap_or("unknown")
+        );
+    }
+    let mut passed = 0;
+    let mut attempted = 0;
+    for case in &run.cases {
+        let Some(r) = &case.metrics.rotations_v1 else {
+            continue;
+        };
+        let n = r.attempts.len();
+        if n == 0 {
+            continue;
+        }
+        let p = r.count(CaseStatus::Passed);
+        passed += p;
+        attempted += n;
+    }
+    if attempted > 0 {
+        println!(
+            "Case pass rate {:.1}% (excludes flaky and skipped cases) · recorded attempts passed {passed}/{attempted} ({:.1}%)",
+            100.0 * run.summary.pass_rate,
+            100.0 * passed as f64 / attempted as f64
+        );
+    }
+}
+
+fn print_attempts(r: &crate::core::Rotations, verbose: bool) {
+    let n = r.attempts.len();
+    let p = r.count(CaseStatus::Passed);
+    let mut summary = vec![format!("{p}/{n} passed")];
+    if r.variable() {
+        summary.push("variable".to_string());
+    }
+    for (status, label) in [
+        (CaseStatus::Failed, "failed"),
+        (CaseStatus::Error, "execution errors"),
+        (CaseStatus::TimedOut, "timed out"),
+        (CaseStatus::NeedsHumanReview, "pending review"),
+    ] {
+        let count = r.count(status);
+        if count > 0 {
+            summary.push(format!("{count} {label}"));
+        }
+    }
+    println!("    {}", summary.join(" · "));
+    let mut observed = std::collections::BTreeMap::new();
+    let mut simulated = 0;
+    for (index, attempt) in r.attempts.iter().enumerate() {
+        for name in &attempt.observed_calls {
+            *observed.entry(name).or_insert(0usize) += 1;
+        }
+        simulated += attempt.simulated_results;
+        if verbose {
+            println!(
+                "    Attempt {} · {:?} · observed calls {:?}",
+                index + 1,
+                attempt.status,
+                attempt.observed_calls
+            );
+        }
+    }
+    if !observed.is_empty() || !r.required.is_empty() || !r.forbidden.is_empty() || simulated > 0 {
+        println!("    Required {:?} · forbidden {:?} · observed calls {observed:?} · {simulated} simulated results", r.required, r.forbidden);
     }
 }
 

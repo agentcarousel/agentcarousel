@@ -87,6 +87,7 @@ fn minimal_run(id: &str, started_at: chrono::DateTime<Utc>) -> Run {
             generator_model: None,
             judge_model: None,
             command_line: None,
+            integration: None,
         },
         fixture_bundle_id: Some("test/bundle".to_string()),
         fixture_bundle_version: Some("1.0.0".to_string()),

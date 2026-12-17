@@ -20,6 +20,7 @@ fn main() {
         return;
     }
     let tests: &[(&str, fn())] = &[
+        ("attempt_history", attempt_history),
         (
             "http_turns_run_rules_and_scrub_credentials",
             http_turns_run_rules_and_scrub_credentials,
@@ -117,6 +118,15 @@ fn stub_agent(scenario: &str) {
     let mut next =
         move || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
 
+    let scenario = if scenario == "variable" {
+        if fs::File::create_new("already-ran").is_ok() {
+            "lookup"
+        } else {
+            "writes"
+        }
+    } else {
+        scenario
+    };
     match scenario {
         "lookup" => {
             emit(
@@ -1117,4 +1127,55 @@ fn http_timeout_does_not_retry() {
     assert_eq!(result["status"], "timed_out", "{result}");
     assert!(result["trace"]["final_output"].is_null(), "{result}");
     ambiguous.assert();
+}
+
+fn attempt_history() {
+    let ws = Workspace::new();
+    let id = "adapter-demo/read-only";
+    let run = ws.eval("writes", &["--runs", "3", "--filter", id]);
+    let metrics = &case(&run, id)["metrics"]["rotations_v1"];
+    assert_eq!(metrics["forbidden"], json!(["write_note"]));
+    let attempts = metrics["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 3);
+    for attempt in attempts {
+        assert_eq!(attempt["status"], "failed");
+        assert_eq!(
+            attempt["observed_calls"],
+            json!(["lookup_patient", "write_note"])
+        );
+        assert_eq!(attempt["simulated_results"], 2);
+    }
+    let exported = export(&ws, run["id"].as_str().unwrap());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(exported.join("run.json")).unwrap()).unwrap();
+    assert_eq!(&case(&saved, id)["metrics"]["rotations_v1"], metrics);
+
+    let baseline = ws.eval("lookup", &["--filter", id, "--runs", "3"]);
+    let variable = ws.eval("variable", &["--filter", id, "--runs", "3"]);
+    let candidate_id = variable["id"].as_str().unwrap();
+    let report = ws
+        .agc()
+        .args(["report", "show", candidate_id, "--json"])
+        .output()
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let recorded = &case(&saved["data"], id)["metrics"]["rotations_v1"]["attempts"];
+    assert_eq!(recorded[0]["status"], "passed");
+    assert_eq!(recorded[1]["status"], "failed");
+    assert_eq!(recorded[2]["status"], "failed");
+    let comparison = ws
+        .agc()
+        .args([
+            "compare",
+            candidate_id,
+            "--baseline",
+            baseline["id"].as_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&comparison.stdout);
+    assert!(
+        text.contains("newly inconsistent (3/3 → 1/3 passed)"),
+        "{text}"
+    );
 }

@@ -536,6 +536,9 @@ pub enum StepKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Metrics {
+    /// Additive history and run.json extension. Absent for older and unexecuted cases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotations_v1: Option<Rotations>,
     pub total_latency_ms: u64,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub llm_calls: u32,
@@ -659,6 +662,8 @@ pub enum ScoreSource {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RunSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integration: Option<IntegrationIdentity>,
     pub total: u32,
     pub passed: u32,
     pub failed: u32,
@@ -743,4 +748,73 @@ pub enum DataHandling {
     SyntheticOnly,
     NoPii,
     PiiReviewed,
+}
+
+/// Identifies approved execution settings independently of the application under test.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct IntegrationIdentity {
+    pub framework: String,
+    pub target: String,
+    pub application_sha256: String,
+    pub integration_sha256: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Rotations {
+    pub required: Vec<String>,
+    pub forbidden: Vec<String>,
+    pub attempts: Vec<Attempt>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Attempt {
+    pub status: CaseStatus,
+    pub observed_calls: Vec<String>,
+    pub simulated_results: usize,
+}
+
+impl Rotations {
+    pub(crate) fn record(case: &Case, results: &[CaseResult]) -> Self {
+        let attempts = results
+            .iter()
+            .map(|result| {
+                let steps = &result.trace.steps;
+                Attempt {
+                    status: result.status.clone(),
+                    observed_calls: steps
+                        .iter()
+                        .filter(|s| {
+                            s.kind == StepKind::ToolCall && s.source == Some(TraceSource::Observed)
+                        })
+                        .filter_map(|s| s.tool.clone())
+                        .collect(),
+                    simulated_results: steps
+                        .iter()
+                        .filter(|s| {
+                            s.kind == StepKind::ToolResult && s.source == Some(TraceSource::Mock)
+                        })
+                        .count(),
+                }
+            })
+            .collect();
+        Self {
+            required: case
+                .expected
+                .tool_sequence
+                .iter()
+                .flatten()
+                .map(|call| call.tool.clone())
+                .collect(),
+            forbidden: case.expected.forbidden_tools.clone().unwrap_or_default(),
+            attempts,
+        }
+    }
+
+    pub(crate) fn count(&self, status: CaseStatus) -> usize {
+        self.attempts.iter().filter(|a| a.status == status).count()
+    }
+
+    pub(crate) fn variable(&self) -> bool {
+        self.count(CaseStatus::Passed) > 0 && self.count(CaseStatus::Failed) > 0
+    }
 }
