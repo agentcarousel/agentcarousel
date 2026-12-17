@@ -1,13 +1,18 @@
 use super::*;
+use console::style;
+use init_view::{field, heading, section};
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
 pub struct InitArgs {
     /// Scan and initialize this project directory.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
-    /// List agent entries without writing files. Add --verbose for project clues.
+    /// List agents and standalone skills without writing files. Add --verbose for project clues.
     #[arg(long, conflicts_with_all=["starter","entry"])]
     list: bool,
+    /// Select a standalone skill by name.
+    #[arg(long, conflicts_with_all=["framework","agent","entry","starter"])]
+    skill: Option<String>,
     /// Select a built-in integration.
     #[arg(long,value_parser=["google-adk","openai-agents","langgraph","http"])]
     framework: Option<String>,
@@ -55,9 +60,16 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
     }
     let mut scan = scan::inspect(&args.dir, verbose)?;
     scan.candidates.retain(|c| {
-        args.framework.as_ref().is_none_or(|v| &c.framework == v)
+        args.skill.is_none()
+            && args.framework.as_ref().is_none_or(|v| &c.framework == v)
             && args.agent.as_ref().is_none_or(|v| v == &c.name)
             && args.entry.as_ref().is_none_or(|v| v == &c.entry)
+    });
+    scan.skills.retain(|s| {
+        args.framework.is_none()
+            && args.agent.is_none()
+            && args.entry.is_none()
+            && args.skill.as_ref().is_none_or(|v| v == &s.name)
     });
     let report = scan.describe();
     if args.list && !json {
@@ -72,33 +84,38 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         }
         return Ok(None);
     }
-    let mut found = scan.candidates;
-    if found.len() == 1 && !scan.incomplete {
-        if verbose {
-            eprintln!("{report}");
-        }
-        return Ok(Some(found.remove(0).into()));
-    }
-    if !found.is_empty() && io::stdin().is_terminal() && !args.yes && !json {
-        eprintln!("{report}");
-        eprintln!("Select an agent by number");
-        let mut answer = String::new();
-        io::stdin()
-            .read_line(&mut answer)
-            .map_err(|e| e.to_string())?;
-        if let Ok(n) = answer.trim().parse::<usize>() {
-            if n > 0 && n <= found.len() {
-                return Ok(Some(found.remove(n - 1).into()));
+    let count = scan.candidates.len() + scan.skills.len();
+    if count > 0 {
+        let index = if count == 1 && !scan.incomplete {
+            if verbose && !json {
+                eprintln!("{report}");
             }
+            0
+        } else if io::stdin().is_terminal() && !args.yes && !json {
+            eprintln!("{report}");
+            let Some(index) = choose("Select a target", count)? else {
+                return Ok(None);
+            };
+            index
+        } else {
+            return Err(format!(
+                "{report}\nNarrow --dir or select --agent or --skill by name."
+            ));
+        };
+        if index < scan.candidates.len() {
+            return Ok(Some(scan.candidates.remove(index).into()));
         }
+        show_skill(args, &scan.skills[index - scan.candidates.len()], json)?;
+        return Ok(None);
     }
-    if found.is_empty()
-        && args.framework.is_none()
-        && args.agent.is_none()
-        && args.entry.is_none()
-        && scan.has_suite
-    {
-        return Err(format!("{report}\nThis looks like an existing fixture suite. From the suite directory, run agc test cases.yaml for a mock run. To connect a live agent, use --dir with its application directory."));
+    if let Some(name) = &args.skill {
+        return Err(format!(
+            "No standalone skill named {name}. Run agc init --list."
+        ));
+    }
+    if args.framework.is_none() && args.agent.is_none() && args.entry.is_none() && scan.has_suite {
+        let path = command_path(&args.dir.join(&scan.suites[0]))?;
+        return Err(format!("{report}\nThis looks like an existing fixture suite. Run agc validate {path}. To connect a live agent, use --dir with its application directory."));
     }
     let hint=match args.framework.as_deref(){
         Some("http")=>"Supply --entry with your service's literal loopback URL, e.g. http://127.0.0.1:8000/agent.",
@@ -207,19 +224,58 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
  _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
  };
     let summary = serde_json::json!({"directory":root,"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});
-    if !json && !verbose {
-        eprintln!("Agent {name}  ·  {}  ·  {entry}", f.display);
-        eprintln!("Project directory: {}", root.display());
-        for path in &new {
-            eprintln!("  Create  {}", path.display());
+    let missing_dirs = dirs.iter().filter(|d| !root.join(d).exists()).count();
+    if !json {
+        eprintln!(
+            "\n{}  ·  {}",
+            heading("Agent setup"),
+            style(&name).bold().green()
+        );
+        field("Framework", f.display);
+        field("Directory", command_path(root)?);
+        field("Entry", &entry);
+        field(
+            "Target",
+            if id == "http" {
+                "local · HTTP"
+            } else {
+                "local · standard input and output"
+            },
+        );
+        if id != "http" {
+            field(
+                "Tested with",
+                f.requirements.lines().collect::<Vec<_>>().join(", "),
+            );
         }
-        for path in &conflicts {
-            eprintln!("  Conflict  {}", path.display());
+        section("Integration files");
+        for path in files.keys() {
+            eprintln!(
+                "{}",
+                init_view::planned_file(path, new.contains(&path), conflicts.contains(&path))
+            );
         }
-        if args.dry_run {
-            eprintln!("Dry run. No files written.");
+        if missing_dirs > 0 {
+            eprintln!("\n  Directories to create for the local integration  {missing_dirs}");
         }
-    } else if !json || !args.yes && !args.dry_run {
+        if !conflicts.is_empty() {
+            eprintln!(
+                "\n{}",
+                style("Setup blocked. Existing files will be preserved.")
+                    .red()
+                    .bold()
+            );
+        } else if args.dry_run {
+            eprintln!("\n{}", style("Dry run. No files written.").yellow());
+            if !new.is_empty() || missing_dirs > 0 {
+                eprintln!("Run again without --dry-run to apply this plan.");
+            }
+        } else if !new.is_empty() || missing_dirs > 0 {
+            eprintln!(
+                "\nOnly missing files and directories will be created. The agent will not run."
+            );
+        }
+    } else if !args.yes && !args.dry_run {
         eprintln!("{}", serde_json::to_string_pretty(&summary).unwrap())
     }
     if !conflicts.is_empty() && !args.dry_run {
@@ -227,9 +283,15 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             "Existing files differ {conflicts:?}. Preview with --dry-run"
         ));
     }
-    if !args.dry_run && (!new.is_empty() || dirs.iter().any(|d| !root.join(d).exists())) {
+    let changed = !new.is_empty() || missing_dirs > 0;
+    if !args.dry_run && changed {
         if !args.yes {
-            confirm("Create missing integration files?")?
+            confirm(
+                &style("Create missing integration files?")
+                    .bold()
+                    .cyan()
+                    .to_string(),
+            )?
         }
         let mut created = Vec::new();
         let mut made = Vec::new();
@@ -258,11 +320,214 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             return Err(e.to_string());
         }
     }
-    if !json && !verbose && !args.dry_run {
-        eprintln!("{next}");
+    if !json && !args.dry_run {
+        let status = if changed {
+            "Integration created"
+        } else {
+            "Already initialized"
+        };
+        eprintln!(
+            "\n{}  ·  {}",
+            style(status).green().bold(),
+            style(".agc/project.toml").bold()
+        );
+        section("Next steps");
+        if root != Path::new(".") {
+            eprintln!("  cd -- {}", command_path(root)?);
+        }
+        if args.starter {
+            if id == "http" {
+                eprintln!("  Start the service in a separate terminal");
+                eprintln!("  {}", style("python agent.py").cyan());
+            } else {
+                eprintln!("  Prepare the Python environment");
+                eprintln!("  {}", style("python -m venv .venv").cyan());
+                eprintln!(
+                    "  {}",
+                    style(".venv/bin/python -m pip install -r requirements.txt").cyan()
+                );
+            }
+        }
+        eprintln!("  Inspect the local target before authorizing it");
+        eprintln!("  {}", style("agc trust --target local --show").cyan());
+        if !args.starter {
+            let source = if id == "http" {
+                " --source description.md"
+            } else {
+                ""
+            };
+            eprintln!("  Preview suggested tests with a local model");
+            eprintln!(
+                "  {}",
+                style(format!(
+                    "agc discover{source} --model ollama/qwen2.5:7b --preview"
+                ))
+                .cyan()
+            );
+        }
     }
     if json {
         println!("{summary}")
+    }
+    Ok(())
+}
+
+fn choose(label: &str, count: usize) -> Result<Option<usize>, String> {
+    loop {
+        eprint!(
+            "\n{} {} ",
+            style(label).bold().cyan(),
+            style(format!("[1–{count}, Enter to finish]")).bold()
+        );
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(|e| e.to_string())?;
+        match answer.trim() {
+            "" | "q" => return Ok(None),
+            s => {
+                if let Ok(n) = s.parse::<usize>() {
+                    if (1..=count).contains(&n) {
+                        return Ok(Some(n - 1));
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "{}",
+            style(format!("Choose a number from 1 to {count}.")).yellow()
+        );
+    }
+}
+
+fn command_path(path: &Path) -> Result<String, String> {
+    let s = path
+        .to_str()
+        .filter(|s| !s.contains(char::is_control))
+        .ok_or("Cannot display this path safely")?;
+    shlex::try_quote(s)
+        .map(|s| s.into_owned())
+        .map_err(|e| e.to_string())
+}
+
+fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), String> {
+    let dir = args.dir.join(skill.directory());
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"directory":args.dir,"skill":skill,"create":[],"dry_run":args.dry_run})
+        );
+        return Ok(());
+    }
+    eprintln!(
+        "\n{}  ·  {}",
+        heading("Standalone skill"),
+        style(&skill.name).bold().magenta()
+    );
+    field("Directory", command_path(&dir)?);
+    section("Skill files");
+    field("Instructions", "SKILL.md");
+    if let Some(warning) = &skill.warning {
+        eprintln!("  {}", style(warning).yellow());
+    }
+    let local = |p: &Path| Path::new(".").join(p.strip_prefix(skill.directory()).unwrap());
+    if let Some(p) = &skill.prompt {
+        field("Prompt", command_path(&local(p))?);
+    }
+    for suite in &skill.suites {
+        field("Test cases", command_path(&local(suite))?);
+    }
+    if let Some(p) = &skill.mocks {
+        field("Recordings", command_path(&local(p))?);
+    } else {
+        field(
+            "Recordings",
+            style("No mocks/responses.json found. Replay unavailable.").yellow(),
+        );
+    }
+    eprintln!("\n{}", style("No integration files needed.").green().bold());
+    if args.dry_run {
+        eprintln!("{}", style("Dry run. No action will run.").yellow());
+    }
+    if skill.suites.is_empty() {
+        eprintln!(
+            "Add cases.yaml beside SKILL.md or in fixtures/{}/ to test this skill.",
+            skill.name
+        );
+        return Ok(());
+    }
+    let interactive = !args.dry_run && !args.yes && io::stdin().is_terminal();
+    let mut actions = Vec::new();
+    section(if interactive {
+        "Choose a check"
+    } else {
+        "Available checks"
+    });
+    eprintln!("  Validation checks the fixture format without running the skill.");
+    if skill.mocks.is_some() {
+        eprintln!("  Replay scores fixed answers. It makes no model calls.");
+    }
+    if dir != Path::new(".") {
+        eprintln!("\n  To run these commands manually, first change directories");
+        eprintln!(
+            "  {}",
+            style(format!("cd -- {}", command_path(&dir)?)).cyan()
+        );
+    }
+    for suite in &skill.suites {
+        let path = local(suite);
+        let path = path.to_str().unwrap();
+        let mut add = |label: &str, argv: Vec<&str>| -> Result<(), String> {
+            eprintln!(
+                "\n{}\n       {}",
+                init_view::option(actions.len() + 1, label),
+                style(format!(
+                    "agc {}",
+                    shlex::try_join(argv.iter().copied()).map_err(|e| e.to_string())?
+                ))
+                .cyan()
+            );
+            actions.push(argv.into_iter().map(String::from).collect::<Vec<_>>());
+            Ok(())
+        };
+        add("Validate cases", vec!["validate", path])?;
+        if skill.mocks.is_some() {
+            add(
+                "Replay recorded answers offline (5 rotations)",
+                vec![
+                    "eval",
+                    path,
+                    "--execution-mode",
+                    "mock",
+                    "--mock-dir",
+                    "mocks",
+                    "--runs",
+                    "5",
+                ],
+            )?;
+        }
+    }
+    if interactive {
+        if let Some(i) = choose("Run an action", actions.len())? {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut command = std::process::Command::new(exe);
+            if !console::colors_enabled() {
+                // The replay progress bar checks stderr color support independently.
+                command
+                    .arg("--no-color")
+                    .env("NO_COLOR", "1")
+                    .env("CLICOLOR_FORCE", "0");
+            }
+            eprintln!();
+            let status = command
+                .args(&actions[i])
+                .current_dir(dir)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("Skill action failed ({status})"));
+            }
+        }
     }
     Ok(())
 }

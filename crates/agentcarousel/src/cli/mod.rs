@@ -97,7 +97,7 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Add a built-in agent integration without changing application files
+    /// Find standalone skills or add an agent integration
     Init(framework::InitArgs),
     /// Propose behavioral tests using a selected model
     Discover(framework::discover::DiscoverArgs),
