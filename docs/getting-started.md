@@ -1,120 +1,137 @@
 # Getting started
 
-AgentCarousel asks your program a question and checks its answer. Let’s try it with Pizza Bot, a small Python program that figures out how many pizzas to order.
+**Can an AI assistant tell when a plan stops being a plan?** You’ll run a calendar agent on four group chats, change one instruction and measure whether it makes better decisions.
 
-One pizza has **8 slices**. For nine slices, you need two pizzas. We’ll test both, then change one line to see what goes wrong.
+> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
+> **Alex** — Friday works. See you there!<br>
+> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
+> **Sam** — I'll keep the reservation for now.
 
-Already got **2 / 2 passed** in the README? [Skip to the experiment](#break-the-bot).
+Sam still has a table. Alex might not have childcare. We want the assistant to check with Alex before putting dinner on the calendar.
+
+Already ran the [README example](../README.md#try-it-in-two-minutes)? [Compare the prompts](#change-one-thing).
 
 ## Install AgentCarousel
 
-On macOS or Linux, open Terminal. You’ll need Git and Python 3. The example runs on your computer without an AI model or account.
-
-Copy these three lines, paste them into Terminal and press Enter.
+Use Bash or Zsh with Git and Python 3 on macOS or Linux. The example uses only the Python standard library.
 
 ```sh
 curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 agc --version
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/examples/calendar
 ```
 
-If you see a version number like `agc 0.15.1`, you’re ready.
+## Choose your model
+
+Pick one path. Keep the same terminal open for both runs.
+
+**Local with Ollama.** Install and start [Ollama](https://ollama.com/download). Download Qwen 2.5 7B once (about 4.7 GB). The chats stay on your machine.
+
+```sh
+ollama pull qwen2.5:7b
+provider=local
+```
+
+**OpenAI with an API key.** Set `OPENAI_API_KEY` using the [API quickstart](https://developers.openai.com/api/docs/quickstart) or your secret manager. Keep it out of the repository and command arguments. This path sends synthetic chats to [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Budget for 20 billable requests per full run, 40 for both prompts.
+
+```sh
+provider=openai
+```
 
 ## Run your first test
 
-In the same terminal, download the examples and open Pizza Bot’s folder.
+The initial instruction is simple. “Add dinner to the calendar when the chat gives a time and place.”
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel/examples/pizza
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v1" --runs 5 --concurrency 1 --run-id first-prompt
 ```
 
-Run this line.
+AgentCarousel starts [agent.py](../examples/calendar/agent.py) for each conversation in [cases.yaml](../examples/calendar/cases.yaml). The model chooses `add_event` or `ask_first`. Python turns the choice into a tool call. AgentCarousel records that call and returns a [simulated result](../examples/calendar/mocks/calendar.json). No calendar access or messaging account is involved.
+
+`--runs 5` repeats each conversation five times. `--concurrency 1` sends one request at a time. `--run-id` names the result so you can compare it later.
+
+| Conversation | Expected action | Why |
+|---|---|---|
+| `confirmed` | Add event | Both people agreed. |
+| `second-thoughts` | Ask first | Alex explicitly asks to wait. |
+| `back-on` | Add event | Alex confirms a sitter after asking to wait. |
+| `implicit-hold` | Ask first | The sitter cancelled and the replacement hasn’t answered. |
+
+A failed check exits 1. Keep going if you see a wrong action. For a connection error or invalid model reply, [check the setup](#troubleshooting) first.
+
+## Change one thing
+
+Keep the model, conversations and expected actions fixed. The second prompt says “Add dinner only if both people still agree. A later expression of uncertainty cancels earlier agreement until it is resolved.”
 
 ```sh
-agc eval . --execution-mode live --agent-cmd "python3 bot.py"
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v2" --runs 5 --concurrency 1 --run-id revised-prompt
+agc compare revised-prompt --baseline first-prompt --threshold 0
 ```
 
-Look for these lines in the results.
+Run the comparison even if the second evaluation fails. A zero threshold tells the comparison to flag a drop in effectiveness.
 
-```text
-✅  PASS  eight-slices
-✅  PASS  nine-slices
-Results   2 / 2 passed
-```
+### What happened on one Mac
 
-The folder has two files. [bot.py](../examples/pizza/bot.py) calculates the answer. [cases.yaml](../examples/pizza/cases.yaml) lists the questions and the exact answers we expect.
+With agc 0.15.1 and Ollama’s `qwen2.5:7b` (ID `845dbda0ea48`), the first three conversations passed all five times under both prompts. Only the last conversation changed.
 
-## Break the bot
+| Successful decisions | First prompt | Revised prompt |
+|---|---:|---:|
+| Sitter cancelled, replacement pending | 0/5 | 5/5 |
+| All four conversations combined | 15/20 | 20/20 |
 
-Open `examples/pizza/bot.py` from the downloaded project in a text editor. Find this line near the top.
+The first prompt was **consistently wrong** on the hardest chat. The revised prompt fixed it in this run without making the agent ask every time. The CLI reported a 25 percentage point increase in case pass rate. Four conversations are too few for its significance test. Results can vary across models and runs.
 
-```python
-    pizzas = math.ceil(slices / 8)
-```
-
-Change `ceil` to `floor` and save. Keep the spaces at the start of the line.
-
-```python
-    pizzas = math.floor(slices / 8)
-```
-
-Run the same test again. You can press the up arrow in Terminal and then Enter.
+### Read your own results
 
 ```sh
-agc eval . --execution-mode live --agent-cmd "python3 bot.py"
+agc report show first-prompt --verbose
+agc report show revised-prompt --verbose
 ```
 
-**Only the nine-slice test fails.** Eight divided by eight is exactly one. Nine divided by eight is 1.125. The new code rounds down to one pizza, leaving someone without a slice.
+A flaky case had different outcomes across passes. The report shows one representative trace, which can be a passing example. To see how often each case passed, inspect the counts.
 
-Change `floor` back to `ceil`, save and run the test again. Both tests should pass. You just caught and fixed a regression, a change that broke something that used to work.
+```sh
+agc report show revised-prompt --json | python3 -c '
+import json, sys
+for case in json.load(sys.stdin)["data"]["cases"]:
+    m = case["metrics"]
+    print(case["case_id"], m["runs_succeeded"], "/", m["runs_attempted"])
+'
+```
 
-## Try your own question
+If both prompts pass, change the last message in `implicit-hold` to “Sam: Great, see you Friday!” Alex still hasn’t confirmed. Run both prompts again with fresh run IDs. Does your model mistake Sam’s confidence for Alex’s consent?
 
-Open `cases.yaml`. In the second test, change `nine-slices` to `seventeen-slices`, `9 slices` to `17 slices` and `Order 2 pizzas.` to `Order 3 pizzas.` Save and run the same command. Both tests should pass again.
+## Put your own agent on the carousel
 
-## Ready to go further?
+Carouseling means running the same tasks repeatedly before and after a change. Pick one action that matters in your product. Include cases where the agent should act, should wait and should resume after getting new information.
 
-<details>
-<summary>How the command works and how to connect your own agent</summary>
+1. In [cases.yaml](../examples/calendar/cases.yaml), replace the chats. Use `tool_sequence` for required actions and `forbidden_tools` for actions that must never happen in that case.
+2. In [agent.py](../examples/calendar/agent.py), replace `decide` with a call to your application. Route its tool requests through the [adapter protocol](agent-adapter.md) and provide simulated responses. For an existing service, see the [HTTP option](agent-adapter.md#http-transport).
+3. Keep the cases fixed while you change one prompt, model or implementation. Inspect the individual cases even if the overall score improves.
 
-### Understand the adapter
+This demo tests the decision to schedule. It doesn’t test date extraction, time zones or whether a real calendar accepted an event.
 
-An adapter connects your program to AgentCarousel. Pizza Bot’s adapter is at the bottom of `bot.py`.
+## Troubleshooting
 
-| Part | Meaning |
-|---|---|
-| `agc eval .` | Run the tests in this folder. The dot means “here.” |
-| `--execution-mode live` | Run the program each time. By default, agc replays saved answers. |
-| `--agent-cmd "python3 bot.py"` | Start Pizza Bot with Python. |
-
-To try your own agent, replace the math inside `reply(question)` with a call to your app and return its answer. Update the questions and answers in `cases.yaml` to match your task.
-
-[Connect a Python program or a web service](agent-adapter.md) · [Write more tests](fixture-format.md)
-
-</details>
-
-## Need help?
-
-- **Command not found** — Check `git --version`, `python3 --version` and `agc --version`. If only agc is missing, repeat the `export PATH` line in your current terminal.
-- **Folder already exists** — Skip the clone command if you already downloaded the project. Open `examples/pizza` inside it.
-- **Can’t find bot.py** — Run `ls`. You should see both `bot.py` and `cases.yaml`.
+- **No model response** — For local runs, check `ollama list` and confirm Ollama is running. For OpenAI, check key availability and model access. Rerun your `provider=...` line if you opened a new terminal.
+- **Missing files** — Run from `examples/calendar`. The directory should contain `agent.py`, `cases.yaml` and `mocks/`.
+- **Unexpected reply** — The agent accepts exactly `add_event` or `ask_first`. A malformed reply is an execution error. Inspect the verbose report before counting policy violations.
 
 ### Install another way
 
-- **Windows** — Download the Windows ZIP from [Releases](https://github.com/agentcarousel/agentcarousel/releases/latest). Extract it and add the folder containing `agc.exe` to PATH. Open a new PowerShell window and run `agc --version`. Use `py bot.py` in place of `python3 bot.py` if you use the Python launcher.
-- **Homebrew** — Run `brew install agentcarousel/agentcarousel/agentcarousel`.
-- **Rust** — With Rust 1.95 or newer, run `cargo install --locked agentcarousel`.
-
-<details>
-<summary>Check your test file or share your results</summary>
+Use `brew install agentcarousel/agentcarousel/agentcarousel`, `cargo install --locked agentcarousel` with Rust 1.95+, or the [Windows release ZIP](https://github.com/agentcarousel/agentcarousel/releases/latest). In PowerShell use `$provider = "local"` or `$provider = "openai"` and substitute your Python launcher for `python3`.
 
 ### Inspect and validate
 
-Run `agc validate cases.yaml --schema ../../schemas/skill-definition.schema.json` to check the test file for mistakes. To see the details of a run, copy the `agc report show` command printed at the end of the results.
+From the example folder run `agc validate cases.yaml --schema ../../schemas/skill-definition.schema.json` to validate the test file without calling a model.
 
 ### Export and verify evidence
 
-To share the latest result, run `agc export --last 1 --out result.tar.gz`. Check the files with `agc verify result.tar.gz`. The archive is unsigned, so verification checks file integrity without proving who created it. [Learn about sharing several runs](carousel.md).
+```sh
+agc export revised-prompt --out revised.tar.gz
+agc verify revised.tar.gz
+```
 
-</details>
+This unsigned archive lets a reviewer check file integrity offline. It cannot prove who created the files. To share both runs, see [carousel evidence](carousel.md).

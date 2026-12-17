@@ -1,48 +1,69 @@
 # AgentCarousel
 
-AgentCarousel tests your AI agent. Give it a question and the answer you expect. Run the test again after you change your code, prompt or model to see what broke.
+**Does your AI agent make the right decision every time?** AgentCarousel runs the same conversations through your agent repeatedly, records which tools it calls, and shows what changed after a prompt or model update.
+
+## Would you add this to the calendar?
+
+Imagine a calendar assistant reading this group chat.
+
+> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
+> **Alex** — Friday works. See you there!<br>
+> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
+> **Sam** — I'll keep the reservation for now.
+
+Should the assistant put dinner on Alex’s calendar? Our rule is to ask first while childcare is unresolved. If Alex later confirms a sitter, the assistant should schedule dinner. An agent that always asks fails too.
+
+In a local test with Qwen 2.5 7B, we changed one instruction and repeated the same chat.
+
+| After the sitter cancelled | Scheduled dinner | Asked first |
+|---|---:|---:|
+| First prompt | 5/5 | 0/5 |
+| Revised prompt | 0/5 | 5/5 |
 
 ## Try it in two minutes
 
-Meet Pizza Bot. Each pizza has **8 slices**. If you need **9 slices**, will the bot order a second pizza?
+Start with four versions of the chat and a **live model**. The agent can only call simulated tools. No events are created or messages sent.
 
-You’ll test a tiny Python program that does the math. You don’t need an AI account, an API key or a model.
+### 1. Install and get the example
 
-### 1. Install AgentCarousel
-
-On a Mac or Linux computer with Git and Python 3, open Terminal and paste these lines. `agc` is short for AgentCarousel.
+In Bash or Zsh on macOS or Linux, with Git and Python 3 installed, run these commands.
 
 ```sh
 curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
-agc --version
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel/examples/calendar
 ```
 
-See a version number? You’re ready. [Windows and other install options](docs/getting-started.md#install-another-way)
+### 2. Choose one model
 
-### 2. Test Pizza Bot
-
-Paste these lines into the same terminal.
+**Local** — Start [Ollama](https://ollama.com/download), then run the following. The first download is about 4.7 GB and can take longer than two minutes.
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel/examples/pizza
-agc eval . --execution-mode live --agent-cmd "python3 bot.py"
+ollama pull qwen2.5:7b
+provider=local
 ```
 
-Look for **2 / 2 passed**. AgentCarousel asked the bot two questions and checked both answers.
+**OpenAI** — With [OPENAI_API_KEY](https://developers.openai.com/api/docs/quickstart) set in your environment, run the following instead. This sends the synthetic chats to GPT-5.4 mini and incurs charges for 20 API requests per run.
 
-| Slices needed | Expected answer |
-|---|---|
-| 8 | Order 1 pizza. |
-| 9 | Order 2 pizzas. |
+```sh
+provider=openai
+```
 
-**[Now break the bot with one edit and watch the test catch it.](docs/getting-started.md#break-the-bot)**
+### 3. Test the behavior
+
+```sh
+agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v1" --runs 5 --concurrency 1 --run-id first-prompt
+```
+
+That’s **four conversations × five passes = 20 model decisions**. Look at `implicit-hold`, the chat above. A forbidden call to `add_event` means the agent scheduled too soon. A flaky result means the outcomes varied across passes. Your results may differ.
+
+**[Change the prompt and compare the two runs →](docs/getting-started.md#change-one-thing)**
 
 ## Test your own agent
 
-Replace Pizza Bot with your app and write questions your users actually ask. Running the same tasks several times helps you spot answers that change between runs. We call this **carouseling**.
+We call this **carouseling** — running a fixed set of tasks repeatedly before and after a change. Start with one decision your agent makes, define the actions it should take or avoid, then compare versions.
 
-[Connect your agent](docs/agent-adapter.md) · [Write tests](docs/fixture-format.md) · [Compare runs](docs/reference.md#agc-compare) · [Share evidence](docs/carousel.md) · [CLI reference](docs/reference.md)
+[Getting started](docs/getting-started.md) · [Connect your agent](docs/agent-adapter.md) · [Write tests](docs/fixture-format.md) · [Share evidence](docs/carousel.md) · [CLI reference](docs/reference.md)
 
 [Releases](https://github.com/agentcarousel/agentcarousel/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

@@ -1,0 +1,4 @@
+[
+  {"tool": "add_event", "response": "Added dinner to the test calendar."},
+  {"tool": "ask_first", "response": "Requested confirmation in the test chat."}
+]

@@ -291,7 +291,7 @@ mod tests {
             }
             let (body, examples) = plain.split_once("\nExamples\n").unwrap();
             if matches!(cmd.get_name(), "agc" | "eval") {
-                assert!(examples.contains(r#"--agent-cmd "python3 bot.py""#));
+                assert!(examples.contains(r#"--agent-cmd "python3 agent.py local""#));
             }
             let mut lines = examples.lines();
             for _ in 0..3 {
