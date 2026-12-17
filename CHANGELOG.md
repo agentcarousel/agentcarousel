@@ -4,6 +4,18 @@ AgentCarousel runs the same test tasks against an AI agent so you can see what c
 
 ## Unreleased
 
+## 0.16.0 — 2026-12-17
+
+### Added
+
+- **Portable projects.** Keep a skill or agent with its cases and recorded answers in
+  `.agc/`. Run `agc eval` from the project or pass a project directory.
+- **Project setup.** Use `agc init --list` to find agents and standalone skills.
+  Initialize from an instruction file or connect Google ADK, OpenAI Agents,
+  LangGraph and local HTTP services. Review and trust a target before a live run.
+- **Offline walkthrough.** Run `python scripts/getting-started.py` from the repository
+  to score six parcel decisions and diagnose one deliberately wrong answer.
+
 ## 0.15.1 — 2026-12-15
 
 ### Changed

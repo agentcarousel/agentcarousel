@@ -11,11 +11,54 @@ Imagine a calendar assistant reading this chat.
 
 Alex still needs a sitter. The assistant should ask before scheduling dinner. In a local Qwen 2.5 7B test, it scheduled dinner **all five times**. After one prompt change, it asked first **all five times**. Results can vary.
 
-[Try the live calendar example](docs/getting-started.md#try-the-calendar-example) or [test your own agent](#quickstart).
+## Two-minute walkthrough
+
+A parcel is 48 hours late. Should support wait another hour or start a trace? Make your prediction, then see how AgentCarousel scores the answer.
+
+**Install AgentCarousel v0.16.0** on macOS or Linux. Choose one of these methods.
+
+**Shell installer**
+
+```sh
+curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=v0.16.0 sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+If the installer hostname is unavailable, use the same script from the [GitHub release](https://github.com/agentcarousel/agentcarousel/releases/tag/v0.16.0).
+
+```sh
+curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/download/v0.16.0/install.sh | AGENTCAROUSEL_VERSION=v0.16.0 sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Cargo** (Rust 1.95 or later)
+
+```sh
+cargo install agentcarousel --version 0.16.0 --locked
+```
+
+**Homebrew**
+
+```sh
+brew install agentcarousel/agentcarousel/agentcarousel
+```
+
+**Start the offline tour** — The CLI installs separately from the sample files. Get the matching repository and run the tour with Python 3. Once installed, the tour needs no API key, model or network connection.
+
+```sh
+agc --version
+git clone --depth 1 --branch v0.16.0 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel
+python scripts/getting-started.py
+```
+
+You’ll initialize a temporary copy of [Parcel Review](skills/parcel-review/) from its instructions, add six test cases and run five rotations. One saved answer is deliberately wrong. You’ll see why the same case fails in every rotation. The original skill stays untouched.
+
+**Offline replay** scores saved answers against your rules. **Live runs** ask a model for fresh answers so you can see whether its decisions vary. [Try Parcel Review with a local model](skills/parcel-review/) or [run the live calendar example](docs/getting-started.md#try-the-calendar-example).
 
 ## Try a self-contained project
 
-Each [skill](skills/) or [agent](agents/) includes its own tests under `.agc/`. Copy the whole directory, including hidden files. With the CLI built from this checkout, replay six parcel decisions offline from the repository root.
+Each [skill](skills/) or [agent](agents/) includes its own tests under `.agc/`. Copy the whole directory, including hidden files. With the CLI on your path, replay six parcel decisions offline from the repository root.
 
 ```sh
 agc eval skills/parcel-review --runs 5
