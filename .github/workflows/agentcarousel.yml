@@ -97,6 +97,13 @@ jobs:
         run: cargo build --locked -p agentcarousel --all-features
       - name: Check the calendar agent tutorial
         run: PATH="$PWD/target/debug:$PATH" python3 scripts/test-calendar-tutorial.py
+      - name: Exercise isolated Python framework runners with deterministic models
+        run: |
+          pipx run --spec uv==0.13.5 uv run --no-project --python 3.12 \
+            --with-requirements crates/agentcarousel/frameworks/google-adk/requirements.txt \
+            --with-requirements crates/agentcarousel/frameworks/openai-agents/requirements.txt \
+            --with-requirements crates/agentcarousel/frameworks/langgraph/requirements.txt \
+            python crates/agentcarousel/tests/framework_adapters.py
       - name: Validate fixtures
         run: ./target/debug/agc validate fixtures/ --json | tee validate-report.json
       - name: Check the ATF summary in the validate report
