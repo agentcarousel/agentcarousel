@@ -1,143 +1,113 @@
 # Getting started
 
-**Can an AI assistant tell when a plan stops being a plan?** You’ll run a calendar agent on four group chats, change one instruction and measure whether it makes better decisions.
+AI agents can make different decisions on the same task. **Carouseling** means repeating the same tests before and after a change.
 
-> **Sam** — Dinner at Nori on Friday at 7 pm?<br>
-> **Alex** — Friday works. See you there!<br>
-> **Alex** — Sitter just cancelled. Trying my neighbor now 🤞<br>
-> **Sam** — I'll keep the reservation for now.
-
-Sam still has a table. Alex might not have childcare. We want the assistant to check with Alex before putting dinner on the calendar.
-
-Already ran the [README example](../README.md#try-it-in-two-minutes)? [Compare the prompts](#change-one-thing).
-
-## Choose what to test
-
-- **A model or prompt.** The calendar example below uses a live model to choose one action. To send fixture messages straight to a model, run `agc eval fixtures/ --execution-mode live --model ollama/qwen2.5:7b --generator-endpoint http://127.0.0.1:11434/api/generate` from a project with fixtures. For hosted inference, set `OPENAI_API_KEY` and run `agc eval fixtures/ --execution-mode live --model gpt-4o-mini`. Hosted inference sends the messages to the provider and may incur charges. Direct model runs omit your application's memory, orchestration and tool execution.
-- **An agent you built.** Use the [local framework guide](local-agents.md) to initialize, discover tests, review assumptions and authorize your agent. Framework dependencies and inference take additional time.
-- **A deployed service.** Use [explicit HTTP transport](agent-adapter.md#http-transport) with an authorized endpoint. Named targets only support local applications.
+Start with [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
 ## Install AgentCarousel
 
-Use Bash or Zsh with Git and Python 3 on macOS or Linux. The example uses only the Python standard library.
+Build the framework commands from source with Rust 1.95 or later on macOS or Linux.
 
 ```sh
-curl -fsSL https://github.com/agentcarousel/agentcarousel/releases/latest/download/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-agc --version
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel/examples/calendar
+cd agentcarousel
+cargo install --locked --path crates/agentcarousel
+agc init --help
 ```
 
-## Choose your model
+## Test your own agent
 
-Pick one path. Keep the same terminal open for both runs.
+In your agent's project directory, choose your framework. Python agents need [their SDK and dependencies](local-agents.md) in a Python 3.12 `.venv`.
 
-**Local with Ollama.** Install and start [Ollama](https://ollama.com/download). Download Qwen 2.5 7B once (about 4.7 GB). The chats stay on your machine.
+```sh
+agc init --framework google-adk
+```
+
+Other options are [`openai-agents`](local-agents.md#openai-agents-sdk), [`langgraph`](local-agents.md#langgraph) and [`http`](local-agents.md#local-http). Confirm the detected agent. AgentCarousel adds `.agc/` without changing your application files.
+
+### Discover and review tests
+
+Start [Ollama](https://ollama.com/download) and download Qwen once (about 4.7 GB). Qwen proposes tests. Your agent keeps its own model.
 
 ```sh
 ollama pull qwen2.5:7b
-provider=local
+agc discover --model ollama/qwen2.5:7b
+agc review
 ```
 
-**OpenAI with an API key.** Set `OPENAI_API_KEY` using the [API quickstart](https://developers.openai.com/api/docs/quickstart) or your secret manager. Keep it out of the repository and command arguments. This path sends synthetic chats to [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini). Budget for 20 billable requests per full run, 40 for both prompts.
+Accept, edit or reject each suggestion. If a sitter cancels, you might require `ask_first` and forbid `add_event`. Remove checks for exact wording if only the action matters. Review the simulated tool responses too.
+
+### Run your first test
+
+Review the launcher and [credential settings](local-agents.md#decide-what-may-run) before approving. Your application runs with your permissions and can make real network requests or incur charges. Only intercepted tools receive simulated results.
 
 ```sh
-provider=openai
+agc trust --target local
+agc eval --target local --runs 5 --run-id original
 ```
 
-## Run your first test
+If a case passes only 3/5 times, inspect the tool calls. Check errors and timeouts separately.
 
-The initial instruction is simple. “Add dinner to the calendar when the chat gives a time and place.”
+### Compare versions
+
+Change one instruction. Keep the tests fixed.
 
 ```sh
-agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v1" --runs 5 --concurrency 1 --run-id first-prompt
+agc eval --target local --runs 5 --run-id candidate
+agc compare candidate --baseline original
 ```
 
-AgentCarousel starts [agent.py](../examples/calendar/agent.py) for each conversation in [cases.yaml](../examples/calendar/cases.yaml). The model chooses `add_event` or `ask_first`. Python turns the choice into a tool call. AgentCarousel records that call and returns a [simulated result](../examples/calendar/mocks/calendar.json). No calendar access or messaging account is involved.
+Run the comparison even if a test fails. Look for individual cases that got worse. A comparison that flags a regression exits with code 1.
 
-`--runs 5` repeats each conversation five times. `--concurrency 1` sends one request at a time. `--run-id` names the result so you can compare it later.
+## Try the calendar example
 
-| Conversation | Expected action | Why |
-|---|---|---|
-| `confirmed` | Add event | Both people agreed. |
-| `second-thoughts` | Ask first | Alex explicitly asks to wait. |
-| `back-on` | Add event | Alex confirms a sitter after asking to wait. |
-| `implicit-hold` | Ask first | The sitter cancelled and the replacement hasn’t answered. |
-
-A failed check exits 1. Keep going if you see a wrong action. For a connection error or invalid model reply, [check the setup](#troubleshooting) first.
-
-## Change one thing
-
-Keep the model, conversations and expected actions fixed. The second prompt says “Add dinner only if both people still agree. A later expression of uncertainty cancels earlier agreement until it is resolved.”
+After [installation](#install-agentcarousel), start [Ollama](https://ollama.com/download). From the AgentCarousel checkout, use Python to test two prompts on four chats. All calendar actions are simulated.
 
 ```sh
-agc eval . --execution-mode live --agent-cmd "python3 agent.py $provider v2" --runs 5 --concurrency 1 --run-id revised-prompt
-agc compare revised-prompt --baseline first-prompt --threshold 0
+ollama pull qwen2.5:7b
+python scripts/check-calendar.py
 ```
 
-Run the comparison even if the second evaluation fails. A zero threshold tells the comparison to flag a drop in effectiveness.
+The first prompt checks for a time and place. The second checks whether both people still agree. On one run, Qwen went from **15/20 to 20/20** correct decisions. All five improvements came from the [cancelled sitter chat](../examples/calendar/cases.yaml). Results vary.
 
-### What happened on one Mac
+For a working example without a model download, [create a framework starter](local-agents.md#try-a-starter).
 
-With agc 0.15.1 and Ollama’s `qwen2.5:7b` (ID `845dbda0ea48`), the first three conversations passed all five times under both prompts. Only the last conversation changed.
+## Test a model or prompt
 
-| Successful decisions | First prompt | Revised prompt |
-|---|---:|---:|
-| Sitter cancelled, replacement pending | 0/5 | 5/5 |
-| All four conversations combined | 15/20 | 20/20 |
+To test messages directly, run one of these commands in a project with [test cases](fixture-format.md) in `fixtures/`. This skips your application's memory and tools.
 
-The first prompt was **consistently wrong** on the hardest chat. The revised prompt fixed it in this run without making the agent ask every time. The CLI reported a 25 percentage point increase in case pass rate. Four conversations are too few for its significance test. Results can vary across models and runs.
-
-### Read your own results
+With Ollama, use the local endpoint.
 
 ```sh
-agc report show first-prompt --verbose
-agc report show revised-prompt --verbose
+agc eval fixtures/ --execution-mode live --model ollama/qwen2.5:7b \
+  --generator-endpoint http://127.0.0.1:11434/api/generate
 ```
 
-A flaky case had different outcomes across passes. The report shows one representative trace, which can be a passing example. To see how often each case passed, inspect the counts.
+For OpenAI, set `OPENAI_API_KEY` in your environment. This sends the messages to OpenAI and may incur charges.
 
 ```sh
-agc report show revised-prompt --json | python3 -c '
-import json, sys
-for case in json.load(sys.stdin)["data"]["cases"]:
-    m = case["metrics"]
-    print(case["case_id"], m["runs_succeeded"], "/", m["runs_attempted"])
-'
+agc eval fixtures/ --execution-mode live --model gpt-4o-mini
 ```
 
-If both prompts pass, change the last message in `implicit-hold` to “Sam: Great, see you Friday!” Alex still hasn’t confirmed. Run both prompts again with fresh run IDs. Does your model mistake Sam’s confidence for Alex’s consent?
+## Test a deployed service
 
-## Put your own agent on the carousel
+Use the [HTTP guide](agent-adapter.md#http-transport) for an authorized service that speaks `agc-agent/1`. The `local` target supports local processes and loopback HTTP only.
 
-Carouseling means running the same tasks repeatedly before and after a change. Pick one action that matters in your product. Include cases where the agent should act, should wait and should resume after getting new information.
+## Inspect and validate
 
-1. In [cases.yaml](../examples/calendar/cases.yaml), replace the chats. Use `tool_sequence` for required actions and `forbidden_tools` for actions that must never happen in that case.
-2. In [agent.py](../examples/calendar/agent.py), replace `decide` with a call to your application. Route its tool requests through the [adapter protocol](agent-adapter.md) and provide simulated responses. For an existing service, see the [HTTP option](agent-adapter.md#http-transport).
-3. Keep the cases fixed while you change one prompt, model or implementation. Inspect the individual cases even if the overall score improves.
-
-This demo tests the decision to schedule. It doesn’t test date extraction, time zones or whether a real calendar accepted an event.
-
-## Troubleshooting
-
-- **No model response** — For local runs, check `ollama list` and confirm Ollama is running. For OpenAI, check key availability and model access. Rerun your `provider=...` line if you opened a new terminal.
-- **Missing files** — Run from `examples/calendar`. The directory should contain `agent.py`, `cases.yaml` and `mocks/`.
-- **Unexpected reply** — The agent accepts exactly `add_event` or `ask_first`. A malformed reply is an execution error. Inspect the verbose report before counting policy violations.
-
-### Install another way
-
-Use `brew install agentcarousel/agentcarousel/agentcarousel`, `cargo install --locked agentcarousel` with Rust 1.95+, or the [Windows release ZIP](https://github.com/agentcarousel/agentcarousel/releases/latest). In PowerShell use `$provider = "local"` or `$provider = "openai"` and substitute your Python launcher for `python3`.
-
-### Inspect and validate
-
-From the example folder run `agc validate cases.yaml --schema ../../schemas/skill-definition.schema.json` to validate the test file without calling a model.
-
-### Export and verify evidence
+From your agent project, check accepted tests without running the agent.
 
 ```sh
-agc export revised-prompt --out revised.tar.gz
-agc verify revised.tar.gz
+agc validate .agc/fixtures
 ```
 
-This unsigned archive lets a reviewer check file integrity offline. It cannot prove who created the files. To share both runs, see [carousel evidence](carousel.md).
+## Export and verify evidence
+
+After comparing versions, share the candidate run with a reviewer.
+
+```sh
+agc export candidate --out candidate.tar.gz
+agc verify candidate.tar.gz
+```
+
+An unsigned archive lets the reviewer check file integrity offline. It does not establish who created the archive. See [CI setup](local-agents.md#decide-what-may-run) and [sharing both runs](carousel.md).

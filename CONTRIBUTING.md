@@ -95,7 +95,7 @@ Everything is in one crate, `crates/agentcarousel/src/`.
 |---|---|
 | `cli/` | One file per command (`eval.rs`, `export.rs`, `verify.rs`, ...). `cli/mod.rs` has the command list and the help groups. |
 | `fixtures/` | Loading and schema-checking `cases.yaml`, and the mock engine that answers tool calls. |
-| `runner/` | Running cases: `executor.rs` and `orchestration.rs` (the eval loop), `generator.rs` (model calls), `agent_adapter.rs` (`--agent-cmd`), `batch.rs`. |
+| `runner/` | Running cases: `executor.rs` and `orchestration.rs` (the eval loop), `generator.rs` (model calls), `agent_adapter.rs` (agent transports), `batch.rs`. |
 | `evaluators/` | Scoring: `rules.rs`, `golden.rs`, `process.rs`, `judge.rs` (the LLM judge). |
 | `reporters/` | Terminal output and the SQLite run history (`history.rs`). `dashboard/` sits behind the `dashboard` feature. |
 | `cli/assurance.rs`, `cli/export.rs`, `cli/verify.rs` | The evidence bundle: what `agc export` writes and `agc verify` checks. |
@@ -115,7 +115,7 @@ Look for the [`good first issue`](https://github.com/agentcarousel/agentcarousel
 
 ## Installing a build
 
-For pre-built binaries, see [Quickstart](README.md#quickstart) in the README (curl installer, Homebrew, and GitHub releases).
+For pre-built binaries, see [GitHub releases](https://github.com/agentcarousel/agentcarousel/releases).
 
 ## Community standards
 

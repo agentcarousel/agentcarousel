@@ -41,7 +41,7 @@ def live():
         for version in ("v1", "v2"):
             result = subprocess.run(
                 ["agc", "eval", "cases.yaml", "--execution-mode", "live", "--agent-cmd",
-                 "python3 agent.py local " + version, "--runs", "5", "--concurrency", "1",
+                 "python agent.py local " + version, "--runs", "5", "--concurrency", "1",
                  "--run-id", version, "--json"],
                 cwd=work, stdout=subprocess.PIPE, timeout=3600,
             )

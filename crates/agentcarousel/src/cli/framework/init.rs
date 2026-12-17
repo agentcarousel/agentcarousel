@@ -220,9 +220,9 @@ pub fn init(args: InitArgs, json: bool) -> Result<(), String> {
         return Err("--starter requires an empty directory".into());
     }
     let next=match (id.as_str(),args.starter){
- ("http",true)=>"Start python3 agent.py in another terminal, then run agc trust --target local --show.",
+ ("http",true)=>"Start python agent.py in another terminal, then run agc trust --target local --show.",
  ("http",false)=>"Run agc discover --source description.md --model ollama/qwen2.5:7b --preview.",
- (_,true)=>"Run python3.12 -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
+ (_,true)=>"Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
  _=>"Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview."
  };
     let summary = serde_json::json!({"framework":f.display,"agent":name,"entry":entry,"create":new,"conflicts":conflicts,"directories":dirs,"dry_run":args.dry_run,"tested_dependencies":f.requirements.trim(),"next":next,"capabilities":["final response","observed protocol calls","simulated tool results"],"isolation":if id=="http"{"service must isolate invocation IDs"}else{"one process per attempt"}});

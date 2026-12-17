@@ -55,7 +55,7 @@ Build agc and use Python 3 to check the historical workflow against the original
 
 ```sh
 cargo build --locked -p agentcarousel
-python3 scripts/check-clinical-scribe-crosswalk.py target/debug/agc "$sample" "$publisher_key"
+python scripts/check-clinical-scribe-crosswalk.py target/debug/agc "$sample" "$publisher_key"
 ```
 
 Pass `--oscal-schemas` with the [NIST OSCAL 1.2.3 release schemas](https://github.com/usnistgov/OSCAL/releases/tag/v1.2.3)

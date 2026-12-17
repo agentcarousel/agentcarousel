@@ -290,9 +290,14 @@ mod tests {
                 assert!(width(line) < 80, "{}: {line}", cmd.get_name());
             }
             let (body, examples) = plain.split_once("\nExamples\n").unwrap();
-            if matches!(cmd.get_name(), "agc" | "eval") {
-                assert!(examples.contains(r#"--agent-cmd "python3 agent.py local""#));
+            if cmd.get_name() == "agc" {
+                assert!(examples.contains("agc init --framework google-adk"));
             }
+            if cmd.get_name() == "eval" {
+                assert!(examples.contains("agc eval --target local --runs 5"));
+                assert!(body.contains("--agent-cmd"));
+            }
+            assert!(!examples.contains("--agent-cmd"));
             let mut lines = examples.lines();
             for _ in 0..3 {
                 assert!(lines.next().unwrap().starts_with("  # "));
