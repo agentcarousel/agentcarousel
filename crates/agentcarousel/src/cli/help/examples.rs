@@ -12,6 +12,32 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
                 "export --last 1 --out evidence.tar.gz",
             ),
         ],
+        "agc init" => [
+            ("Inspect a project", "--dry-run"),
+            (
+                "Add an existing agent",
+                "--framework google-adk --entry agent:root_agent",
+            ),
+            ("Create a calendar agent", "--starter --framework langgraph"),
+        ],
+        "agc discover" => [
+            ("Inspect the request", "--model ollama/qwen2.5:7b --preview"),
+            ("Propose three tests", "--model ollama/qwen2.5:7b --limit 3"),
+            (
+                "Preview a hosted request",
+                "--model openai/gpt-4o-mini --preview",
+            ),
+        ],
+        "agc review" => [
+            ("List pending tests", "--list"),
+            ("Accept one proposal", "--accept proposal-id"),
+            ("Reject one proposal", "--reject proposal-id"),
+        ],
+        "agc trust" => [
+            ("Inspect the target", "--target local --show"),
+            ("Approve interactively", "--target local"),
+            ("Remove approval", "--target local --revoke"),
+        ],
         "agc validate" => [
             ("Check one file", "fixtures/customer-support/cases.yaml"),
             ("Check every suite", "fixtures/"),

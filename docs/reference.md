@@ -4,6 +4,10 @@
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 
+## Local agents
+
+The [source preview](local-agents.md) adds `init` for safe scaffolding, `discover` for draft tests, `review` for explicit acceptance and `trust` for execution approval. Run each command with `--help` for supported flags and examples.
+
 ## Global options
 
 | Name | Type | Default | Required | Description |
@@ -110,6 +114,7 @@ agc eval [paths] [flags]
 | `-J, --judge-model <model>` | string | config | No | Judge model |
 | `--judge-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` judge |
 | `--generator-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` generator |
+| `--target local` | string | — | No | Run the approved local integration live with reviewed fixtures and mocks. |
 | `--agent-cmd <cmd>` | string | — | No | Run the agent under test as a subprocess over the `agc-agent/1` protocol instead of calling a model; its tool calls are recorded as observed. Tool calls are answered from mocks. Needs `live`. See [agent-adapter.md](agent-adapter.md) |
 | `--agent-url <url>` | URL | — | No | Run the agent over HTTP using `agc-agent/1`. Requires live mode. See [HTTP transport](agent-adapter.md#http-transport) |
 | `--agent-token-env <var>` | string | — | No | Runner environment variable containing the HTTP agent bearer token |

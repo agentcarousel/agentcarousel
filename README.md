@@ -2,6 +2,8 @@
 
 **Does your AI agent make the right decision every time?** AgentCarousel runs the same conversations through your agent repeatedly, records which tools it calls, and shows what changed after a prompt or model update.
 
+Choose what to test. [Try a live model](#try-it-in-two-minutes), [connect an existing agent](#test-your-own-agent) or [test a deployed service](docs/agent-adapter.md#http-transport).
+
 ## Would you add this to the calendar?
 
 Imagine a calendar assistant reading this group chat.
@@ -63,6 +65,20 @@ That’s **four conversations × five passes = 20 model decisions**. Look at `im
 ## Test your own agent
 
 We call this **carouseling** — running a fixed set of tasks repeatedly before and after a change. Start with one decision your agent makes, define the actions it should take or avoid, then compare versions.
+
+**Framework preview in this source tree.** Build with `cargo install --locked --path crates/agentcarousel` from this checkout. Check `agc init --help` before following these steps. The released installer may predate them.
+
+For a Google ADK application named `personal_assistant`, run these commands in its project directory. Review every expectation before accepting it. Trust allows application code to run with your account’s permissions.
+
+```sh
+agc init --framework google-adk
+agc discover --agent personal_assistant --model ollama/qwen2.5:7b
+agc review
+agc trust --target local
+agc eval --target local --runs 5
+```
+
+See the [framework guide](docs/local-agents.md) for Python versions, virtual environments, tool limits, OpenAI Agents SDK, LangGraph and loopback HTTP. The offline starters use deterministic decisions so you can check the integration without a model download.
 
 [Getting started](docs/getting-started.md) · [Connect your agent](docs/agent-adapter.md) · [Write tests](docs/fixture-format.md) · [Share evidence](docs/carousel.md) · [CLI reference](docs/reference.md)
 
