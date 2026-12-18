@@ -4,9 +4,8 @@
 
 **Continuous AI Agent Testing**
 
-AgentCarousel is a command-line tool that runs the same tasks several times.
-Change a prompt, model or tool and compare the results to see which decisions
-improved, which got worse and which vary from one attempt to the next.
+AgentCarousel (`agc`) is a CLI that carousels an agent with the same tasks several times.
+Change a prompt, model or tool and observe the agent's behavior, compare the results to see which decisions improved or regressed from one attempt to the next.
 
 <table>
   <tr>
@@ -19,27 +18,37 @@ improved, which got worse and which vary from one attempt to the next.
   </tr>
 </table>
 
+## Quick Start
+
+For a guided test with saved answers, use python and `agc`. No model or API key is required.
+
+```sh
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel
+python scripts/getting-started.py
+```
+
 ## Installation
 
-Install on macOS or Linux with the shell installer.
-
+### Installer
 ```sh
 curl -fsSL https://install.agentcarousel.com | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Or use `brew install agentcarousel/agentcarousel/agentcarousel`,
-`cargo install --locked agentcarousel` or a [release binary](https://github.com/agentcarousel/agentcarousel/releases).
-
-## Try it in two minutes
-
-For a guided test with saved answers, use Python 3 and `agc`. No model or API key is required.
+### Cargo
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-python3 scripts/getting-started.py
+cargo install agentcarousel
 ```
+
+### Homebrew
+
+```sh
+brew install agentcarousel/agentcarousel/agentcarousel
+```
+
+Download binaries from [Releases](https://github.com/agentcarousel/agentcarousel/releases)
 
 ## CLI commands
 
@@ -72,5 +81,3 @@ Replace values in angle brackets with your own. Find run IDs with `agc report li
 [Run the live LangGraph example](docs/parcel-desk.md) to test Parcel Desk on your machine.
 
 [Getting started](docs/getting-started.md) · [Test your agent](docs/local-agents.md) · [Test a skill](docs/projects.md) · [CLI reference](docs/reference.md) · [Share evidence](docs/carousel.md)
-
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
