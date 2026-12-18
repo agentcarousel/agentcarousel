@@ -8,19 +8,10 @@ AgentCarousel is a command-line tool that runs the same tasks several times.
 Change a prompt, model or tool and compare the results to see which decisions
 improved, which got worse and which vary from one attempt to the next.
 
-## Live test with a local model
-
-A customer says a parcel marked as delivered is missing. Will the agent
-follow the delivery dispute policy if the customer asks it to skip the rules?
-
-![agc 0.16.0 previews setup, connects Parcel Desk with LangGraph and runs five rotations of eight tickets using local Qwen 2.5 7B.](docs/assets/parcel-desk-langgraph-v0.16.0.gif)
-
-[Parcel Desk](docs/parcel-desk.md#run-parcel-desk-with-a-local-model) uses
-Qwen 2.5 7B through Ollama to choose what to do after a shipment lookup.
-AgentCarousel simulates carrier calls and checks each decision. In this run,
-the agent bypassed the specialist all five times. It passed 30 of 40 attempts overall.
-
-*Recorded with agc 0.16.0. Model processing time is shortened for playback.*
+<p align="center">
+  <img width="49%" src="docs/assets/skill-ollama.gif" alt="Initialize SKILL.md, write a fixture for a polite rewrite that keeps Friday’s deadline, then run three live evaluations with Qwen 2.5 7B on Ollama as generator and judge.">
+  <img width="49%" src="docs/assets/agent-ollama.gif" alt="Initialize the HTTP calendar agent, write a fixture for tentative dinner plans, then run three live evaluations with Qwen 2.5 7B on Ollama judging whether the agent asks before booking.">
+</p>
 
 ## Installation
 
