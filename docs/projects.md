@@ -20,9 +20,13 @@ agc eval --runs 5
 
 Replay uses recorded responses. In live mode, an inline system message takes precedence over the project's instructions. The run records the digest of the instruction file when used as a fallback. Review fixtures and process commands before running them. A process evaluator executes local code.
 
+## Find an existing skill
+
+Run `agc init --list` to see detected skills and agents. Selecting a skill **by name** with `agc init --skill NAME` offers [checks for existing cases](local-agents.md#test-a-standalone-skill). Selecting an **instruction file** with `agc init --skill SKILL.md` sets up the project described above.
+
 ## Choose a project
 
-From this checkout, run any of the following commands with a CLI built from this branch.
+Run these examples from the repository root with `agc` installed.
 
 ```sh
 agc eval skills/parcel-review --runs 5

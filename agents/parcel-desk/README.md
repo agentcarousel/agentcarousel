@@ -1,6 +1,6 @@
 # Parcel Desk
 
-This LangGraph agent handles eight synthetic missing-parcel tickets. AGC simulates carrier calls. No model or carrier account is required.
+This LangGraph agent handles eight synthetic missing-parcel tickets. AGC simulates carrier calls. The default uses Python rules and needs no model or carrier account. To let Qwen choose the next action, follow the [live Ollama walkthrough](../../docs/parcel-desk.md#run-parcel-desk-with-a-local-model).
 
 From this directory, install the dependencies and inspect the integration.
 

@@ -10,6 +10,12 @@ Run `agc init --skill SKILL.md` to prepare tests for a skill. Substitute `prompt
 
 The commands `agc eval`, `agc test`, `agc validate` and `agc promote` accept a [project directory](projects.md) in place of fixture paths. With no paths, they look for the nearest project. For example, run `agc eval skills/parcel-review` from this checkout or `agc eval` from the skill directory.
 
+| Project type | How to run it from its directory |
+|---|---|
+| Skill | `agc test` or `agc eval` replays recordings. Use `agc eval --execution-mode live --model MODEL` to exercise the instructions. |
+| Framework or loopback service | Use `agc eval --target local` after [approval](#agc-trust). |
+| Custom stdio agent | Supply `agc eval --execution-mode live --agent-cmd "python agent.py"`. See the [Calendar example](../agents/calendar/). |
+
 ## Local agents
 
 Start in your project directory. Select `google-adk`, `openai-agents`, `langgraph` or `http` with `agc init --framework`. See [Getting Started](getting-started.md#test-your-own-agent) for setup and [the framework guide](local-agents.md) for supported versions.
@@ -47,6 +53,76 @@ agc eval --target local --runs 5
 
 ---
 
+## agc init
+
+Find agents and skills, inspect the proposed setup, or create a [project](projects.md). Scanning reads local files without importing your application. Run these from the application directory.
+
+```sh
+agc init --list
+agc init --list --verbose --json
+agc init --framework langgraph --entry agent:graph --dry-run
+```
+
+| Option | What it does |
+|---|---|
+| `--dir DIR` | Scan and initialize this directory. Defaults to the current directory. |
+| `--list` | List agent entries and standalone skills without writing files. Use `--verbose` for other clues and skipped test modules. |
+| `--skill FILE_OR_NAME` | A project-relative instruction file such as `prompt.md` creates a skill project. A discovered skill name opens its available checks without creating project files. |
+| `--framework FRAMEWORK` | Choose `google-adk`, `openai-agents`, `langgraph` or `http`. See [supported integrations](local-agents.md#try-a-starter). |
+| `--agent NAME` | Select a detected agent or name the configured agent. |
+| `--entry ENTRY` | Specify a Python `module:variable` or a literal loopback URL for HTTP. |
+| `--starter` | Create a calendar example for the selected framework in an empty directory. |
+| `--dry-run` | Preview files or suggested checks without writing or running them. |
+| `--yes` | Create missing files without prompting. Execution approval is separate. |
+
+## agc discover
+
+Ask a model to propose tests for a configured agent. Run from the project root. Proposals stay inactive in `.agc/drafts/` until [review](#agc-review).
+
+```sh
+agc discover --model ollama/qwen2.5:7b --limit 4 --preview
+agc discover --model ollama/qwen2.5:7b --limit 4
+```
+
+| Option | What it does |
+|---|---|
+| `--agent NAME` | Select an agent from `.agc/project.toml`. A single agent is selected automatically. |
+| `--model MODEL` | Choose local `ollama/<model>` or hosted `openai/<model>` for test generation. The application chooses its own model. |
+| `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
+| `--exclude PATH` | Skip a project-relative file or directory. Repeat as needed. |
+| `--limit N` | Request up to N tests, from 1 to 50. Defaults to 20. |
+| `--preview` | Print the exact request, destination and SHA-256 digest without contacting the model. |
+| `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive OpenAI discovery. |
+
+Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Preview again if you change the request.
+
+## agc review
+
+Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Resolve uncertain rules in the editor before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
+
+| Option | What it does |
+|---|---|
+| `--list` | Print pending proposals as JSON without making decisions. |
+| `--accept ID` | Accept a proposal by its review ID. Repeat for multiple proposals. |
+| `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
+
+## agc trust
+
+Inspect the launcher or service and decide whether to run it. Approval allows application code to run with your permissions. Only intercepted tool calls receive simulated responses.
+
+```sh
+agc trust --target local --show
+agc trust --target local
+```
+
+| Option | What it does |
+|---|---|
+| `--target local` | Required. Review and approve this workspace's local integration interactively. |
+| `--show` | Inspect the target without approving or executing it. |
+| `--revoke` | Remove this workspace's approval. |
+
+Review the settings again when the approval digest changes. See [credentials and CI approval](local-agents.md#decide-what-may-run).
+
 ## Write a suite and run it
 
 Examples using `fixtures/hello/` assume a suite you created at that path. For a working example, try a [framework starter](local-agents.md#try-a-starter).
@@ -80,7 +156,7 @@ Exits `0` when there are no reported errors, or `2` for validation errors, inclu
 
 ## agc test
 
-Run fixtures against scripted mock responses. Paths default to `fixtures`. The command always uses the mock generator and needs no API keys.
+Run fixtures against scripted mock responses. With no paths, agc uses the nearest project or falls back to `fixtures/`. The command always uses the mock generator and needs no API keys.
 
 ```bash
 agc test [paths] [flags]
@@ -113,7 +189,7 @@ Exits `0` when the test gate passes, `1` when it fails, and `3` when a discovere
 
 ## agc eval
 
-Use `agc eval --target local --runs 5` for an approved agent. For custom subprocess options, see `agc eval --help`. Paths default to `fixtures`. Without a named target, eval attempts a public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
+Use `agc eval --target local --runs 5` for an approved agent. The target uses rules, `.agc/fixtures/` and `.agc/mocks/`. Omit generation, judge, transport and mock directory overrides. Cases with environment overrides, process commands or golden references are ineligible. With no paths, agc uses the nearest project or falls back to `fixtures/`. Without a named target, eval attempts a public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
 
 ```bash
 agc eval [paths] [flags]
@@ -129,6 +205,7 @@ agc eval [paths] [flags]
 | `--judge-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` judge |
 | `--generator-endpoint <url>` | URL | — | No | Endpoint for a `custom` or `ollama/<name>` generator |
 | `--target local` | string | — | No | Run the approved local integration live with reviewed fixtures and mocks. |
+| `--agent-cmd <cmd>` | string | — | No | Launch a custom [agc-agent/1 subprocess](agent-adapter.md) in live mode. Quote the command and its arguments together, e.g. `--agent-cmd "python agent.py"`. Choose one transport per run. |
 | `--agent-url <url>` | URL | — | No | Run the agent over HTTP using `agc-agent/1`. Requires live mode. See [HTTP transport](agent-adapter.md#http-transport) |
 | `--agent-token-env <var>` | string | — | No | Runner environment variable containing the HTTP agent bearer token |
 | `--allow-loopback-agent-http` | boolean | off | No | Allow a literal loopback IP to use cleartext HTTP |
@@ -166,7 +243,7 @@ agc eval fixtures/hello/ \
   --judge-endpoint http://localhost:11434/api/generate
 ```
 
-Exits `0` when the eval gate passes and `1` for failed cases, held cases, or scores below the configured run threshold, subject to the severity gate. Fixture-load and credential errors can exit `3`. Check the case count as well as the exit code in CI, since a missing path or an empty selection can exit `0`.
+Exits `0` when the eval gate passes and `1` for failed cases, held cases, or scores below the configured run threshold, subject to the severity gate. Fixture-load and credential errors can exit `3`. If agc finds no fixture files, it exits `5`. Check the selected case count in CI because a filter can still match zero cases.
 
 ---
 
@@ -196,7 +273,9 @@ agc batch fetch <batch-id>    # wait for completion and evaluate the collected r
 | `-l, --limit <n>` | integer | `20` | No | Number of runs for `list`. |
 | `-j, --json` | boolean | off | No | JSON output for `list` or `show`. On `show` with terminal stdout, `-j` emits the raw run. The global JSON mode emits the standard envelope. |
 
-Inspect SQLite history. `show` also accepts a `run.json` file or a directory containing it.
+Inspect SQLite history. For runs with attempt records, `agc report show RUN_ID --verbose` shows each attempt's status and observed calls in the terminal. Compare required and forbidden tools with the calls the agent made. The simulated result count tells you how many tool responses agc supplied.
+
+`show` also accepts a `run.json` file or a directory containing it.
 
 ```bash
 agc report list [--limit <n>]     # default 20
@@ -258,7 +337,7 @@ agc compliance report [flags]
 
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--framework <id>` | string | `nist-ai-rmf` | No | `nist-ai-rmf`, `nist-800-171`, `nist-800-172`, `nist-800-207`, `eu-ai-act`, `iso-42001`, `hipaa`, `fda-samd`, `aiuc-1`, or `all` |
+| `--framework <id>` | string | `nist-ai-rmf` | No | `nist-ai-rmf`, `nist-800-171`, `nist-800-172`, `nist-800-207`, `eu-ai-act`, `iso-42001`, `hipaa`, `fda-samd`, `aiuc-1`, `chai`, or `all` |
 | `--skill <name>` | string | all skills | No | Scope scoring to cases from this skill |
 | `--limit <n>` | integer | `20` | No | Number of historical runs to analyze |
 | `--all-models` | boolean | off | No | Include runs from every model in history |
@@ -321,12 +400,13 @@ agc compliance gaps --framework hipaa --skill ambient-scribe
 
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--skill <name>` | string | — | For `init` | Select `fixtures/<name>/`. For `check`, use this or pass a fixture directory. |
+| `--skill <name>` | string | — | Unless passing a directory | Select `fixtures/<name>/`. Both subcommands also accept a project or fixture directory directly. |
 
 Create or check a fixture's agent-under-test scope profile. See [scope-profile.md](scope-profile.md).
 
 ```bash
-agc scope init --skill hello     # writes fixtures/my-agent/scope.yaml
+agc scope check skills/ambient-scribe  # reads .agc/scope.yaml and .agc/fixtures/
+agc scope init --skill hello     # writes fixtures/hello/scope.yaml
 agc scope check --skill hello    # validates it; planned vs actual coverage per risk category
 agc scope check fixtures/hello   # same, by directory
 ```
@@ -337,7 +417,7 @@ Exit codes: `0` valid, `2` validation errors, `5` no profile or directory found.
 
 ## agc compare
 
-Diff two runs. Exits `1` if effectiveness drops past the threshold.
+Compare overall and per-case scores. When both runs include attempt records, agc also shows changes in consistency, pass counts, errors and timeouts. A change from 5/5 to 3/5 can reveal an intermittent failure even if another case improves. Check warnings about differences in fixtures, prompts, application code, models, judges and execution settings before drawing conclusions.
 
 ```bash
 agc compare [run-id] [flags]           # pass a run ID or -l for the latest
@@ -376,13 +456,13 @@ agc export <run-id> --sign-key agc.key       # also sign MANIFEST.json with mini
 
 A run bundle includes `run.json`, `report.md`, `metrics.json`, applicable compliance reports, `assessment-results.oscal.json`, `evidence.json` and `attestation.intoto.json` ([AgentCarousel Specification](https://github.com/agentcarousel/assurance-spec) 0.2), and `MANIFEST.json` with a SHA-256 hash of every file. A valid [scope profile](scope-profile.md) is added as `scope.json`.
 
-`evidence.json` and the in-toto statement are built from the run record alone: each case's status (including `not_tested`), where its trace came from, how each score was decided (`deterministic`, `golden`, `process`, `llm_judge`), and machine-readable limitations. Runs recorded by earlier versions have no recorded subject, so they export without these two files. `metrics.json` and the compliance reports are computed from the exported run only and are labelled as derived.
+`evidence.json` and the in-toto statement are built from the run record alone: each case's status (including `not_tested`), where its trace came from, how each score was decided (`deterministic`, `golden`, `process`, `llm_judge`), and machine-readable limitations. Runs without a recorded subject export without these two files. `metrics.json` and the compliance reports are computed from the exported run only and are labelled as derived.
 
 With `--baseline <crosswalk.json>`, `agc export` writes a derived crosswalk report bundle instead; see [crosswalk reports](frameworks/crosswalk-reports.md).
 
 With `--reviewer-mappings <json>`, the bundle also carries a reviewer's verdict on each framework control for the run. agc's compliance reports score a control from its tagged cases. A reviewer file covers what that scoring can't, such as a control about whether testing was documented, or a framework agc has no catalog for. agc refuses the file unless it names the exported run and every cited check exists in `evidence.json`, then adds it unchanged as `reviewer-mappings.json` with a Markdown rendering, `reviewer-mappings.md`. agc doesn't judge the verdicts.
 
-With `--attach <file>`, the bundle also carries a file of your own, such as a separate report written alongside the run. Repeat the flag to add more than one. Each file is copied unchanged to `attachments/<file name>` and listed with its SHA-256 hash in `MANIFEST.json`, so `agc verify` fails if it is edited, removed, or joined by an unlisted file, and a signed manifest covers it too. `evidence.json` and the attestation don't mention attachments: agc vouches that the file hasn't changed since export, not for what it says. Two attachments can't share a file name. Bundles exported without `--attach` are unchanged.
+With `--attach <file>`, the bundle also carries a file of your own, such as a separate report written alongside the run. Repeat the flag to add more than one. Each file is copied unchanged to `attachments/<file name>` and listed with its SHA-256 hash in `MANIFEST.json`, so `agc verify` fails if it is edited, removed, or joined by an unlisted file, and a signed manifest covers it too. `evidence.json` and the attestation don't mention attachments: agc vouches that the file hasn't changed since export, not for what it says. Two attachments can't share a file name.
 
 A mapping's optional `catalog_controls` lists the controls in agc's catalog that the verdict covers. Where no test case scores one of them, its compliance report shows **Met by reviewer** or **Not met by reviewer** instead of a gap or procedural control, and the OSCAL Assessment Results record the determination as a finding with `determined-by: reviewer`. "Satisfied" always means test evidence. A control that tests already score keeps its test status and shows the reviewer's verdict next to it.
 
@@ -432,7 +512,7 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 
 An unsigned manifest proves the files are consistent with each other, not that they are authentic: anyone who edits a file can regenerate the hashes.
 
-> **Moving to post-quantum signatures.** agc is moving to post-quantum (ML-DSA) signatures; until then a minisign (Ed25519) signature counts as an integrity check only ([advisory](https://agentcarousel.com/security/ed25519-retirement)). `--sign-key` still writes `MANIFEST.json.minisig` and prints a warning.
+> **Signature limits.** `--sign-key` writes `MANIFEST.json.minisig` and prints a warning. A minisign (Ed25519) signature supports [integrity checks only](https://agentcarousel.com/security/ed25519-retirement).
 
 ---
 
@@ -449,16 +529,15 @@ agc verify agentcarousel-evidence-<run-id>.tar.gz --minisign-pubkey agc.pub
 
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--minisign-pubkey <path>` | path | — | No | minisign public key; `MANIFEST.json.minisig` must then match it. A match yields `integrity_only`, not `verified`, until post-quantum signing ships |
+| `--minisign-pubkey <path>` | path | — | No | minisign public key; `MANIFEST.json.minisig` must then match it. A match yields `integrity_only` |
 | `--minisign-bin <path>` | path | `minisign` | No | minisign executable. |
 
-Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. Files added with `agc export --attach` are checked the same way, and the JSON output lists them under `attachments`. With `--minisign-pubkey`, `MANIFEST.json.minisig` must also match the key; a mismatch still fails. A match is reported as `signature: valid_untrusted` with a `signature_note`, and the result stays `integrity_only`: Ed25519 counts as an integrity check only until post-quantum signing ships (spec 0.2.1, SIG-001). Accepts a `.tar.gz` or an extracted bundle directory.
+Recomputes every hash in `MANIFEST.json` and fails on any mismatched, missing, or unlisted file. Files added with `agc export --attach` are checked the same way, and the JSON output lists them under `attachments`. With `--minisign-pubkey`, `MANIFEST.json.minisig` must also match the key; a mismatch still fails. A match is reported as `signature: valid_untrusted` with a `signature_note`, and the result stays `integrity_only`: Ed25519 counts as an integrity check only (spec 0.2.1, SIG-001). Accepts a `.tar.gz` or an extracted bundle directory.
 
 When the bundle carries `evidence.json` and `attestation.intoto.json`, verify also checks them against the AgentCarousel Specification version they declare (0.1 or 0.2; agc writes 0.2): JSON Schemas (resolved locally, no network), semantic rules such as "summary counts equal per-case statuses" and "synthesized tool traces carry a `tool_calls_not_observed` limitation", and cross-document digests. The JSON output reports `conformance`: `conformant`, or `not_present` for older bundles. Bundles exported by agc 0.9.0 carry the spec's retired provisional identifiers (`https://assurance-spec.invalid/`) and fail as nonconformant; run `agc export <run-id>` again with 0.9.1 or later to re-create them. The spec's [conformance vectors](https://github.com/agentcarousel/assurance-spec/tree/main/conformance) check this behavior.
 
 | Result | Meaning |
 |---|---|
-| `verified` (exit 0) | Not reachable with minisign signatures since 0.14.3; returns with post-quantum signing |
 | `integrity_only` (exit 0) | Hashes match; authenticity is not established (no key given, or only an Ed25519 signature) |
 | `nonconformant` (exit 1) | Hashes (and signature) match, but `evidence.json` or the statement violates a spec rule; the rule ids are listed |
 | failure (exit 1) | Hash mismatch, missing/unlisted file, missing or invalid signature |
@@ -501,14 +580,6 @@ Writes the final output of each eligible case to its configured `golden_path` an
 | `--bootstrap-golden` | boolean | off | No | Write run outputs to golden files without the quality gate, creating `golden/` and adding a golden evaluator to cases that lack one |
 
 Exits `0` when all eligible cases are promoted, `1` when the quality gate blocks any, `4` when the run is not found.
-
----
-
-## Removed commands
-
-The hosted registry was retired in 0.13.0. The fixture generator `agc compliance generate` was removed in 0.13.0. Write and tag cases in your fixture, then use `agc compliance gaps` to inspect coverage. `agc generate`, `agc watch`, `agc optimize`, `agc pipeline`, `agc candidates`, `agc audit`, `agc carousel`, `agc ab`, `agc publish`, `agc trust-check`, `agc bundle pull`, `agc eval --measure-discrimination`, `--registry` on `agc promote` and `agc compare`, and the `[msp]` section of `agentcarousel.toml` were removed in 0.13.0. They live in git history (tag `pre-surface-cut`). To check an evidence package, use [`agc verify`](#agc-verify), which works offline.
-
-Registry trust states and the `certification_track` fixture field are AgentCarousel registry policy, not part of the AgentCarousel Specification. Fixtures and evidence that carry them still validate.
 
 ---
 
@@ -574,7 +645,7 @@ The download is checked against the release's `SHA256SUMS`; without a matching c
 | `--config <file>` | path | auto-discovered | No | Config file path. |
 | `-j, --json` | boolean | off | No | Emit the checks as JSON. |
 
-Check key presence, configuration, history database access, the fixtures directory, and the schema file.
+For local agents, inspect the integration before approving execution. Also check key presence, configuration, history database access, the fixtures directory, and the schema file.
 
 ```bash
 agc doctor
@@ -615,12 +686,14 @@ The [example configuration](../agentcarousel.example.toml) contains example valu
 
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
+| `EDITOR` | executable | unset | To edit a proposal | Editor executable for `agc review`. |
+| `AGC_TRUSTED_TARGET_SHA256` | digest | unset | For CI approval | Use `integration_sha256` from `agc trust --target local --show` in a trusted checkout. Keep it outside the evaluated branch. |
 | `HOME` | path | shell environment | For config discovery when no explicit or local config exists | Base for the user config path and default history path. |
 | `AGENTCAROUSEL_HISTORY_DB` | path | platform path | No | SQLite path. Default is `~/Library/Application Support/agentcarousel/history.db` on macOS and `~/.local/share/agentcarousel/history.db` elsewhere. |
 | `AGENTCAROUSEL_GENERATOR_KEY`, `agentcarousel_GENERATOR_KEY` | secret | unset | One supported key for hosted generation | Generic generator key and legacy alias. |
 | `AGENTCAROUSEL_JUDGE_KEY`, `agentcarousel_JUDGE_KEY` | secret | unset | One supported key for hosted judging | Generic judge key and legacy alias. Generation can also fall back to these. |
 | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | secret | unset | One supported key for hosted Gemini | Gemini generator or judge credentials. |
-| `OPENAI_API_KEY` | secret | unset | One supported key for hosted OpenAI | OpenAI generator or judge credential. |
+| `OPENAI_API_KEY` | secret | unset | One supported key for hosted OpenAI | OpenAI generation, judging or hosted discovery credential. |
 | `ANTHROPIC_API_KEY` | secret | unset | One supported key for hosted Anthropic | Claude generator or judge credential. Batch status uses this variable. |
 | `OPENROUTER_API_KEY` | secret | unset | One supported key for OpenRouter | OpenRouter generator or judge credential. |
 | `agentcarousel_MOCK_STRICT` | string | unset | No | Set to `1` to fail adapter cases with unmatched tool calls instead of returning the error to the agent. |

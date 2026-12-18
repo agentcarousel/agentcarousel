@@ -2,13 +2,13 @@
 
 AI agents can make different decisions on the same task. **Carouseling** means repeating the same tests before and after a change.
 
-Start with [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
+Start with [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
 ## Install AgentCarousel
 
 [Choose the shell installer, Cargo or Homebrew](../README.md#installation). Run `agc --version` to check which binary is on your path. The [installer script](../packaging/install.sh) places `agc` in `~/.local/bin`.
 
-To try changes before a release, build from source with Rust 1.95 or later on macOS or Linux.
+To build from source on macOS or Linux, use Rust 1.95 or later.
 
 ```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
@@ -17,9 +17,28 @@ cargo install --locked --path crates/agentcarousel
 agc init --help
 ```
 
+## Replay a skill
+
+From the repository root, run the guided Parcel Review exercise with Python 3 and the installed CLI.
+
+```sh
+python scripts/getting-started.py
+```
+
+The exercise initializes a temporary copy, replays six saved decisions five times each and asks you to diagnose one failure. At 48 hours the rule expects `TRACE`, but the recording says `WAIT 1`. Editing the prompt alone cannot change that recording.
+
+To check the original project, run these commands from the same repository root.
+
+```sh
+agc validate skills/parcel-review
+agc eval skills/parcel-review --runs 5
+```
+
+Expect six passing cases and 30 passing attempts. For fresh answers, [run the prompt with Ollama](../skills/parcel-review/). To test your own instructions, [set up a skill project](projects.md#add-a-skill).
+
 ## Test your own agent
 
-In your agent's project directory, choose your framework. Python agents need [their SDK and dependencies](local-agents.md) in a Python 3.12 `.venv`.
+Run `agc init --list` in your agent's directory to find available entries. Use `agc init --dry-run` to preview setup. For an existing Google ADK application, follow the example below. Python agents need [their SDK and dependencies](local-agents.md) in a Python 3.12 `.venv`.
 
 ```sh
 agc init --framework google-adk
@@ -29,10 +48,11 @@ Other options are [`openai-agents`](local-agents.md#openai-agents-sdk), [`langgr
 
 ### Discover and review tests
 
-Start [Ollama](https://ollama.com/download) and download Qwen once (about 4.7 GB). Qwen proposes tests. Your agent keeps its own model.
+Start [Ollama](https://ollama.com/download) and download Qwen once (about 4.7 GB). Check the preview for sensitive content before asking Qwen to propose tests. Your agent keeps its own model.
 
 ```sh
 ollama pull qwen2.5:7b
+agc discover --model ollama/qwen2.5:7b --preview
 agc discover --model ollama/qwen2.5:7b
 agc review
 ```
@@ -76,7 +96,7 @@ For a working example without a model download, [create a framework starter](loc
 
 ## Test a model or prompt
 
-To test messages directly, run one of these commands in a project with [test cases](fixture-format.md) in `fixtures/`. This skips your application's memory and tools.
+To test messages directly, run one of these commands from a directory containing [test cases](fixture-format.md) in `fixtures/`. For a skill project, run from its root and omit `fixtures/` so agc uses the project instructions and cases. This skips your application's memory and tools.
 
 With Ollama, use the local endpoint.
 
@@ -100,7 +120,7 @@ Use the [HTTP guide](agent-adapter.md#http-transport) for an authorized service 
 From your agent project, check accepted tests without running the agent.
 
 ```sh
-agc validate .agc/fixtures
+agc validate
 ```
 
 ## Export and verify evidence
