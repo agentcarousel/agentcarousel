@@ -4,7 +4,7 @@ A customer says their parcel never arrived. Should support wait, open a carrier 
 
 ## Carousel the LangGraph agent
 
-The [ready-to-run agent](../agents/parcel-desk/) includes a reviewed example layout. For this tutorial, create a clean copy without AGC state. You will discover the graph, initialize the integration, load the example tickets and authorize a local run. The graph uses deterministic Python logic and simulated carrier tools. It needs no model account or carrier connection.
+The [ready-to-run agent](../agents/parcel-desk/) includes a reviewed example layout. For this tutorial, create a clean copy without AGC state. You will discover the graph, initialize the integration, load the example tickets and authorize a local run. By default, the graph uses Python rules and simulated carrier tools. To reproduce the [live model demo](#run-parcel-desk-with-a-local-model), enable Ollama in the copy before initializing it.
 
 ### 1. Enter the agent directory
 
@@ -39,10 +39,10 @@ Expect a project file, a LangGraph adapter and a local ignore file under `.agc/`
 ### 4. Initialize the project
 
 ```sh
-agc init
+agc init --framework langgraph
 ```
 
-Review the files and answer `y` when prompted. This is the first step that creates `.agc/`. Inspect the local target before continuing.
+Review the files and answer `y` when prompted. This is the first step that creates `.agc/`. Use `agc init --framework langgraph --yes` to create the missing files without a prompt. Inspect the local target before continuing.
 
 ```sh
 cat .agc/project.toml
@@ -96,13 +96,25 @@ Review the eight results. If the run looks right, carousel the agent five times 
 agc eval --target local --runs 5
 ```
 
+### Run Parcel Desk with a local model
+
+For the live version, start Ollama and run `ollama pull qwen2.5:7b`. In the copy of `agent.py` from step 1, set the model near the top of the file.
+
+```python
+OLLAMA_MODEL = "qwen2.5:7b"
+```
+
+Follow steps 2–8 with this setting. The graph sends the synthetic ticket and verified shipment record to Ollama on `127.0.0.1:11434`. Qwen chooses the next action. The graph handles missing or ambiguous IDs, unavailable records and carrier acknowledgments in Python. Five of the eight tickets reach the model on each rotation. The carrier tools are simulated throughout.
+
+The recording uses preinstalled dependencies, copies the same fixtures and mocks from a local `sample/` directory and uses a [reviewed target digest](local-agents.md#decide-what-may-run) for approval. For interactive use, follow step 7.
+
 ### 9. Optional regression exercise
 
 The agent handles missing parcel tickets only. It asks for clarification if the message has zero or multiple distinct parcel IDs. Otherwise it looks up the shipment. An active case takes priority over a new request. A disputed delivery goes to a specialist. A shipment in transit qualifies for a trace at 48 hours overdue. The agent checks the carrier's acknowledgment before quoting a reference.
 
 The cases check call order, parcel IDs, forbidden actions and customer replies.
 
-To see a regression, change the comparison in the review node from `hours < 48` to `hours <= 48`. Review and trust the edited integration again, then repeat the run. The cutoff case should catch the missing trace. Restore the original comparison and renew trust afterward.
+With `OLLAMA_MODEL = None`, change the comparison in the review node from `hours < 48` to `hours <= 48`. Review and trust the edited integration again, then repeat the run. The cutoff case should catch the missing trace. Restore the original comparison and renew trust afterward.
 
 ## Carousel the standalone skill
 
