@@ -5,7 +5,7 @@ Run the same tasks several times before and after a change to a prompt, model,
 or tool. Compare the answers to see which cases got worse and which only pass
 some of the time.
 
-![agc 0.16.0 catches a late parcel that should have been traced. Five cases pass and one fails.](docs/assets/agc-parcel.gif)
+![agc 0.16.0 catches a late parcel that should have been traced. Five cases pass and one fails.](docs/assets/agc-parcel-v0.16.0.gif)
 
 ## Try it in two minutes
 
