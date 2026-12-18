@@ -8,10 +8,16 @@ AgentCarousel is a command-line tool that runs the same tasks several times.
 Change a prompt, model or tool and compare the results to see which decisions
 improved, which got worse and which vary from one attempt to the next.
 
-<p align="center">
-  <img width="49%" src="docs/assets/skill-ollama.gif" alt="Initialize SKILL.md, write a fixture for a polite rewrite that keeps Friday’s deadline, then run three live evaluations with Qwen 2.5 7B on Ollama as generator and judge.">
-  <img width="49%" src="docs/assets/agent-ollama.gif" alt="Initialize the HTTP calendar agent, write a fixture for tentative dinner plans, then run three live evaluations with Qwen 2.5 7B on Ollama judging whether the agent asks before booking.">
-</p>
+<table>
+  <tr>
+    <th width="50%" align="center">Skill</th>
+    <th width="50%" align="center">Agent (Langgraph)</th>
+  </tr>
+  <tr>
+    <td><img width="100%" src="docs/assets/skill-ollama.gif" alt="Initialize SKILL.md, write a fixture for a polite rewrite that keeps Friday’s deadline, then run three live evaluations with Qwen 2.5 7B on Ollama as generator and judge."></td>
+    <td><img width="100%" src="docs/assets/agent-ollama.gif" alt="Initialize the LangGraph calendar agent, write a fixture for tentative dinner plans, then run three live evaluations with Qwen 2.5 7B on Ollama judging whether the agent asks before booking."></td>
+  </tr>
+</table>
 
 ## Installation
 
