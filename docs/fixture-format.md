@@ -76,7 +76,7 @@ Prefer tags in all new fixtures and examples.
 - `args_match` (object): partial JSON match for tool args.
 - `order` (string): `strict`, `subsequence`, or `unordered`.
 
-With the [agent adapter](agent-adapter.md), agc checks this sequence against calls made by the agent subprocess. Other runs synthesize expected calls as `fixture_expectation` steps and look up replies in mocks. Evidence for synthesized tool traces carries the `tool_calls_not_observed` limitation.
+With a [local target](local-agents.md) or [custom adapter](agent-adapter.md), agc checks this sequence against calls it receives from the process or HTTP service. Other runs synthesize expected calls as `fixture_expectation` steps and look up replies in mocks. Evidence for synthesized tool traces carries the `tool_calls_not_observed` limitation.
 
 ### forbidden_tools
 

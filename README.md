@@ -1,112 +1,50 @@
-# AgentCarousel
+# Carouseling
 
-[**Carouseling**](https://agentcarousel.com/) means continuous AI agent testing.
-Run the same tasks several times before and after a change to a prompt, model,
-or tool. Compare the answers to see which cases got worse and which only pass
-some of the time.
+`kar-uh-sel-ing`  *verb*
 
-![agc 0.16.0 catches a late parcel that should have been traced. Five cases pass and one fails.](docs/assets/agc-parcel-v0.16.0.gif)
+**Continuous AI Agent Testing**
 
-## Try it in two minutes
+AgentCarousel is a command-line tool that runs the same tasks several times.
+Change a prompt, model or tool and compare the results to see which decisions
+improved, which got worse and which vary from one attempt to the next.
 
-At 47 hours late, a package can wait one more hour (`WAIT 1`). At 48 hours,
-the support agent should ask the carrier to trace it (`TRACE`).
+## Live test with a local model
 
-Let's change the saved answer at 48 hours and see if the test catches it.
-[Install `agc`](#installation), then run these commands. The demo uses saved
-answers, so you don't need a model or an API key.
+A couple agrees to dinner. Then the sitter cancels. Should the calendar agent
+schedule dinner or ask for confirmation?
 
-```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel/skills/parcel-review
-agc --version
-sed -i.bak 's/TRACE/WAIT 1/' .agc/mocks/responses.json
-agc eval --runs 5
-```
+![agc 0.16.0 tests a calendar agent with local Qwen 2.5 7B across four conversations and five attempts each.](docs/assets/calendar-live-v0.16.0.gif)
 
-Look for **`FAIL  trace-at-cutoff`**. We changed the saved answer to `WAIT 1`,
-but the [test](skills/parcel-review/.agc/fixtures/cases.yaml) still expects
-`TRACE`. All five attempts replay the same wrong answer. That's **5 / 6 cases
-passed** and **25 / 30 attempts passed**.
+In this [calendar test](agents/calendar/), **Qwen 2.5 7B tried to schedule dinner
+all five times** after the cancellation. The other three conversations passed
+every time. The model ran locally through Ollama. Calendar actions were simulated.
 
-Restore the original answer and run the tests again. All six cases should pass.
-
-```sh
-mv .agc/mocks/responses.json.bak .agc/mocks/responses.json
-agc eval --runs 5
-```
-
-To get a fresh answer on each attempt, [run Parcel Review with a local model](skills/parcel-review/).
+*Recorded with agc 0.16.0. Playback is sped up during inference.*
 
 ## Installation
 
-**macOS or Linux**
+Install on macOS or Linux with the shell installer.
 
 ```sh
 curl -fsSL https://install.agentcarousel.com | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-[GitHub releases](https://github.com/agentcarousel/agentcarousel/releases)
+Or use `brew install agentcarousel/agentcarousel/agentcarousel`,
+`cargo install --locked agentcarousel` or a [release binary](https://github.com/agentcarousel/agentcarousel/releases).
 
-**Cargo**
+## Try it in two minutes
 
-```sh
-cargo install --locked agentcarousel
-```
-
-**Homebrew**
+For a guided test with saved answers, use Python 3 and `agc`. No model or API key is required.
 
 ```sh
-brew install agentcarousel/agentcarousel/agentcarousel
+git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
+cd agentcarousel
+python3 scripts/getting-started.py
 ```
 
-## CLI
+[Run the live calendar test](docs/getting-started.md#try-the-calendar-example) to compare two prompts on your machine.
 
-Run `agc --help` to list commands or `agc eval --help` for examples and flags.
-
-### Inspect a run
-
-From the Parcel Review directory, check the test files and find the run you
-want to inspect. Replace `RUN_ID` with the ID printed by `agc eval`.
-
-```sh
-agc validate .agc/fixtures
-agc report list
-agc report show RUN_ID
-```
-
-### Test your own agent
-
-From the root of a Google ADK project, initialize the adapter and use
-[Ollama](docs/getting-started.md#discover-and-review-tests) to suggest test
-cases. In `agc review`, accept the cases you want to keep.
-
-```sh
-agc init --framework google-adk
-agc discover --model ollama/qwen2.5:7b
-agc review
-```
-
-For [other frameworks and local services](docs/local-agents.md), use
-`openai-agents`, `langgraph`, or `http` instead of `google-adk`.
-
-Check the command shown by `agc trust` before approving it. Your application
-runs with your permissions. Only intercepted tool calls are simulated.
-
-```sh
-agc trust --target local
-agc eval --target local --runs 5 --run-id original
-```
-
-Now change your prompt or model. Keep the tests the same and compare the
-new run with the original.
-
-```sh
-agc eval --target local --runs 5 --run-id candidate
-agc compare candidate --baseline original
-```
-
-[Getting started](docs/getting-started.md) · [Project setup](docs/projects.md) · [LangGraph example](docs/parcel-desk.md) · [CLI reference](docs/reference.md) · [Share evidence](docs/carousel.md)
+[Getting started](docs/getting-started.md) · [Test your agent](docs/local-agents.md) · [Test a skill](docs/projects.md) · [CLI reference](docs/reference.md) · [Share evidence](docs/carousel.md)
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

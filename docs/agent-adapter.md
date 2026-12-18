@@ -6,7 +6,11 @@ AgentCarousel marks calls it receives as `observed` in the trace and `evidence.j
 
 ## Running it
 
-For a local project, follow [Getting Started](getting-started.md#test-your-own-agent) to select a framework, review tests and approve execution. For a deployed service, see [HTTP transport](#http-transport). Custom subprocess options are listed in `agc eval --help`.
+For a local project, follow [Getting Started](getting-started.md#test-your-own-agent) to select a framework, review tests and approve execution. For a deployed service, see [HTTP transport](#http-transport). For the [Calendar example](../agents/calendar/), start Ollama with `qwen2.5:7b` available. From `agents/calendar/`, specify the command that speaks the protocol.
+
+```sh
+agc eval --execution-mode live --agent-cmd "python3 agent.py local v1" --runs 5
+```
 
 - agc answers intercepted calls from `.agc/mocks/` for local targets. Explicit transports use the mocks directory (`mocks/*.json` by default; choose another with `--mock-dir` or `runner.mock_dir`), matched on tool name and `args_match` ([mock files](fixture-format.md#mock-files)). A stub can answer with a result or, with `error`, a tool error. agc supplies mock results through the protocol. Run a trusted adapter that routes its tool calls through that protocol. The evidence records this with an `x-tool_results_mocked` limitation.
 - When no mock matches a call, agc returns an error `tool_result` to the agent and the case continues. An agent that calls the wrong tool or passes the wrong arguments should get a chance to recover. With `agentcarousel_MOCK_STRICT=1`, a miss fails the case as an error instead. A miss on a tool the case lists in `forbidden_tools` is the exception: the agent still gets the error and the case continues, so it fails as a forbidden-tool call rather than as a missing mock.
@@ -15,7 +19,7 @@ A suite from someone else isn't automatically safe to run. A case's `process` ev
 
 ## Subprocess transport
 
-- agc starts one process per case, in the current directory.
+- agc starts a fresh process for each attempt. The working directory is the selected project root or, for explicit fixture paths, the directory where you invoke agc.
 - A custom subprocess inherits your environment and the case's `env_overrides`. Built-in Python integrations pass only approved credentials. Both receive these protocol variables.
   - `AGC_AGENT_PROTOCOL=agc-agent/1`
   - `AGC_CASE_ID=<case id>`

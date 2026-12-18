@@ -1,6 +1,17 @@
 # Share evidence from multiple runs
 
-One run shows how an agent handled a set of tasks once. A carousel puts several runs together so people can review how the agent behaved across repeated attempts. This guide shows how to export those runs as one file and check that the evidence has not changed. You can do both offline.
+A run has one ID and can include many attempts. For example, `agc eval --runs 5` tries each case five times in one run. A carousel archive combines separate runs, preserves their original evidence and includes an offline HTML report.
+
+To share two specific runs, use the [original and candidate IDs](getting-started.md#compare-versions) from your comparison. Run these commands from the project root.
+
+```sh
+agc export original --out original.tar.gz
+agc export candidate --out candidate.tar.gz
+agc export --evidence original.tar.gz --evidence candidate.tar.gz --out comparison.tar.gz
+agc verify comparison.tar.gz
+```
+
+To include the five most recent runs in history, check the IDs with `agc report list --limit 5` first.
 
 ```bash
 agc export --last 5 --out evidence.tar.gz

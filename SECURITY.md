@@ -4,11 +4,6 @@ AgentCarousel is software for testing AI agents. This page explains which versio
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 0.14.x  | Yes |
-| < 0.14  | No. Upgrade to the latest release; see the [CHANGELOG](CHANGELOG.md). |
-
 Security fixes are released on the latest minor release line. Check the [Releases](https://github.com/agentcarousel/agentcarousel/releases) page for the current version, and upgrade with `agc update`, your package manager, or the install script.
 
 ## Reporting a vulnerability

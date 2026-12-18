@@ -2,12 +2,12 @@
 
 Run your agent on the same examples several times. AgentCarousel records each action it receives, answers intercepted calls with simulated results and compares the actions with your requirements.
 
-[Install the CLI from source](getting-started.md#install-agentcarousel). For the Python starters on macOS or Linux, check that `python --version` reports Python 3.12. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md#try-the-calendar-example) exercises a real model.
+[Install the CLI](getting-started.md#install-agentcarousel). For the Python starters on macOS or Linux, check that `python --version` reports Python 3.12. Each SDK runs with a deterministic calendar example. Editing the decision in `choose` changes how it behaves. The separate [live calendar demo](getting-started.md#try-the-calendar-example) exercises a real model.
 
 ## Find an existing agent or skill
 
 Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
-The list shows Python agent entries and standalone skills with their source locations. Add --verbose to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both --framework and --entry. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
+The list shows Python agent entries and standalone skills with their source locations. Add `--verbose` to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both `--framework` and `--entry`. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
 
 For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
 
@@ -19,7 +19,7 @@ Run `agc init` in a folder containing `SKILL.md`. If the project contains severa
 
 AgentCarousel looks for `cases.yaml` or `cases.yml` beside the instructions, in `fixtures/`, or in `fixtures/<skill-name>/`. Choose validation to check the cases. When `mocks/responses.json` is present, you can also replay the recorded answers for five rotations. Replay checks scoring with fixed answers. It does not execute the skill instructions or call a model.
 
-Use `--dry-run` to preview commands. Skill discovery creates no integration files. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
+Use `--dry-run` to preview commands. Selecting a skill by name leaves the directory unchanged during discovery. To create a [portable project](projects.md#add-a-skill), pass an instruction file such as `agc init --skill SKILL.md`. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
 
 ## Try a starter
 
@@ -78,7 +78,7 @@ Run `agc init --dry-run` in the application root. Detection looks for Python dec
 
 ```sh
 agc init --framework google-adk
-agc discover --model ollama/qwen2.5:7b --preview
+agc discover --model ollama/qwen2.5:7b --limit 4 --preview
 agc discover --model ollama/qwen2.5:7b --limit 4
 agc review
 agc validate .agc/fixtures

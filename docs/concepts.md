@@ -2,6 +2,12 @@
 
 AgentCarousel gives an agent a set of tasks, checks its replies, and saves the results. You can run the same tasks again later and compare the results to see what changed. These are the main parts of that process.
 
+## Cases, attempts and runs
+
+A case describes one task and what counts as success. One rotation tries each selected case once. With six cases and `--runs 5`, a complete run contains 30 attempts under one ID. A case that passes three times and fails twice has variable results. Inspect the individual attempts with `agc report show RUN_ID --verbose` to see which calls differed.
+
+Compare two runs with `agc compare candidate --baseline original`. To give a reviewer both sets of results, [export a carousel](carousel.md).
+
 ## Execution flow
 
 ```mermaid
@@ -19,7 +25,7 @@ flowchart LR
     X --> V["Verify hashes, conformance, and optional signature"]
 ```
 
-Mock runs replay responses keyed by case ID for repeatable local and CI checks. Live runs use a provider or an agent subprocess. The run records its generation mode so a reviewer can distinguish scripted results from observed behavior. [Run and fixture types](../crates/agentcarousel/src/core/models.rs)
+Mock runs replay responses keyed by case ID for repeatable local and CI checks. Live runs call a model directly or exercise an agent through a subprocess or HTTP service. The run records its generation mode so a reviewer can distinguish scripted results from observed behavior. [Run and fixture types](../crates/agentcarousel/src/core/models.rs)
 
 ## Fixture
 
@@ -160,7 +166,7 @@ agent:
       id: AG-17
 ```
 
-Each run records its *subject*: the declared agent, the SHA-256 of every fixture file, the `prompt.md` used for cases without an inline system message, golden files, the generation mode, and judge settings. `agc export` turns this into `evidence.json`. Without an `agent` block, the evidence uses `tag:agentcarousel.com,2026:skill/<skill_or_agent>` as the agent id.
+Each run records its *subject*: the declared agent, the SHA-256 of every fixture file, the instruction file used for cases without an inline system message, golden files, the generation mode, and judge settings. `agc export` turns this into `evidence.json`. Without an `agent` block, the evidence uses `tag:agentcarousel.com,2026:skill/<skill_or_agent>` as the agent id.
 
 Evidence also records provenance that a single score hides:
 
