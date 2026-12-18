@@ -1,5 +1,6 @@
-# Carouseling
+# AgentCarousel
 
+Carouseling
 `kar-uh-sel-ing`  *verb*
 
 **Continuous AI Agent Testing**
