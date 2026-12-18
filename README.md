@@ -5,30 +5,38 @@ Run the same tasks several times before and after a change to a prompt, model,
 or tool. Compare the answers to see which cases got worse and which only pass
 some of the time.
 
-![agc replays six parcel support cases five times each. All 30 attempts pass.](docs/assets/agc-parcel.gif)
+![agc 0.16.0 catches a late parcel that should have been traced. Five cases pass and one fails.](docs/assets/agc-parcel.gif)
 
 ## Try it in two minutes
 
-A package is 47 hours late. The support agent should wait one more hour
-(`WAIT 1`). At 48 hours it should ask the carrier to trace the package (`TRACE`).
+At 47 hours late, a package can wait one more hour (`WAIT 1`). At 48 hours,
+the support agent should ask the carrier to trace it (`TRACE`).
 
-[Install `agc`](#installation), then run the six [Parcel Review](skills/parcel-review/)
-cases from the demo. The answers are saved in the repo, so you don't need
-a model or an API key.
+Let's change the saved answer at 48 hours and see if the test catches it.
+[Install `agc`](#installation), then run these commands. The demo uses saved
+answers, so you don't need a model or an API key.
 
 ```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
 cd agentcarousel/skills/parcel-review
-agc eval .agc/fixtures --mock-dir .agc/mocks --runs 5
+agc --version
+sed -i.bak 's/TRACE/WAIT 1/' .agc/mocks/responses.json
+agc eval --runs 5
 ```
 
-You should see **6 / 6 passed**. Each case gets five attempts, for 30 in all.
-To see a failure, change `"TRACE"` to `"WAIT 1"` in
-[`.agc/mocks/responses.json`](skills/parcel-review/.agc/mocks/responses.json)
-and rerun the last command. Look for `trace-at-cutoff`. It fails all five
-times because the replay uses the same saved answer each time.
+Look for **`FAIL  trace-at-cutoff`**. We changed the saved answer to `WAIT 1`,
+but the [test](skills/parcel-review/.agc/fixtures/cases.yaml) still expects
+`TRACE`. All five attempts replay the same wrong answer. That's **5 / 6 cases
+passed** and **25 / 30 attempts passed**.
 
-To see whether a model changes its mind, [run the same cases live](skills/parcel-review/).
+Restore the original answer and run the tests again. All six cases should pass.
+
+```sh
+mv .agc/mocks/responses.json.bak .agc/mocks/responses.json
+agc eval --runs 5
+```
+
+To get a fresh answer on each attempt, [run Parcel Review with a local model](skills/parcel-review/).
 
 ## Installation
 
