@@ -54,6 +54,16 @@ fn ok(dir: &Path, args: &[&str]) -> Value {
 fn static_preview_redacts_and_approval_is_bound() {
     let dir = project();
     let path = dir.path();
+    let local = ok(path, &["discover", "--model", "ollama/test", "--preview"]);
+    let fields =
+        &local["request"]["body"]["format"]["properties"]["requirements"]["items"]["properties"];
+    assert_eq!(
+        fields["classification"]["enum"],
+        json!(["documented", "inferred", "unresolved", "conflicting"])
+    );
+    let sources = fields["sources"]["items"]["enum"].as_array().unwrap();
+    assert!(sources.contains(&json!("agent.py:2")));
+    assert!(!sources.contains(&json!("agent.py:3")));
     let args = ["discover", "--model", "openai/test", "--preview"];
     let preview = ok(path, &args);
     assert!(preview.to_string().contains("add_event"));
