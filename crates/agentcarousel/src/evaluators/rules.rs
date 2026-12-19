@@ -194,7 +194,7 @@ pub(super) fn forbidden_calls<'a>(case: &Case, trace: &'a ExecutionTrace) -> Vec
 /// True when the trace records what the agent itself did with tools: it went through the agent
 /// adapter (whose final step carries the `adapter` protocol) or holds an observed tool call.
 /// Synthesized and plain-generator traces cannot show that a tool was not called.
-fn tool_calls_observable(trace: &ExecutionTrace) -> bool {
+pub(super) fn tool_calls_observable(trace: &ExecutionTrace) -> bool {
     trace.steps.iter().any(|step| {
         step.source == Some(TraceSource::Observed)
             && (step.kind == StepKind::ToolCall

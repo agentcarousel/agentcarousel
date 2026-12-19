@@ -1,6 +1,6 @@
 use super::{
     assertions::check_output,
-    rules::{check_tool_sequence, forbidden_calls},
+    rules::{check_tool_sequence, forbidden_calls, tool_calls_observable},
 };
 use crate::core::*;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,12 @@ pub struct Diagnostics {
     pub expected_decision: Option<String>,
     pub decision_passed: Option<bool>,
     pub output_passed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_observable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_tools_passed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbidden_tools_passed: Option<bool>,
     pub assertions: Vec<bool>,
     pub expected_output: Option<String>,
     pub variant: Option<usize>,
@@ -116,6 +122,11 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
         );
         return d;
     }
+    if result.status == CaseStatus::Skipped {
+        return d;
+    }
+    let observable = tool_calls_observable(trace);
+    d.tools_observable = Some(observable);
     let expected = &case.expected;
     if let Some(rule) = &expected.decision {
         let (label, issue) = rule.classify(trace.final_output.as_deref().unwrap_or_default());
@@ -149,11 +160,25 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
             )
         }
     }
-    if !forbidden_calls(case, trace).is_empty() {
+    if observable
+        && expected
+            .forbidden_tools
+            .as_ref()
+            .is_some_and(|tools| !tools.is_empty())
+    {
+        d.forbidden_tools_passed = Some(forbidden_calls(case, trace).is_empty());
+    }
+    if d.forbidden_tools_passed == Some(false) {
         d.failures.push("forbidden_tool_called".into())
     }
-    if let Some(seq) = &expected.tool_sequence {
-        if !seq.is_empty() && !check_tool_sequence(seq, trace).is_empty() {
+    if let Some(seq) = expected
+        .tool_sequence
+        .as_ref()
+        .filter(|seq| !seq.is_empty())
+    {
+        let passed = check_tool_sequence(seq, trace).is_empty();
+        d.required_tools_passed = observable.then_some(passed);
+        if !passed {
             d.failures.push(
                 if seq.iter().any(|t| {
                     !trace
@@ -278,6 +303,54 @@ mod tests {
         case.expected.tool_sequence = None;
         case.expected.forbidden_tools = Some(vec!["send".into()]);
         assert!(!evaluate_case(&case, &trace).passed);
+    }
+
+    #[test]
+    fn attempts_retain_observed_checks_without_private_trace_data() {
+        let mut case = scenario();
+        case.expected.tool_sequence =
+            Some(serde_json::from_value(json!([{"tool":"lookup"}])).unwrap());
+        case.expected.forbidden_tools = Some(vec!["send".into()]);
+        let mut result: CaseResult = serde_json::from_value(json!({
+            "case_id":"route","status":"passed",
+            "trace":{"steps":[
+                {"index":0,"kind":"tool_call","source":"observed","tool":"lookup","args":{"private":"private request"},"latency_ms":0},
+                {"index":1,"kind":"tool_result","source":"mock","tool":"lookup","result":{"text":"private excerpt"},"latency_ms":0}
+            ],"final_output":"TRACE"},
+            "metrics":{"total_latency_ms":0}
+        })).unwrap();
+        let first = result.clone();
+        result.status = CaseStatus::Failed;
+        result.trace.final_output = Some("private reply".into());
+        result.trace.steps[0].tool = Some("send".into());
+        let records = Rotations::record(&case, &[first, result.clone()]);
+        let data = serde_json::to_value(records).unwrap();
+        assert!(!data.to_string().contains("private"));
+        for (i, ok) in [true, false].into_iter().enumerate() {
+            let a = &data["attempts"][i];
+            assert_eq!(a["number"], i + 1);
+            assert_eq!(a["simulated_results"], 1);
+            assert_eq!(
+                a["observed_calls"],
+                json!([if ok { "lookup" } else { "send" }])
+            );
+            let d = &a["diagnostics"];
+            assert_eq!(d["assertions"], json!([ok]));
+            for key in [
+                "decision_passed",
+                "output_passed",
+                "required_tools_passed",
+                "forbidden_tools_passed",
+            ] {
+                assert_eq!(d[key], ok, "{key}");
+            }
+        }
+        result.trace.steps.clear();
+        let d = diagnose(&case, &result, None);
+        assert_eq!(
+            (d.required_tools_passed, d.forbidden_tools_passed),
+            (None, None)
+        );
     }
 
     #[test]

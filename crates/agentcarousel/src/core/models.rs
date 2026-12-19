@@ -771,6 +771,8 @@ pub struct Rotations {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Attempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<crate::evaluators::diagnostics::Diagnostics>,
     pub status: CaseStatus,
     pub observed_calls: Vec<String>,
@@ -782,13 +784,15 @@ impl Rotations {
         let mut variants = std::collections::HashMap::new();
         let attempts = results
             .iter()
-            .map(|result| {
+            .enumerate()
+            .map(|(index, result)| {
                 let steps = &result.trace.steps;
                 let variant = result.trace.final_output.as_deref().map(|s| {
                     let next = variants.len() + 1;
                     *variants.entry(s).or_insert(next)
                 });
                 Attempt {
+                    number: Some(index + 1),
                     diagnostics: Some(crate::evaluators::diagnostics::diagnose(
                         case, result, variant,
                     )),

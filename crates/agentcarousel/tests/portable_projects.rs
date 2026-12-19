@@ -401,8 +401,23 @@ fn reviewed_decision_is_independent_and_capture_is_private() {
                 .find(|e| e.path().unwrap().ends_with("run.json"))
                 .unwrap();
             let data: Value = serde_json::from_reader(run).unwrap();
-            data["cases"][0]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"]["response"]
-                .clone()
+            let case = &data["cases"][0];
+            assert_eq!(case["trace"]["final_output"], "done!!!");
+            let attempts = &case["metrics"]["rotations_v1"]["attempts"];
+            for i in 0..2 {
+                let attempt = &attempts[i];
+                assert_eq!(attempt["number"], i + 1);
+                assert_eq!(attempt["status"], "failed");
+                let d = &attempt["diagnostics"];
+                assert_eq!(d["decision"], "done");
+                assert_eq!(d["assertions"], json!([false]));
+                assert_eq!(d["failures"], json!(["output_format"]));
+                if path != "explicit.tar.gz" {
+                    assert!(!attempt.to_string().contains("done!!!"));
+                    assert!(d.get("response").is_none());
+                }
+            }
+            attempts[1]["diagnostics"]["response"].clone()
         };
         assert!(read(v["archive"].as_str().unwrap()).is_null());
         if capture {
