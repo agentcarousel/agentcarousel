@@ -207,7 +207,7 @@ The carousel counts all attempted executions in the pass and completion rates. E
 
 Each case in carousel JSON has a `variation` object. It counts distinct pass or fail outcomes, replies, recognized labels and ordered tool sequences against their respective observation counts. An observed empty sequence counts. An unobserved sequence does not. For example, `TRACE!` and `TRACE!!` can yield two failed exact checks, two distinct replies and one recognized decision. The run summary shows how many cases varied among cases with at least two observations for that measure. Unavailable measures appear as `Unavailable` in the summary and as null or absent fields in JSON.
 
-Use `agc carousel --capture-responses` to retain extra replies in local history. Inspect them with `agc report show RUN_ID --verbose`. Scrubbing may miss sensitive text. Ordinary run exports omit these extra replies. Use `agc export RUN_ID --include-responses --out reviewed.tar.gz` only after reviewing what you plan to share. Combining existing archives preserves their contents.
+Use `agc carousel --capture-responses` to retain extra replies in local history. Inspect them with `agc report show RUN_ID --verbose`. Scrubbing may miss sensitive text. Ordinary run exports omit these extra replies. Use `agc export RUN_ID --include-responses --out reviewed.tar.gz` only after reviewing what you plan to share. The export warning tells you how many replies are included. If none are available, the export still succeeds. Check `REDACTION_POLICY.md` in the archive for the count. Even with zero additional replies, representative outputs can contain sensitive information. Combining existing archives preserves their contents.
 
 ## agc trust
 

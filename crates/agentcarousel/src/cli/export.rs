@@ -104,9 +104,6 @@ const EXPORT_LAST_MAX: usize = 50;
 
 pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
     let json = globals.json;
-    if args.include_responses {
-        eprintln!("Including any captured replies. Check for sensitive data before sharing.")
-    }
     let opts = ExportOptions {
         include_responses: args.include_responses,
         sign: args.sign_key.as_deref().map(|secret_key| SignOptions {
@@ -395,11 +392,24 @@ pub(crate) fn export_run_artifact_with(
     } else {
         redact_prompt_material(run)
     };
-    let root = std::env::temp_dir().join(format!("agentcarousel-evidence-{run_id}"));
-    if root.exists() {
-        fs::remove_dir_all(&root).map_err(|err| err.to_string())?;
+    let responses = run
+        .cases
+        .iter()
+        .filter_map(|c| c.metrics.rotations_v1.as_ref())
+        .flat_map(|r| &r.attempts)
+        .filter_map(|a| a.diagnostics.as_ref())
+        .filter(|d| d.response.is_some())
+        .count();
+    if opts.include_responses {
+        if responses == 0 {
+            eprintln!("No captured replies available for this run. To retain them next time, run agc carousel --capture-responses.");
+        } else {
+            eprintln!("Including {responses} captured replies. Scrubbing may miss sensitive data. Review before sharing.");
+        }
     }
-    fs::create_dir_all(&root).map_err(|err| err.to_string())?;
+    // Concurrent exports of the same run may have different disclosure settings.
+    let staging = tempfile::tempdir().map_err(|err| err.to_string())?;
+    let root = staging.path().to_path_buf();
 
     let run_json_path = root.join("run.json");
     write_json(&run_json_path, &run)?;
@@ -456,7 +466,7 @@ pub(crate) fn export_run_artifact_with(
 
     let redaction_path = root.join("REDACTION_POLICY.md");
     let mut file = fs::File::create(&redaction_path).map_err(|err| err.to_string())?;
-    file.write_all(REDACTION_POLICY.as_bytes())
+    writeln!(file, "{REDACTION_POLICY}\nAdditional captured replies included: {responses}. Representative outputs may still contain sensitive data.")
         .map_err(|err| err.to_string())?;
 
     // Compute compliance metrics for this run's skill and embed in the tarball.
@@ -505,16 +515,10 @@ pub(crate) fn export_run_artifact_with(
     let registry = super::compliance_mappings::load_framework_registry();
     // Reviewer determinations are validated before any report is written, so the reports and
     // OSCAL results can show them.
-    let reviewer = match opts.reviewer_mappings {
-        Some(source) => match super::reviewer_mappings::load(source, &root, &run.id.0, &registry) {
-            Ok(loaded) => Some(loaded),
-            Err(err) => {
-                fs::remove_dir_all(&root).ok();
-                return Err(err);
-            }
-        },
-        None => None,
-    };
+    let reviewer = opts
+        .reviewer_mappings
+        .map(|source| super::reviewer_mappings::load(source, &root, &run.id.0, &registry))
+        .transpose()?;
     let determinations = reviewer
         .as_ref()
         .map(super::reviewer_mappings::Loaded::determinations)
@@ -579,16 +583,9 @@ pub(crate) fn export_run_artifact_with(
         .map_err(|err| err.to_string())?;
 
     if let Some(reviewer) = &reviewer {
-        if let Err(err) = reviewer.write(&root, &report_status) {
-            fs::remove_dir_all(&root).ok();
-            return Err(err);
-        }
+        reviewer.write(&root, &report_status)?;
     }
-
-    if let Err(err) = copy_attachments(&root, &attachments) {
-        fs::remove_dir_all(&root).ok();
-        return Err(err);
-    }
+    copy_attachments(&root, &attachments)?;
 
     let manifest_path = root.join("MANIFEST.json");
     let manifest = build_manifest(&root)?;
@@ -601,15 +598,13 @@ pub(crate) fn export_run_artifact_with(
     }
     write_json(&manifest_path, &manifest)?;
     if let Some(sign) = opts.sign.as_ref() {
-        if let Err(err) = super::minisign::sign_file(
+        super::minisign::sign_file(
             sign.minisign_bin,
             sign.secret_key,
             &manifest_path,
             &format!("agentcarousel evidence manifest run_id:{run_id}"),
-        ) {
-            fs::remove_dir_all(&root).ok();
-            return Err(err.to_string());
-        }
+        )
+        .map_err(|err| err.to_string())?;
     }
 
     let out_path = out
@@ -621,7 +616,6 @@ pub(crate) fn export_run_artifact_with(
     tar.append_dir_all(format!("agentcarousel-evidence-{run_id}"), &root)
         .map_err(|err| err.to_string())?;
     tar.finish().map_err(|err| err.to_string())?;
-    fs::remove_dir_all(&root).ok();
     Ok(out_path)
 }
 

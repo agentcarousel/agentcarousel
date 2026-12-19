@@ -450,6 +450,15 @@ fn reviewed_decision_is_independent_and_capture_is_private() {
                 ],
             );
             assert_eq!(read("explicit.tar.gz"), "done!!!");
+        } else {
+            let result = agc(&dir)
+                .args(["export", id, "--include-responses", "--out", "empty.tar.gz"])
+                .assert()
+                .success();
+            assert!(String::from_utf8_lossy(&result.get_output().stderr)
+                .contains("No captured replies available"));
+            assert!(read("empty.tar.gz").is_null());
+            ok(&dir, &["verify", "empty.tar.gz"]);
         }
     }
 }
@@ -714,6 +723,7 @@ fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
                 .any(|a| a["diagnostics"]["response"] == expected));
         }
     }
+    check_response_exports(&dir, &run, &secret);
     let mut old: Value = serde_json::from_str(&raw).unwrap();
     old["cases"][0]["metrics"]
         .as_object_mut()
@@ -722,4 +732,52 @@ fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
     fs::write(dir.join("old.json"), old.to_string()).unwrap();
     let historical = ok(&dir, &["report", "show", "old.json", "--verbose"]);
     assert!(historical["data"]["cases"][0]["metrics"]["rotations_v1"].is_null());
+}
+
+fn check_response_exports(dir: &Path, run: &Value, secret: &str) {
+    use std::io::Read;
+    let id = run["run_id"].as_str().unwrap();
+    ok(dir, &["export", id, "--out", "ordinary.tar.gz"]);
+    let out = agc(dir)
+        .args([
+            "export",
+            id,
+            "--include-responses",
+            "--out",
+            "shared.tar.gz",
+        ])
+        .assert()
+        .success();
+    let warning = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(warning.contains("Including 2 captured replies") && warning.contains("sensitive data"));
+    for (path, count) in [
+        (run["archive"].as_str().unwrap(), 0),
+        ("ordinary.tar.gz", 0),
+        ("shared.tar.gz", 2),
+    ] {
+        ok(dir, &["verify", path]);
+        let file = fs::File::open(dir.join(path)).unwrap();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let mut policy = false;
+        let mut record = false;
+        for entry in tar.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(secret), "{path} {name:?}");
+            if count == 0 {
+                assert!(!text.contains("extra-reply"), "{path} {name:?}");
+            }
+            if name.ends_with("REDACTION_POLICY.md") {
+                policy = text.contains(&format!("Additional captured replies included: {count}"));
+            }
+            if name.ends_with("run.json") {
+                record = true;
+                assert_eq!(text.contains("extra-reply [REDACTED]"), count == 2);
+            }
+        }
+        assert!(policy && record);
+    }
 }
