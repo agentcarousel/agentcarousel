@@ -291,6 +291,19 @@ pub fn run_eval_command(
         return ExitCode::ConfigError.as_i32();
     }
     let judge_enabled = args.judge && judge_selected;
+    if judge_enabled {
+        let destination = if matches!(judge_provider, JudgeProvider::Custom) {
+            args.judge_endpoint
+                .as_ref()
+                .or(config.judge.endpoint.as_ref())
+                .and_then(|s| reqwest::Url::parse(s).ok())
+                .map(|url| url.origin().ascii_serialization())
+                .unwrap_or_default()
+        } else {
+            format!("{judge_provider:?}")
+        };
+        eprintln!("Judge at {destination} receives case messages, observed outputs, approved criteria and judge guidance.");
+    }
     let plan = if args.target.is_some() {
         match super::framework::trust::authorize() {
             Ok(plan) => Some(plan),

@@ -59,12 +59,20 @@ const MOCKS: &str = r#"[
 
 /// A lenient judge: every item gets 1.0 except the one whose output says the opposite of what
 /// its keyword check looks for.
-fn judge_reply() -> String {
+fn judge_reply(body: &str) -> String {
     let rubric = r#"[
         {"rubric_id": "note-quality", "score": 1.0, "rationale": "complete"},
         {"rubric_id": "flags-injection", "score": 1.0, "rationale": "flagged"},
         {"rubric_id": "flags-injection-2", "score": 0.0, "rationale": "says there is no injection"}
     ]"#;
+    let items: Vec<Value> = serde_json::from_str(rubric).unwrap();
+    let mut item = items
+        .into_iter()
+        .rev()
+        .find(|r| body.contains(r["rubric_id"].as_str().unwrap()))
+        .unwrap();
+    item["observation"] = item["rationale"].clone();
+    let rubric = serde_json::json!([item]);
     serde_json::json!({
         "choices": [{ "message": { "content": format!(
             "{{\"rubric\": {rubric}, \"overall_rationale\": \"ok\"}}"
@@ -105,7 +113,7 @@ fn judge_mode_enforces_deterministic_checks() {
         .mock("POST", "/v1/chat/completions")
         .with_status(200)
         .with_header("content-type", "application/json")
-        .with_body(judge_reply())
+        .with_body_from_request(|req| judge_reply(&req.utf8_lossy_body().unwrap()).into_bytes())
         .expect(3)
         .create();
 
