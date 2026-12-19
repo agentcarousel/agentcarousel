@@ -318,9 +318,11 @@ fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
     };
     let mut conflict = candidate("repeat", "hello");
     conflict["equals"] = json!("retry");
-    let batch = json!({"cases":[conflict,candidate("another","hi there")]});
+    let batch = linked(json!({"cases":[conflict,candidate("another","hi there")]}));
+    let _reader = mock_reader(&mut server, "/api/chat");
     let request = server
         .mock("POST", "/api/chat")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .match_body(mockito::Matcher::PartialJson(
             json!({"model":"demo","stream":false}),
         ))
@@ -503,9 +505,11 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     .unwrap();
     let mut server = mockito::Server::new();
     let cases=["first","second"].map(|id|json!({"id":id,"description":"Check","messages":[{"role":"user","content":json!({"shipment":id,"hours":48}).to_string()}],"equals":"TRACE TRACE!","why":"test","source":"SKILL.md:42","severity":"high","basis":"documented"}));
+    let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
-        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
         .create();
     ok(
         &dir,
@@ -597,9 +601,11 @@ Return the routing code."#,
     .unwrap();
     let mut server = mockito::Server::new();
     let cases=[("rename",json!({"delay":5})),("negative",json!({"hours":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
+    let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
-        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
         .create();
     let result = ok(
         &dir,
@@ -688,10 +694,12 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
         "id":format!("case-{n}"),"description":"Route a parcel","messages":[{"role":"user","content":format!("parcel {n}")}],
         "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
     })).collect::<Vec<_>>();
+    let _reader = mock_reader(&mut server, "/api/generate");
     let request = server
         .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .expect(1)
-        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
         .create();
     ok(
         &dir,
@@ -879,9 +887,11 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     explain["behavior"] = json!(["Explain the deadline", "Do not promise approval"]);
     let mut route = proposal("route");
     route["decision"] = json!({"value":"TRACE","allowed":["TRACE","WAIT"]});
-    let batch = json!({"cases":[explain,route]});
+    let batch = linked(json!({"cases":[explain,route]}));
+    let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .with_body(json!({"response":batch.to_string()}).to_string())
         .create();
     let args = [
@@ -890,6 +900,12 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
         "ollama/demo",
         "--endpoint",
         &server.url(),
+    ];
+    let reading = ok(&dir, &[&args[..], &["--read-only"]].concat());
+    let args = [
+        "discover",
+        "--resume",
+        reading["discovery"].as_str().unwrap(),
     ];
     let preview = ok(&dir, &[&args[..], &["--preview"]].concat());
     let body = &preview["request"]["body"];
@@ -912,24 +928,33 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     let fixture: Value =
         serde_json::from_slice(&fs::read(dir.join(format!(".agc/fixtures/{a}.yaml"))).unwrap())
             .unwrap();
+    let explain = format!(
+        "demo/{}",
+        pending[0]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
+    );
+    let route = format!(
+        "demo/{}",
+        pending[1]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
+    );
     let expected = &fixture["cases"][0]["expected"];
     assert!(expected.get("output").is_none());
     assert_eq!(expected["rubric"][1]["weight"], 0.5);
     fs::write(dir.join(".agc/mocks/responses.json"),json!([
         {"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done"},
-        {"tool":"agent_response","args_match":{"case_id":"demo/explain"},"response":"Please apply within thirty days."},
-        {"tool":"agent_response","args_match":{"case_id":"demo/route"},"response":"TRACE!!!"}
+        {"tool":"agent_response","args_match":{"case_id":&explain},"response":"Please apply within thirty days."},
+        {"tool":"agent_response","args_match":{"case_id":&route},"response":"TRACE!!!"}
     ]).to_string()).unwrap();
     let run = agc(&dir)
         .args(["carousel", "--replay", "--runs", "2"])
         .assert()
         .code(1);
     let result: Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
-    assert_eq!(
-        result["cases"]["demo/explain"]["status"],
-        "needs_human_review"
-    );
-    assert_eq!(result["cases"]["demo/route"]["passed"], 2);
+    assert_eq!(result["cases"][&explain]["status"], "needs_human_review");
+    assert_eq!(result["cases"][&route]["passed"], 2);
     assert_eq!(result["diagnostics"]["failed_attempts"], 0);
     assert_eq!(result["diagnostics"]["held_attempts"], 2);
     assert_eq!(result["baseline_created"], false);
@@ -947,9 +972,13 @@ fn five_different_explanations_pass_the_same_field_checks() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
-    let batch = json!({"cases":[{"id":"route","description":"Route the shipment","messages":[{"role":"user","content":"Where is my shipment?"}],"why":"Check routing and delay","source":"SKILL.md:1","severity":"high","basis":"documented","fields":[{"field":"decision","value":"TRACE"},{"field":"/hours","value":"48"}]}]});
+    let batch = linked(
+        json!({"cases":[{"id":"route","description":"Route the shipment","messages":[{"role":"user","content":"Where is my shipment?"}],"why":"Check routing and delay","source":"SKILL.md:1","severity":"high","basis":"documented","fields":[{"field":"decision","value":"TRACE"},{"field":"/hours","value":"48"}]}]}),
+    );
+    let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .with_body(json!({"response":batch.to_string()}).to_string())
         .create();
     ok(
@@ -966,6 +995,12 @@ fn five_different_explanations_pass_the_same_field_checks() {
     ok(
         &dir,
         &["review", "--accept", pending[0]["id"].as_str().unwrap()],
+    );
+    let route = format!(
+        "demo/{}",
+        pending[0]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
     );
     let replies = [
         "We can trace it now.",
@@ -994,9 +1029,9 @@ fn five_different_explanations_pass_the_same_field_checks() {
     for reply in replies {
         reply.assert();
     }
-    assert_eq!(run["cases"]["demo/route"]["passed"], 5);
+    assert_eq!(run["cases"][&route]["passed"], 5);
     assert_eq!(
-        run["cases"]["demo/route"]["variation"]["response_variation"]["distinct"],
+        run["cases"][&route]["variation"]["response_variation"]["distinct"],
         5
     );
     assert_eq!(run["diagnostics"]["failed_attempts"], 0);
@@ -1061,4 +1096,32 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
     let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(run["data"]["cases"][0]["status"], "failed");
     assert!(!run.to_string().contains(&secret));
+}
+
+fn mock_reader(server: &mut mockito::Server, path: &str) -> mockito::Mock {
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Apply routing policy","conditions":"always","sources":["SKILL.md:1"],"covered_by":[]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    server
+        .mock("POST", path)
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(
+            json!({"response":reading.to_string(),"message":{"content":reading.to_string()}})
+                .to_string(),
+        )
+        .expect(1)
+        .create()
+}
+fn linked(mut batch: Value) -> Value {
+    for case in batch["cases"].as_array_mut().unwrap() {
+        let mut links = vec![];
+        for method in ["behavior", "decision", "equals", "fields"] {
+            if case[method].is_null() {
+                continue;
+            }
+            for index in 0..case[method].as_array().map_or(1, Vec::len) {
+                links.push(json!({"method":method,"index":index,"requirement":"R01","justification":"Observe the routing result"}));
+            }
+        }
+        case["links"] = json!(links);
+    }
+    batch
 }

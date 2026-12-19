@@ -14,6 +14,16 @@ use std::{
 
 #[derive(Debug, clap::Args)]
 pub struct ReviewArgs {
+    /// Confirm a displayed inferred requirement ID (repeatable).
+    #[arg(long, requires = "accept")]
+    confirm: Vec<String>,
+    /// Resolve REGISTER.REQUIREMENT across all pending scenarios.
+    #[arg(long,requires_all=["decision","reason"],conflicts_with_all=["accept","reject","list","resolve","discovery"])]
+    clarify: Option<String>,
+    #[arg(long, requires = "clarify")]
+    decision: Option<String>,
+    #[arg(long, requires = "clarify")]
+    reason: Option<String>,
     /// Resolve one discovery group before accepting its scenarios.
     #[arg(long,requires="choice",conflicts_with_all=["accept","reject","list"])]
     resolve: Option<String>,
@@ -61,7 +71,17 @@ struct FieldCheck {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Link {
+    pub method: String,
+    pub index: usize,
+    pub requirement: String,
+    pub justification: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Candidate {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
     pub id: String,
     description: String,
     messages: Vec<Message>,
@@ -90,6 +110,9 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    pub(super) fn decision_missing(&self) -> bool {
+        self.decision.is_none()
+    }
     fn literal(&self) -> bool {
         self.equals.is_some() || !self.contains.is_empty()
     }
@@ -164,6 +187,88 @@ pub(super) struct Draft {
     pub candidate: Candidate,
 }
 impl Draft {
+    fn register(&self) -> Option<&Value> {
+        self.analysis.as_ref()?.get("register")
+    }
+    fn linked(&self) -> impl Iterator<Item = &Value> {
+        self.register()
+            .and_then(|r| r["requirements"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                self.candidate
+                    .links
+                    .iter()
+                    .any(|l| l.requirement == r["id"])
+            })
+    }
+    pub(super) fn validate_links(&self, accepting: bool) -> Result<(), String> {
+        let Some(reg) = self.register() else {
+            return Ok(());
+        };
+        let c = &self.candidate;
+        if !self.analysis.as_ref().unwrap()["execution_id"]
+            .as_str()
+            .unwrap_or_default()
+            .strip_prefix("case-")
+            .is_some_and(|id| id.parse::<ulid::Ulid>().is_ok())
+        {
+            return Err("Keep the generated opaque case ID".into());
+        }
+        let mut checks = BTreeSet::new();
+        for (k, n) in [
+            ("equals", usize::from(c.equals.is_some())),
+            ("decision", usize::from(c.decision.is_some())),
+            ("required", c.required.len()),
+            ("forbidden", c.forbidden.len()),
+            ("fields", c.fields.len()),
+            ("behavior", c.behavior.len()),
+            ("contains", c.contains.len()),
+        ] {
+            for i in 0..n {
+                checks.insert((k, i));
+            }
+        }
+        if checks.is_empty() {
+            return Err("Missing observable check".into());
+        }
+        for l in &c.links {
+            if !checks.remove(&(l.method.as_str(), l.index)) || l.justification.trim().is_empty() {
+                return Err("Duplicate or invalid check mapping".into());
+            }
+            let r = self
+                .linked()
+                .find(|r| r["id"] == l.requirement)
+                .ok_or("Unknown requirement reference")?;
+            if accepting {
+                match r["classification"].as_str(){
+                    Some("documented"|"developer-defined")=>(),
+                    Some("inferred") if reg["confirmed"].as_array().is_some_and(|a|a.contains(&r["id"]))=>(),
+                    _=>return Err(format!("Resolve {} with agc review --clarify {}.{} --decision TEXT --reason TEXT or confirm an inference with --confirm {}",l.requirement,reg["id"].as_str().unwrap_or_default(),l.requirement,l.requirement))
+                }
+            }
+        }
+        if !checks.is_empty() {
+            return Err(format!("Missing check mappings {checks:?}"));
+        }
+        let data = json!([c.messages, c.mocks]).to_string().to_lowercase();
+        if [
+            "rubric_id",
+            "expected answer",
+            "expected_output",
+            "evaluator instructions",
+            "judge score",
+            "grading rubric",
+            "golden answer",
+        ]
+        .iter()
+        .any(|k| data.contains(k))
+        {
+            return Err("Evaluator guidance in executable data".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn rule_conflicts(&self) -> Result<Vec<String>, String> {
         self.check_rules(false)
     }
@@ -313,7 +418,12 @@ impl Draft {
         if !super::super::fixture_utils::is_kebab_case(&suite) {
             return Err("Use a kebab-case agent name".into());
         }
-        let value = json!({"schema_version":1,"skill_or_agent":suite,"cases":[{"id":format!("{}/{}",suite,c.id),"description":c.description,"tags":c.tags,"severity":severity,"input":{"messages":c.messages},"expected":expected}]});
+        let execution_id = self
+            .analysis
+            .as_ref()
+            .and_then(|a| a["execution_id"].as_str())
+            .unwrap_or(&c.id);
+        let value = json!({"schema_version":1,"skill_or_agent":suite,"cases":[{"id":format!("{}/{}",suite,execution_id),"description":c.description,"tags":c.tags,"severity":severity,"input":{"messages":c.messages},"expected":expected}]});
         if !validate_fixture_value(&value, SchemaLocation::Default)
             .map_err(|e| e.to_string())?
             .is_empty()
@@ -326,7 +436,7 @@ impl Draft {
     }
 }
 
-fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Result<(), String> {
+pub(super) fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Result<(), String> {
     checked(path)?;
     let mut temp =
         tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -341,9 +451,8 @@ fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Result<(), Stri
 }
 
 const DRAFTS: &str = ".agc/drafts";
-pub(super) fn save(drafts: &mut [Draft], conflict: bool) -> Result<String, String> {
-    let id = ulid::Ulid::new().to_string();
-    let dir = Path::new(DRAFTS).join(&id);
+pub(super) fn save(id: &str, drafts: &mut [Draft], conflict: bool) -> Result<(), String> {
+    let dir = Path::new(DRAFTS).join(id);
     checked(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (n, draft) in drafts.iter_mut().enumerate() {
@@ -352,11 +461,12 @@ pub(super) fn save(drafts: &mut [Draft], conflict: bool) -> Result<String, Strin
         }
         persist(&dir.join(format!("{id}-{n}.draft")), draft, false)?;
     }
-    Ok(id)
+    Ok(())
 }
 
 fn accept(draft: &Draft, id: &str, negative_input: bool) -> Result<(), String> {
     draft.ensure_resolved(negative_input)?;
+    draft.validate_links(true)?;
     let fixture = draft.fixture()?;
     let fixtures = Path::new(".agc/fixtures");
     let mocks = Path::new(".agc/mocks");
@@ -376,7 +486,12 @@ fn accept(draft: &Draft, id: &str, negative_input: bool) -> Result<(), String> {
                         .map_err(|e| e.to_string())?
                         .cases
                         .iter()
-                        .any(|case| case.id.0 == fixture["cases"][0]["id"])
+                        .any(|case| {
+                            case.id.0 == fixture["cases"][0]["id"]
+                                || (draft.register().is_some()
+                                    && json!(case.input.messages)
+                                        == json!(draft.candidate.messages))
+                        })
                     {
                         return Err(
                             "case ID already accepted. Edit the proposal or keep the existing case"
@@ -491,6 +606,55 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         draft.fixture()?;
         pending.push((id, path.to_owned(), draft));
     }
+    if let Some(key) = args.clarify {
+        let (group, rid) = key.split_once('.').ok_or("Expected REGISTER.REQUIREMENT")?;
+        let decision = args.decision.unwrap();
+        let reason = args.reason.unwrap();
+        if reason.trim().is_empty() || decision.trim().is_empty() {
+            return Err("Record a decision and rationale".into());
+        }
+        let mut updates = vec![];
+        for (_, path, d) in &mut pending {
+            if !d.register().is_some_and(|r| r["id"] == group) {
+                continue;
+            }
+            let reg = &mut d.analysis.as_mut().unwrap()["register"];
+            let r = reg["requirements"]
+                .as_array_mut()
+                .ok_or("Invalid register")?
+                .iter_mut()
+                .find(|r| r["id"] == rid)
+                .ok_or("Unknown requirement")?;
+            let previous = r.clone();
+            r["previous"] = previous;
+            r["classification"] = json!("developer-defined");
+            r["interpretation"] = json!(decision);
+            r["rationale"] = json!(reason);
+            if d.candidate.basis == "unresolved"
+                && d.candidate.links.iter().any(|l| l.requirement == rid)
+                && d.linked().all(|r| {
+                    matches!(
+                        r["classification"].as_str(),
+                        Some("documented" | "developer-defined")
+                    )
+                })
+            {
+                d.candidate.basis = "documented".into()
+            }
+            d.validate_links(false)?;
+            d.fixture()?;
+            d.rule_conflicts()?;
+            updates.push((path, d));
+        }
+        if updates.is_empty() {
+            return Err("No matching pending register".into());
+        }
+        for (path, d) in &updates {
+            persist(path, d, true)?
+        }
+        println!("{}", json!({"updated":updates.len(),"requirement":key}));
+        return Ok(());
+    }
     if let Some(group) = args.discovery {
         let (old, new) = args
             .rename_field
@@ -596,7 +760,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             json!(pending
                 .iter()
                 .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"draft":draft,"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
+                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
                 ))
                 .collect::<Result<Vec<_>, String>>()?)
         );
@@ -613,8 +777,12 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             return Err(format!("unknown review ID {key:?}. Run agc review --list"));
         }
     }
-    for (id, _, draft) in &pending {
+    for (id, _, draft) in &mut pending {
         if args.accept.contains(id) {
+            if draft.register().is_some() {
+                draft.analysis.as_mut().unwrap()["register"]["confirmed"] = json!(args.confirm);
+                draft.validate_links(true)?;
+            }
             draft.ensure_resolved(args.negative_input)?;
             draft
                 .candidate
@@ -642,6 +810,29 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     },
                     safe(&c.why)
                 );
+                if draft.register().is_none() {
+                    eprintln!("Requirement provenance unavailable")
+                }
+                for r in draft.linked() {
+                    eprintln!(
+                        "{} {} {} {} {} {}",
+                        r["id"],
+                        r["classification"],
+                        r["interpretation"],
+                        r["conditions"],
+                        r["sources"],
+                        r["rationale"]
+                    )
+                }
+                for l in &c.links {
+                    eprintln!(
+                        "{} {} #{}  {}",
+                        safe(&l.requirement),
+                        safe(&l.method),
+                        l.index + 1,
+                        safe(&l.justification)
+                    )
+                }
                 if let Some(issue) = &draft.issue {
                     eprintln!("Unresolved  {}", safe(issue))
                 }
@@ -743,6 +934,30 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                             eprintln!("{message}");
                             continue;
                         }
+                        let inferred = draft
+                            .linked()
+                            .filter(|r| r["classification"] == "inferred")
+                            .map(|r| r["id"].clone())
+                            .collect::<Vec<_>>();
+                        if !inferred.is_empty() {
+                            if !matches!(
+                                ask(&format!(
+                                    "Confirm inferred requirements {}? [y/N]",
+                                    json!(inferred)
+                                ))?
+                                .to_lowercase()
+                                .as_str(),
+                                "y" | "yes"
+                            ) {
+                                continue;
+                            }
+                            draft.analysis.as_mut().unwrap()["register"]["confirmed"] =
+                                json!(inferred);
+                        }
+                        if let Err(e) = draft.validate_links(true) {
+                            eprintln!("{e}");
+                            continue;
+                        }
                         break Some("accepted");
                     }
                     "r" => break Some("rejected"),
@@ -781,6 +996,14 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         .as_object_mut()
                         .ok_or("Invalid draft analysis")?;
                     analysis.insert("reviewed_literal_reason".into(), json!(reason.trim()));
+                    persist(&path, &draft, true)?;
+                }
+                if draft.register().is_some() {
+                    let fixture = draft.fixture()?;
+                    let digest = super::discover::reader::hash(
+                        serde_json::to_vec_pretty(&fixture).map_err(|e| e.to_string())?,
+                    );
+                    draft.analysis.as_mut().unwrap()["fixture_sha256"] = json!(digest);
                     persist(&path, &draft, true)?;
                 }
                 accept(&draft, &id, negative_input)?;
