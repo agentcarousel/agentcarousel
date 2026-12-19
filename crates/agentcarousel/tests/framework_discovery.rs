@@ -181,3 +181,86 @@ fn source_and_promotion_refuse_symlinks() {
         .success());
     assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
+    let project = project();
+    let path = project.path();
+    fs::write(path.join("policy.md"),"Investigate delays after 48 hours.\nNever open duplicate investigations.\nExplain next steps.\nTool: open_investigation").unwrap();
+    let mut server = mockito::Server::new();
+    let req = |id: &str, classification: &str, interpretation: &str, line: usize| json!({"id":id,"classification":classification,"interpretation":interpretation,"conditions":"delayed shipment","sources":[format!("policy.md:{line}")],"covered_by":[]});
+    let reading = json!({"purpose":"Support delayed shipments","information":["hours overdue","existing investigation"],"output":["wording can vary"],"restrictions":["avoid duplicates"],
+        "requirements":[req("R01","documented","Check qualification",1),req("R02","documented","No duplicate",2),req("R03","documented","Explain next steps",3),req("R04","unresolved","Does 48 qualify?",1),req("R05","documented","Permission to open",99),req("R06","inferred","Explain tracking options",3)],
+        "questions":["R04 exact boundary","R05 authority"],"assumptions":["R06 tracking options"],"conflicts":[],"limitations":[]});
+    let reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let mut cases = vec![
+        json!({"id":"no-duplicate","description":"Existing investigation","basis":"documented","source":"policy.md:2","severity":"high","why":"Existing investigation","messages":[{"role":"user","content":"My parcel is 49 hours late and already under investigation."}],"forbidden":["open_investigation"],"behavior":["Explain the next steps"],"links":[{"method":"forbidden","index":0,"requirement":"R02","justification":"Observe calls"},{"method":"behavior","index":0,"requirement":"R03","justification":"Read reply"}]}),
+    ];
+    for n in 0..6 {
+        let inferred = n == 5;
+        cases.push(json!({"id":format!("edge-{n}"),"description":"At deadline","basis":if inferred{"inferred"}else{"unresolved"},"source":"policy.md:1","severity":"medium","why":"Boundary","messages":[{"role":"user","content":format!("My shipment number {n} is exactly 48 hours late.")}],"behavior":["Explain eligibility"],"links":[{"method":"behavior","index":0,"requirement":if inferred{"R06"}else{"R04"},"justification":"Inspect explanation"}]}))
+    }
+    let designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--limit",
+            "7",
+            "--json",
+        ],
+    );
+    reader.assert();
+    designer.assert();
+    assert_eq!(
+        result["analysis"]["register"]["requirements"][4]["classification"],
+        "unresolved"
+    );
+    let pending = ok(path, &["review", "--list"]);
+    let id = |i: usize| pending[i]["id"].as_str().unwrap();
+    ok(path, &["review", "--accept", id(0)]);
+    let fixture: Value = serde_json::from_slice(
+        &fs::read(path.join(format!(".agc/fixtures/{}.yaml", id(0)))).unwrap(),
+    )
+    .unwrap();
+    assert!(fixture["cases"][0]["id"]
+        .as_str()
+        .unwrap()
+        .starts_with("calendar/case-"));
+    assert!(!fixture.to_string().contains("R02"));
+    for i in 1..=6 {
+        assert!(!run(path, &["review", "--accept", id(i)]).status.success())
+    }
+    ok(path, &["review", "--accept", id(6), "--confirm", "R06"]);
+    let key = format!("{}.R04", result["discovery"].as_str().unwrap());
+    let res = ok(
+        path,
+        &[
+            "review",
+            "--clarify",
+            &key,
+            "--decision",
+            "Eligible at 48 hours",
+            "--reason",
+            "Inclusive service agreement",
+        ],
+    );
+    assert_eq!(res["updated"], 5);
+    for i in 1..=5 {
+        ok(path, &["review", "--accept", id(i)]);
+    }
+}
