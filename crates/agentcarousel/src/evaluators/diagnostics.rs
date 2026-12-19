@@ -28,6 +28,19 @@ impl Decision {
         Ok(())
     }
     pub fn classify(&self, text: &str) -> (Option<String>, Option<&'static str>) {
+        match Self::recognize(&self.allowed, text) {
+            Ok(label) => (
+                Some(label.to_owned()),
+                (label != self.value).then_some("decision_mismatch"),
+            ),
+            Err(reason) => (None, Some(reason)),
+        }
+    }
+
+    pub(crate) fn recognize<'a>(
+        allowed: &'a [String],
+        text: &str,
+    ) -> Result<&'a str, &'static str> {
         let mut rest = text;
         let mut found = None;
         let mut ambiguous = false;
@@ -38,8 +51,7 @@ impl Decision {
             if rest.is_empty() {
                 break;
             }
-            if let Some(label) = self
-                .allowed
+            if let Some(label) = allowed
                 .iter()
                 .filter(|s| {
                     !s.is_empty()
@@ -58,22 +70,15 @@ impl Decision {
             }
         }
         if ambiguous {
-            return (None, Some("decision_ambiguous"));
+            return Err("decision_ambiguous");
         }
-        if prose || found.is_none() {
-            return (
-                None,
-                Some(if text.trim().is_empty() {
-                    "decision_missing"
-                } else {
-                    "decision_unrecognized"
-                }),
-            );
+        if text.trim().is_empty() {
+            return Err("decision_missing");
         }
-        (
-            found.cloned(),
-            (found != Some(&self.value)).then_some("decision_mismatch"),
-        )
+        found
+            .filter(|_| !prose)
+            .map(String::as_str)
+            .ok_or("decision_unrecognized")
     }
 }
 

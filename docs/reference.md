@@ -183,6 +183,8 @@ This records the choice for that proposal only.
 
 A reviewed case can require both a decision and a precise reply.
 
+If the model omits a decision, discovery can suggest one from a single explicit list such as `Only return TRACE, REVIEW, EXISTING or VERIFY.` The local check looks for a complete label or repetitions in the proposed exact reply. It skips conflicting lists, ambiguous replies and free text. Check the suggested label and allowed values with `agc review --list`. In interactive review, choose Edit, then Decision, and enter `-` to remove the decision check while keeping the exact reply. Accepting the draft saves the checks you reviewed.
+
 ```yaml
 expected:
   decision:

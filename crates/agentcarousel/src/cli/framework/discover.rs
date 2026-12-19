@@ -472,6 +472,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
     if batch.cases.is_empty() || batch.cases.len() > args.limit as usize {
         return Err("unexpected case count".into());
     }
+    let labels = explicit_labels(&evidence.excerpts);
     let refs = output_conflict(&evidence.excerpts);
     let objects = super::inputs::objects(&evidence.excerpts);
     let input_paths = super::inputs::examples(&objects);
@@ -497,6 +498,9 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
         });
         if !verified && candidate.basis == "documented" {
             candidate.basis = "inferred".into();
+        }
+        if let Some(allowed) = &labels {
+            candidate.propose_decision(allowed);
         }
         let draft = Draft {
             analysis: Some(analysis.clone()),
@@ -667,6 +671,51 @@ fn conflicting_checks(previous: &Value, proposed: &Value) -> Vec<&'static str> {
     checks
 }
 
+// Only use explicit lists. Individual branches and examples may omit valid labels.
+fn explicit_labels(lines: &[String]) -> Option<Vec<String>> {
+    let declaration = Regex::new(
+        r"(?i)^(?:only return|return only|return exactly one of|return one of|allowed (?:decision )?(?:labels|codes|decisions):)\s*(?:one of:?\s+)?(.+)$"
+    ).unwrap();
+    let separator = Regex::new(r"(?i)\s*(?:,\s*(?:or\s+)?|\||\s+or\s+)\s*").unwrap();
+    let mut found: Option<Vec<String>> = None;
+    for text in lines
+        .iter()
+        .filter_map(|line| line.split_once(' ').map(|(_, text)| text))
+    {
+        for sentence in text.split(['.', '!', '?']) {
+            let Some(captures) = declaration.captures(sentence.trim()) else {
+                continue;
+            };
+            let labels = separator
+                .split(&captures[1])
+                .map(|s| s.trim().trim_matches(['`', '"', '\'']).to_owned())
+                .collect::<Vec<_>>();
+            if labels.len() < 2
+                || labels.iter().any(|s| {
+                    s.is_empty()
+                        || !s
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                })
+            {
+                continue;
+            }
+            let distinct = labels.iter().collect::<BTreeSet<_>>();
+            if distinct.len() != labels.len() {
+                return None;
+            }
+            if let Some(previous) = &found {
+                if distinct != previous.iter().collect() {
+                    return None;
+                }
+            } else {
+                found = Some(labels);
+            }
+        }
+    }
+    found
+}
+
 fn output_conflict(lines: &[String]) -> Vec<String> {
     let mut strict = None;
     let mut decorated = None;
@@ -762,6 +811,28 @@ fn reject_echo(fixture: &Value, mocks: &[Value], evidence: &Evidence) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unambiguous_explicit_lists_supply_decisions() {
+        let rule = "policy:1 Read one record. Only return GO, NEED_INFO, STOP or HOLD.".to_owned();
+        assert_eq!(
+            explicit_labels(std::slice::from_ref(&rule)).unwrap(),
+            ["GO", "NEED_INFO", "STOP", "HOLD"]
+        );
+        assert_eq!(
+            explicit_labels(&["policy:1 Return only `go` or `stop`.".into()]).unwrap(),
+            ["go", "stop"]
+        );
+        assert!(explicit_labels(&[rule, "policy:2 Allowed labels: YES, NO".into()]).is_none());
+        for line in [
+            "Answer in prose.",
+            "Do not return only A or B.",
+            "Return only a name or an explanation.",
+            "If ready return GO.",
+        ] {
+            assert!(explicit_labels(&[format!("policy:1 {line}")]).is_none());
+        }
+    }
 
     #[test]
     fn refuse_copied_source_in_evaluation_data() {

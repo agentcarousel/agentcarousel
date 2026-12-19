@@ -556,3 +556,63 @@ Return the routing code."#,
         .failure();
     ok(&dir, &["review", "--accept", second, "--negative-input"]);
 }
+
+#[test]
+fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Read one record. Only return TRACE, REVIEW, EXISTING or VERIFY.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let cases=["TRACE","REVIEW","EXISTING","VERIFY","TRACE\n\nTRACE!","TRACE or REVIEW","Do not TRACE"].iter().enumerate().map(|(n,reply)|json!({
+        "id":format!("case-{n}"),"description":"Route a parcel","messages":[{"role":"user","content":format!("parcel {n}")}],
+        "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
+    })).collect::<Vec<_>>();
+    let request = server
+        .mock("POST", "/api/generate")
+        .expect(1)
+        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .create();
+    ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--limit",
+            "7",
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    let fixtures = dir.join(".agc/fixtures");
+    assert_eq!(fs::read_dir(&fixtures).unwrap().count(), 1);
+    assert_eq!(pending.as_array().unwrap().len(), 7);
+    for (n, label) in ["TRACE", "REVIEW", "EXISTING", "VERIFY", "TRACE"]
+        .iter()
+        .enumerate()
+    {
+        let candidate = &pending[n]["draft"]["candidate"];
+        assert_eq!(
+            candidate["decision"],
+            json!({"value":label,"allowed":["TRACE","REVIEW","EXISTING","VERIFY"]})
+        );
+        assert_eq!(candidate["equals"], cases[n]["equals"]);
+    }
+    for n in [5, 6] {
+        assert!(pending[n]["draft"]["candidate"].get("decision").is_none());
+    }
+    let id = pending[4]["id"].as_str().unwrap();
+    ok(&dir, &["review", "--accept", id]);
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{id}.yaml"))).unwrap()).unwrap();
+    let expected = &fixture["cases"][0]["expected"];
+    assert_eq!(expected["decision"]["value"], "TRACE");
+    assert_eq!(expected["output"][0]["value"], "TRACE\n\nTRACE!");
+    request.assert();
+}

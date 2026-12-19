@@ -1,6 +1,7 @@
 //! Proposals use a deliberately narrower language than runnable fixtures.
 use super::super::view::{heading, safe};
 use super::{checked, discover::ask, valid_id};
+use crate::evaluators::diagnostics::Decision;
 use crate::fixtures::{load_fixture, validate_fixture_value, MockStub, SchemaLocation};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -70,8 +71,23 @@ pub(super) struct Candidate {
     why: String,
     pub(super) source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    decision: Option<crate::evaluators::diagnostics::Decision>,
+    decision: Option<Decision>,
     pub(super) basis: String,
+}
+
+impl Candidate {
+    pub(super) fn propose_decision(&mut self, allowed: &[String]) {
+        if self.decision.is_some() {
+            return;
+        }
+        let Some(reply) = &self.equals else { return };
+        if let Ok(label) = Decision::recognize(allowed, reply) {
+            self.decision = Some(Decision {
+                value: label.to_owned(),
+                allowed: allowed.to_vec(),
+            });
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -775,9 +791,13 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
     {
         "1" => c.messages[0].content = ask("First message")?,
         "2" => {
-            let value = ask("Expected decision")?;
-            let allowed = list("Allowed labels, comma separated")?;
-            c.decision = Some(crate::evaluators::diagnostics::Decision { value, allowed })
+            let value = ask("Expected decision (enter - to remove the decision check)")?;
+            if value == "-" {
+                c.decision = None;
+            } else {
+                let allowed = list("Allowed labels, comma separated")?;
+                c.decision = Some(Decision { value, allowed });
+            }
         }
         "3" => {
             c.equals = Some(ask("Exact response")?);
