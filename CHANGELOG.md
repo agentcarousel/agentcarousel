@@ -4,9 +4,9 @@ AgentCarousel runs the same test tasks against an AI agent so you can see what c
 
 ## Unreleased
 
-## 0.17.0 — 2026-12-19
+**0.17.0 is in development.**
 
-This release redesigns the CLI around four commands. Run `agc init`, `agc discover`
+The development build redesigns the CLI around four commands. Run `agc init`, `agc discover`
 and `agc review` to establish the tests. Run `agc carousel` after each change to
 repeat them, compare compatible runs and verify the evidence.
 
