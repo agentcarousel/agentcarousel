@@ -157,6 +157,7 @@ pub fn totals(cases: &Value) -> Value {
     let mut totals = json!({});
     let mut failures = BTreeMap::<&str, usize>::new();
     let mut failed = 0;
+    let mut held = 0;
     for (key, label) in [
         ("decision_passed", "Correct decisions"),
         ("output_passed", "Output compliant"),
@@ -179,6 +180,9 @@ pub fn totals(cases: &Value) -> Value {
                 "execution" => Some(!matches!(a["status"].as_str(), Some("timed_out" | "error"))),
                 _ => d[key].as_bool(),
             };
+            if key == "overall" && a["status"] == "needs_human_review" {
+                held += 1;
+            }
             if key == "overall"
                 && matches!(a["status"].as_str(), Some("failed" | "error" | "timed_out"))
             {
@@ -220,6 +224,7 @@ pub fn totals(cases: &Value) -> Value {
         }
     }
     totals["failed_attempts"] = json!(failed);
+    totals["held_attempts"] = json!(held);
     totals["failures"] = json!(failures);
     totals
 }
@@ -260,7 +265,16 @@ pub fn summary(current: &Value, previous: &Value) {
                 )
             }
             let line = style(field(label, &value, width));
-            println!("{}", if p == n { line.green() } else { line.red() })
+            println!(
+                "{}",
+                if p == n {
+                    line.green()
+                } else if label == "Attempts passed" && current["failed_attempts"] == 0 {
+                    line.yellow()
+                } else {
+                    line.red()
+                }
+            )
         } else {
             println!("{}", field(label, "Unavailable", width));
         }
@@ -278,11 +292,31 @@ pub fn summary(current: &Value, previous: &Value) {
         let line = style(field(label, &value, width));
         println!(
             "{}",
-            if current[key]["varying"].as_u64().unwrap_or(0) > 0 {
+            if key != "response_variation" && current[key]["varying"].as_u64().unwrap_or(0) > 0 {
                 line.yellow()
             } else {
                 line
             }
+        );
+    }
+    if current["response_variation"]["varying"]
+        .as_u64()
+        .is_some_and(|n| n > 0)
+    {
+        println!(
+            "{}",
+            wrap("  Reply variation alone does not fail a check.", width)
+        );
+    }
+    if let Some(n) = current["held_attempts"].as_u64().filter(|n| *n > 0) {
+        println!(
+            "{}",
+            style(field(
+                "Awaiting human review",
+                &format!("{n} attempts"),
+                width
+            ))
+            .yellow()
         );
     }
     if let Some(n) = current["failed_attempts"].as_u64().filter(|n| *n > 0) {

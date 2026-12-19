@@ -94,6 +94,15 @@ def check(root):
     reviewed = project / ".agc/fixtures/trial-0.yaml"
     expected = json.loads(reviewed.read_text())["cases"][0]["expected"]
     assert "output" not in expected and expected["rubric"][0]["description"] == "Explain the next step"
+    mocks = project / ".agc/mocks/responses.json"
+    mocks.write_text(json.dumps([{"tool": "agent_response", "args_match": {"case_id": "parcel-review/cutoff"},
+                                  "response": "Please start a trace."}]))
+    code, held = terminal(project, ["carousel", "--replay", "--runs", "2", "--no-color"])
+    assert code == 1 and "Human review required" in held and "Evaluation failed" not in held, held
+    assert "correct the implementation" not in held and "Awaiting human review" in held
+    held_id = held.split("agc report show ")[1].split()[0]
+    code, report = terminal(project, ["report", "show", held_id, "--no-color"])
+    assert code == 0 and "Review criterion  behavior-1" in report and "Please start a trace." in report, report
     reviewed.unlink()
     shutil.copyfile(EXAMPLE / "fixtures/cases.yaml", project / ".agc/fixtures/cases.yaml")
     # A failed first run leaves room for the first passing automatic reference.

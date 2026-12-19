@@ -432,6 +432,20 @@ pub fn print_terminal(run: &Run, verbose: bool) {
             print_case_details(case);
         }
 
+        if case.status == CaseStatus::NeedsHumanReview {
+            if let Some(scores) = &case.eval_scores {
+                for item in scores
+                    .rubric_scores
+                    .iter()
+                    .filter(|r| r.needs_human_review())
+                {
+                    println!("    Review criterion  {}", safe(&item.rubric_id));
+                }
+            }
+            if let Some(reply) = &case.trace.final_output {
+                println!("    Representative reply  {reply:?}");
+            }
+        }
         if let Some(severity) = case.severity {
             println!("    Severity  {severity:?}");
         }
@@ -503,11 +517,11 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         println!("  Results   {} / {} passed", passed, total);
     }
 
-    if let Some(mean) = s.mean_effectiveness_score {
+    if let Some(mean) = s.mean_effectiveness_score.filter(|_| held == 0) {
         println!(
             "  Effectiveness score: {:.2} / 1.00  {}",
             mean,
-            style("(weighted mean of rubric pass rates; 1.0 = perfect)").dim()
+            style("(weighted mean of rubric pass rates)").dim()
         );
     }
 

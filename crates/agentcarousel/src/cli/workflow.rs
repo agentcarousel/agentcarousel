@@ -553,8 +553,15 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
             } else {
                 use super::view::{pair, wrap};
                 let width = console::Term::stdout().size().1 as usize;
+                let held = v["diagnostics"]["held_attempts"].as_u64().unwrap_or(0);
+                let awaiting_review = held > 0 && v["diagnostics"]["failed_attempts"] == 0;
                 if v["regression"] == true {
                     println!("{}", console::style("Regression detected").bold().red())
+                } else if awaiting_review {
+                    println!(
+                        "{}",
+                        console::style("Human review required").yellow().bold()
+                    );
                 } else if v["ok"] == false {
                     println!("{}", console::style("Evaluation failed").red().bold())
                 } else {
@@ -587,6 +594,9 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                     )
                 }
                 super::view::summary(&v["diagnostics"], &v["comparison"]["diagnostics"]);
+                if held > 0 {
+                    println!("{}",wrap("Some criteria remain undecided. Compare the replies with the reviewed rubric before relying on this run.",width));
+                }
                 let summary = &v["summary"];
                 let counts = format!(
                     "{} {} · {} passed · {} failed · {} inconsistent",
@@ -687,26 +697,30 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 if v["comparison"].is_null() {
                     if v["baseline_created"] != true && v["suite_changes"].is_null() {
                         println!("{}", console::style("No baseline saved.").yellow().bold());
-                        let rerun = if v["mode"] == "replay" {
-                            "agc carousel --replay"
+                        if awaiting_review {
+                            println!("{}",wrap("A run awaiting human review cannot become an automatic baseline.",width));
                         } else {
-                            "agc carousel"
-                        };
-                        for line in [
+                            let rerun = if v["mode"] == "replay" {
+                                "agc carousel --replay"
+                            } else {
+                                "agc carousel"
+                            };
+                            for line in [
                             "This mode has no passing reference yet. Some required checks failed or were incomplete.",
                             "Inspect the report and correct the implementation or expectation.",
                             "The first fully passing run becomes the baseline.",
                         ] {
                             println!("{}",wrap(line,width));
                         }
-                        println!(
-                            "{}",
-                            pair(
-                                "Then rerun",
-                                &console::style(rerun).cyan().to_string(),
-                                width
-                            )
-                        );
+                            println!(
+                                "{}",
+                                pair(
+                                    "Then rerun",
+                                    &console::style(rerun).cyan().to_string(),
+                                    width
+                                )
+                            );
+                        }
                     }
                 } else {
                     println!(

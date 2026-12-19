@@ -931,5 +931,6 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     );
     assert_eq!(result["cases"]["demo/route"]["passed"], 2);
     assert_eq!(result["diagnostics"]["failed_attempts"], 0);
+    assert_eq!(result["diagnostics"]["held_attempts"], 2);
     assert_eq!(result["baseline_created"], false);
 }
