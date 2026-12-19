@@ -31,12 +31,12 @@ These recordings use the [parcel examples](docs/getting-started.md#try-a-skill-a
 
 ## Installation
 
-The four-command workflow requires a build with `agc carousel`. If your installed version lacks that command (including v0.16.0), build this checkout with Rust 1.95 or later.
+The redesigned CLI is in preparation for **0.17.0**. Version 0.16.0 lacks `agc carousel`. To try the new workflow before release, build from a checkout containing the [0.17.0 changes](CHANGELOG.md) with Rust 1.95 or later.
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-cargo install --locked --path crates/agentcarousel
+cargo build --locked --bin agc
+export PATH="$PWD/target/debug:$PATH"
+agc --version
 agc carousel --help
 ```
 

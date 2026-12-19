@@ -4,6 +4,31 @@ AgentCarousel runs the same test tasks against an AI agent so you can see what c
 
 ## Unreleased
 
+## 0.17.0 — in preparation
+
+This release redesigns the CLI around four commands. Run `agc init`, `agc discover`
+and `agc review` to establish the tests. Run `agc carousel` after each change to
+repeat them, compare compatible runs and verify the evidence.
+
+### Changed
+
+- Use `agc scan` for workspace inventory. Use `agc config` to set model defaults
+  and inspect the request before approving remote discovery.
+- Review conflicting expectations before accepting a proposal. Existing fixtures
+  keep their original assertions. A reviewed decision can pass while an exact
+  reply such as `TRACE` still fails because the model returned `TRACE!!!`.
+- Interactive output shows progress, failures and response variation. Use
+  `agc report show --verbose` for individual attempts. Older runs can only
+  show the information they recorded.
+
+### Added
+
+- Per-attempt check results and response variation counts are saved by default.
+  Use `agc carousel --capture-responses` to keep additional replies locally.
+  Sharing them requires a separate `agc export --include-responses` opt-in.
+- [Try the parcel regression](examples/conflicting-instructions/README.md)
+  with offline recordings or a live model.
+
 ## 0.16.0 — 2026-12-17
 
 ### Added
