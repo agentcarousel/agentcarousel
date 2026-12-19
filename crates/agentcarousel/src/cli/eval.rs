@@ -178,11 +178,22 @@ fn adapter_reported_model(run: &crate::core::Run) -> Option<String> {
         .map(str::to_string)
 }
 
+pub(super) fn warn_capture() {
+    eprintln!(
+        "Warning: Full response capture enabled. Individual replies will be saved in local history.
+Scrubbing may miss sensitive data. Automatic and ordinary exports omit additional replies.
+Review them before using agc export --include-responses."
+    );
+}
+
 pub fn run_eval_command(
     mut args: EvalArgs,
     config: &ResolvedConfig,
     globals: &GlobalOptions,
 ) -> i32 {
+    if args.capture_responses {
+        warn_capture();
+    }
     crate::evaluators::diagnostics::CAPTURE
         .store(args.capture_responses, std::sync::atomic::Ordering::Relaxed);
     crate::evaluators::diagnostics::PROGRESS
@@ -531,6 +542,10 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     ));
 
     let _ = persist_run(&run);
+    // Only verbose history inspection and explicit exports expose extra replies.
+    if args.capture_responses {
+        crate::reporters::omit_responses(&mut run);
+    }
 
     let format_str = format.as_str();
 

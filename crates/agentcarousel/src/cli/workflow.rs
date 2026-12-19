@@ -379,9 +379,8 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
         );
     }
     if a.capture_responses {
-        eprintln!(
-            "Warning: retaining individual replies locally. Scrubbing may miss sensitive data."
-        );
+        // The evaluation subprocess buffers stderr, so disclose before spawning it.
+        super::eval::warn_capture();
         args.push("--capture-responses".into());
     }
     let progress =

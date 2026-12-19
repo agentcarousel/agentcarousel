@@ -544,7 +544,17 @@ pub fn print_terminal(run: &Run, verbose: bool) {
             .flat_map(|r| &r.attempts)
             .any(|a| a.diagnostics.as_ref().is_some_and(|d| d.response.is_some()))
     {
-        println!("  No individual replies in this report. To retain them locally next time, run agc carousel --capture-responses.");
+        println!("  No individual replies in this report.");
+        if run
+            .cases
+            .iter()
+            .filter_map(|c| c.metrics.rotations_v1.as_ref())
+            .flat_map(|r| &r.attempts)
+            .any(|a| a.diagnostics.is_some())
+        {
+            println!("  See the recorded checks and response variants above.");
+        }
+        println!("  To retain replies locally next time, run agc carousel --capture-responses.");
     }
     let issues = failed + s.errored + s.timed_out + s.flaky + held;
     if issues == 0 && passed == total && total > 0 {

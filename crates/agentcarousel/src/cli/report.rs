@@ -92,7 +92,10 @@ fn load_run_for_show(run_ref: &str, verbose: bool) -> Result<Run, String> {
             ));
         }
         let raw = fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", json_path.display()))
+        let mut run: Run =
+            serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", json_path.display()))?;
+        crate::runner::scrub_case_results(&mut run.cases);
+        Ok(run)
     } else {
         fetch_with_capture(run_ref, verbose).map_err(|e| e.to_string())
     }

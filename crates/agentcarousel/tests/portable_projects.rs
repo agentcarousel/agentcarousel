@@ -649,3 +649,77 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
     assert_eq!(expected["output"][0]["value"], "TRACE\n\nTRACE!");
     request.assert();
 }
+
+#[test]
+fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let secret = format!("sk-{}", "x".repeat(24));
+    let replies = ["done".to_string(), format!("extra-reply {secret}")].map(|content| {
+        server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create()
+    });
+    let out = agc(&dir)
+        .args([
+            "carousel",
+            "--runs",
+            "2",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &format!("{}/api/chat", server.url()),
+            "--capture-responses",
+        ])
+        .assert();
+    for reply in replies {
+        reply.assert();
+    }
+    let warning = String::from_utf8_lossy(&out.get_output().stderr);
+    for text in [
+        "Full response capture enabled",
+        "local history",
+        "Scrubbing may miss",
+        "--include-responses",
+    ] {
+        assert!(warning.contains(text), "{warning}");
+    }
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert!(!run.to_string().contains("extra-reply"));
+    let id = run["run_id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+    let raw: String = db
+        .query_row("SELECT run_json FROM runs WHERE id=?1", [id], |r| r.get(0))
+        .unwrap();
+    assert!(!raw.contains(&secret));
+    assert!(raw.contains("extra-reply [REDACTED]"));
+    // An older extracted file may predate current scrubbing rules.
+    fs::write(dir.join("run.json"), raw.replace("[REDACTED]", &secret)).unwrap();
+    for source in [id, "run.json"] {
+        let brief = ok(&dir, &["report", "show", source]);
+        assert!(!brief.to_string().contains("extra-reply"));
+        let full = ok(&dir, &["report", "show", source, "--verbose"]);
+        assert!(!full.to_string().contains(&secret));
+        let attempts = full["data"]["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(attempts.len(), 2);
+        for expected in ["done", "extra-reply [REDACTED]"] {
+            assert!(attempts
+                .iter()
+                .any(|a| a["diagnostics"]["response"] == expected));
+        }
+    }
+    let mut old: Value = serde_json::from_str(&raw).unwrap();
+    old["cases"][0]["metrics"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rotations_v1");
+    fs::write(dir.join("old.json"), old.to_string()).unwrap();
+    let historical = ok(&dir, &["report", "show", "old.json", "--verbose"]);
+    assert!(historical["data"]["cases"][0]["metrics"]["rotations_v1"].is_null());
+}
