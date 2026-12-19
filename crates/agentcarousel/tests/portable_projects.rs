@@ -1137,3 +1137,59 @@ fn linked(mut batch: Value) -> Value {
     }
     batch
 }
+
+#[test]
+fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Explain the next steps. Wording may vary.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let batch = linked(
+        json!({"cases":[{"id":"next","description":"Describe a delay","messages":[{"role":"user","content":"Where is my package?"}],"why":"Check the explanation","source":"SKILL.md:1","severity":"medium","basis":"documented","fields":[{"field":"/requirements/0/conditions","value":"late"}]}]}),
+    );
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    let reading = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--read-only",
+        ],
+    );
+    let register = reading["discovery"].as_str().unwrap();
+    let preview = ok(&dir, &["discover", "--resume", register, "--preview"]);
+    let item = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
+    assert!(item["properties"]["behavior"].is_object());
+    assert!(item["properties"]["equals"].is_null());
+    assert!(!jsonschema::validator_for(item)
+        .unwrap()
+        .is_valid(&batch["cases"][0]));
+    // Providers can ignore the requested schema. Promotion checks must still apply.
+    let designed = ok(&dir, &["discover", "--resume", register]);
+    assert!(designed["rule_conflicts"]["next"]
+        .to_string()
+        .contains("no supporting source name"));
+    let pending = ok(&dir, &["review", "--list"]);
+    let id = pending[0]["id"].as_str().unwrap();
+    for extra in [&[][..], &["--negative-input"][..]] {
+        agc(&dir)
+            .args(["review", "--accept", id])
+            .args(extra)
+            .assert()
+            .failure();
+    }
+    assert_eq!(ok(&dir, &["review", "--list"]), pending);
+}

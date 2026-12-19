@@ -205,6 +205,49 @@ pub(super) struct Draft {
     pub tools: BTreeSet<String>,
     pub candidate: Candidate,
 }
+// Name presence is necessary for a source-backed proposal. The reviewer
+// still checks whether the name belongs to the output and has the right type.
+fn field_mentioned(field: &str, excerpts: &[String]) -> bool {
+    let pointer = field.starts_with('/');
+    let parts: Vec<_> = if pointer {
+        field[1..].split('/').collect()
+    } else {
+        vec![field]
+    };
+    parts.into_iter().all(|part| {
+        let name = part.replace("~1", "/").replace("~0", "~");
+        if pointer && name.parse::<usize>().is_ok() {
+            return true;
+        }
+        if name.is_empty() {
+            return false;
+        }
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        excerpts
+            .iter()
+            .filter_map(|s| s.split_once(' '))
+            .any(|(_, text)| {
+                text.match_indices(&name).any(|(i, _)| {
+                    !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word)
+                })
+            })
+    })
+}
+
+#[test]
+fn proposed_fields_need_source_names_even_inside_arrays() {
+    let lines = vec!["prompt.md:1 Return JSON with items and status_code".to_owned()];
+    assert!(field_mentioned("/items/0/status_code", &lines));
+    for invented in [
+        "status",
+        "prompt",
+        "/requirements/0/conditions",
+        "/items/0/missing",
+    ] {
+        assert!(!field_mentioned(invented, &lines));
+    }
+}
+
 impl Draft {
     fn register(&self) -> Option<&Value> {
         self.analysis.as_ref()?.get("register")
@@ -284,14 +327,43 @@ impl Draft {
         };
         let rules: super::requirements::Rules = serde_json::from_value(rules.clone())
             .map_err(|_| "Invalid discovery rules. Run agc discover again")?;
-        Ok(rules.check(
+        let mut conflicts = rules.check(
             self.candidate
                 .messages
                 .iter()
                 .filter(|m| !negative_input && m.role == "user")
                 .map(|m| m.content.as_str()),
             &self.candidate.required,
-        ))
+        );
+        if let Some(reg) = self.register() {
+            let c = &self.candidate;
+            if !c.fields.is_empty() || self.original.is_some() {
+                let fixture = self.fixture()?;
+                let edited = self
+                    .original
+                    .as_ref()
+                    .map(|_| (&fixture, c.mocks.as_slice()));
+                match super::discover::review_evidence(reg, edited) {
+                    Err(error) => conflicts.push(error),
+                    Ok(lines) => {
+                        for (i, field) in c.fields.iter().enumerate() {
+                            let explicit = c.links.iter().any(|l| {
+                                l.method == "fields"
+                                    && l.index == i
+                                    && self.linked().any(|r| {
+                                        r["id"] == l.requirement
+                                            && r["classification"] == "developer-defined"
+                                    })
+                            });
+                            if !explicit && !field_mentioned(&field.field, &lines) {
+                                conflicts.push(format!("Output field {:?} has no supporting source name. Edit it or clarify its requirement",field.field));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(conflicts)
     }
     fn ensure_resolved(&self, negative_input: bool) -> Result<(), String> {
         if let Some(issue) = &self.issue {
