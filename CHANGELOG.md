@@ -23,6 +23,12 @@ repeat them, compare compatible runs and verify the evidence.
 
 ### Added
 
+- [Review input and tool requirements](docs/reference.md#explicit-input-and-tool-requirements)
+  against inspected source lines. Compare nested fields with multiline JSON
+  examples, correct shared names with `--rename-field` and explicitly confirm
+  intentional invalid-input tests with `--negative-input`.
+- [Repeat reviewed tests in CI](docs/continuous-testing.md) with
+  `agc carousel --replay --require-baseline --json` after establishing a baseline.
 - Per-attempt check results and response variation counts are saved by default.
   Use `agc carousel --capture-responses` to keep additional replies locally.
   Sharing them requires a separate `agc export --include-responses` opt-in.

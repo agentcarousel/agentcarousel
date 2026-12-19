@@ -6,16 +6,20 @@ Start with [the four-command walkthrough](#try-a-skill-and-an-agent), [a recorde
 
 ## Install AgentCarousel
 
-[Choose the shell installer, Cargo or Homebrew](../README.md#installation). Run `agc --version` to check which binary is on your path. The [installer script](../packaging/install.sh) places `agc` in `~/.local/bin`.
-
-To build from source on macOS or Linux, use Rust 1.95 or later.
+The four-command workflow is part of the upcoming **AgentCarousel 0.17.0**.
+For a local preview, start at the root of a checkout containing the redesign.
+Use Rust 1.95 or later on macOS or Linux.
 
 ```sh
-git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
-cd agentcarousel
-cargo install --locked --path crates/agentcarousel
-agc init --help
+cargo build --locked --bin agc
+export PATH="$PWD/target/debug:$PATH"
+agc --version
+agc carousel --help
 ```
+
+Check that the version reads `agc 0.17.0`. The PATH change applies to this
+shell and its child processes. For a published version, see the
+[installation options](../README.md#installation).
 
 ## Configure a model
 
