@@ -346,6 +346,18 @@ impl Draft {
         );
         if let Some(reg) = self.register() {
             let c = &self.candidate;
+            for link in &c.links {
+                let reason = link.justification.trim();
+                let citation = reason.rsplit_once(':').is_some_and(|(file, line)| {
+                    line.parse::<usize>().is_ok() && reg["sources"].get(file).is_some()
+                });
+                if citation || reason == c.source || reason == link.requirement {
+                    conflicts.push(format!(
+                        "Explain how {} #{} tests {} in the JSON editor. A reference alone cannot justify a check.",
+                        link.method, link.index.saturating_add(1), link.requirement
+                    ));
+                }
+            }
             if !c.fields.is_empty() || self.original.is_some() {
                 let fixture = self.fixture()?;
                 let edited = self
@@ -380,7 +392,7 @@ impl Draft {
         }
         let conflicts = self.check_rules(negative_input)?;
         if !conflicts.is_empty() {
-            return Err(format!("Source conflict {conflicts:?}. Edit the input or required tools in agc review before acceptance."));
+            return Err(format!("Source conflict {conflicts:?}. Resolve the listed conflicts in agc review before acceptance."));
         }
         if self.candidate.basis == "unresolved" {
             return Err("resolve this rule via Edit before accepting".into());

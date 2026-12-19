@@ -369,4 +369,30 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     let failed = run(path, &["review", "--accept", first, "--confirm", "R01"]);
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("user request"));
+
+    invalid["candidate"]["messages"][0]["role"] = json!("user");
+    invalid["candidate"]["links"][0]["justification"] = json!("agent.py:1");
+    let group = invalid["analysis"]["register"]["id"].as_str().unwrap();
+    fs::write(
+        path.join(format!(".agc/drafts/{group}/{first}.draft")),
+        invalid.to_string(),
+    )
+    .unwrap();
+    let review = ok(path, &["review", "--list"]);
+    assert!(review[0]["rule_conflicts"]
+        .to_string()
+        .contains("reference alone"));
+    let refused = run(
+        path,
+        &[
+            "review",
+            "--accept",
+            first,
+            "--confirm",
+            "R01",
+            "--negative-input",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("reference alone"));
 }
