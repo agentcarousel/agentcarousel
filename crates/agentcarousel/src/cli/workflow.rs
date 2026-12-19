@@ -191,10 +191,14 @@ fn child(args: &[String], total: Option<usize>) -> Result<i32, String> {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                 {
                     count += 1;
+                    let case = super::view::safe(event["case"].as_str().unwrap_or_default());
+                    let status = super::view::safe(event["status"].as_str().unwrap_or_default());
                     eprintln!(
-                        "  {count}/{total} attempts  {}  {}",
-                        super::view::safe(event["case"].as_str().unwrap_or_default()),
-                        event["status"].as_str().unwrap_or_default()
+                        "{}",
+                        super::view::wrap(
+                            &format!("  {count}/{total} attempts  {case}  {status}"),
+                            console::Term::stderr().size().1 as usize
+                        )
                     );
                 } else {
                     log.push_str(&line);
@@ -464,19 +468,33 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
             if json_mode {
                 println!("{v}")
             } else {
+                use super::view::{pair, wrap};
+                let width = console::Term::stdout().size().1 as usize;
                 println!(
-                    "Run {} · {} · {}",
-                    v["run_id"].as_str().unwrap_or_default(),
-                    v["mode"].as_str().unwrap_or_default(),
-                    console::style(if v["mode"] == "replay" {
-                        "recorded answers".into()
-                    } else {
-                        super::view::safe(v["model"].as_str().unwrap_or_default())
-                    })
-                    .magenta()
+                    "{}",
+                    wrap(
+                        &format!(
+                            "Run {} · {} · {}",
+                            v["run_id"].as_str().unwrap_or_default(),
+                            v["mode"].as_str().unwrap_or_default(),
+                            console::style(if v["mode"] == "replay" {
+                                "recorded answers".into()
+                            } else {
+                                super::view::safe(v["model"].as_str().unwrap_or_default())
+                            })
+                            .magenta()
+                        ),
+                        width
+                    )
                 );
                 if v["mode"] == "replay" {
-                    println!("Recorded responses only. No live model was evaluated.")
+                    println!(
+                        "{}",
+                        wrap(
+                            "Recorded responses only. No live model was evaluated.",
+                            width
+                        )
+                    )
                 }
                 if v["regression"] == true {
                     println!("{}", console::style("Regression detected").bold().red())
@@ -487,13 +505,18 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 }
                 super::view::summary(&v["diagnostics"], &v["comparison"]["diagnostics"]);
                 let summary = &v["summary"];
-                println!(
+                let counts = format!(
                     "{} cases · {} passed · {} failed · {} inconsistent",
                     summary["total"],
                     summary["passed"],
                     summary["failed"],
                     summary["flaky"].as_u64().unwrap_or(0)
                 );
+                if console::measure_text_width(&counts) > width {
+                    println!("{}", counts.replace(" · ", "\n"));
+                } else {
+                    println!("{counts}")
+                }
                 for (id, c) in v["cases"].as_object().unwrap() {
                     if globals.quiet && c["status"] == "passed" {
                         continue;
@@ -505,12 +528,18 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                     } else {
                         format!(" (previously {}/{})", old["passed"], old["attempts"])
                     };
-                    println!(
-                        "  {id}  {}  {}/{} passed{previous}",
+                    let status = format!(
+                        "{}  {}/{} passed{previous}",
                         c["status"].as_str().unwrap_or_default(),
                         c["passed"],
                         c["attempts"]
                     );
+                    let line = format!("  {id}  {status}");
+                    if console::measure_text_width(&line) > width {
+                        println!("  {id}\n{}", wrap(&format!("    {status}"), width))
+                    } else {
+                        println!("{line}")
+                    }
                     if (!globals.quiet && c["status"] != "passed") || globals.verbose > 0 {
                         super::view::case(
                             &c["observations"],
@@ -536,13 +565,23 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 }
                 if v["comparison"].is_null() {
                     if v["baseline_created"] != true && v["suite_changes"].is_null() {
-                        println!("No baseline saved. Inspect failed checks, correct the implementation or expectation and rerun agc carousel. The first fully passing run becomes the baseline.")
+                        println!("{}",wrap("No baseline saved. Inspect failed checks, correct the implementation or expectation and rerun agc carousel. The first fully passing run becomes the baseline.",width))
                     }
                 } else {
-                    println!("Reviewed tests unchanged. Baseline integrity verified.");
+                    println!(
+                        "{}",
+                        wrap(
+                            "Reviewed tests unchanged. Baseline integrity verified.",
+                            width
+                        )
+                    );
                     if v["mode"] == "replay" {
                         println!(
-                            "Comparing recorded answers. Prompt changes cannot affect replay."
+                            "{}",
+                            wrap(
+                                "Comparing recorded answers. Prompt changes cannot affect replay.",
+                                width
+                            )
                         );
                     }
                     for (key, name) in [("prompt_changed", "Prompt"), ("model_changed", "Model")] {
@@ -556,18 +595,42 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                         .flatten()
                     {
                         if let Some(message) = warning.as_str() {
-                            println!("Comparison warning  {}", super::view::safe(message));
+                            println!(
+                                "{}",
+                                wrap(
+                                    &format!("Comparison warning  {}", super::view::safe(message)),
+                                    width
+                                )
+                            );
                         }
                     }
                     println!(
-                        "Verified comparison  {}",
-                        v["comparison"]["archive"].as_str().unwrap_or_default()
+                        "{}",
+                        pair(
+                            "Verified comparison",
+                            v["comparison"]["archive"].as_str().unwrap_or_default(),
+                            width
+                        )
                     );
                 }
                 println!(
-                    "Evidence integrity verified (unsigned)  {}\nNext  agc report show {}",
-                    v["archive"].as_str().unwrap_or_default(),
-                    v["run_id"].as_str().unwrap_or_default()
+                    "{}",
+                    pair(
+                        "Evidence integrity verified (unsigned)",
+                        v["archive"].as_str().unwrap_or_default(),
+                        width
+                    )
+                );
+                println!(
+                    "{}",
+                    pair(
+                        "Next",
+                        &format!(
+                            "agc report show {}",
+                            v["run_id"].as_str().unwrap_or_default()
+                        ),
+                        width
+                    )
                 );
             }
             if v["ok"] == true {

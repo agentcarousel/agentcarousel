@@ -98,6 +98,11 @@ def check(root):
                     "Evaluation passed\n  Attempts passed       10/10 (100.0%)")[not plain]
         assert "Varying replies" in text and "0/5 cases" in text, text
         assert snapshot in text and "10/10 attempts" in text, text
+        if plain:
+            # Paths remain intact for copying. Wrap prose at word boundaries.
+            for line in text.splitlines():
+                assert len(line) <= 44 or line.startswith(".agc/evidence/"), line
+            assert "Next\nagc report show " in text, text
 
 
 if __name__ == "__main__":

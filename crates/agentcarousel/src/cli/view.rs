@@ -24,10 +24,51 @@ pub fn heading(name: &str) {
         style(format!("AgentCarousel  {sep}  {name}")).cyan().bold()
     )
 }
+// Wrap prose at word boundaries. Keep literal responses and commands intact.
+pub(super) fn wrap(text: &str, width: usize) -> String {
+    if measure_text_width(text) <= width {
+        return text.into();
+    }
+    let indent = &text[..text.len() - text.trim_start_matches(' ').len()];
+    let mut line = String::from(indent);
+    let mut result = String::new();
+    for word in text.split_whitespace() {
+        if line.len() > indent.len() {
+            if measure_text_width(&line) + 1 + measure_text_width(word) > width {
+                result.push_str(&line);
+                result.push('\n');
+                line = indent.to_owned();
+            } else {
+                line.push(' ')
+            }
+        }
+        line.push_str(word);
+    }
+    result + &line
+}
+
+pub(super) fn pair(label: &str, value: &str, width: usize) -> String {
+    let line = format!("{label}  {value}");
+    if measure_text_width(&line) <= width {
+        line
+    } else {
+        format!("{label}\n{value}")
+    }
+}
+
 fn field(label: &str, value: &str, width: usize) -> String {
     let value = safe(value);
     if width < 60 || measure_text_width(&value) + 24 > width {
-        format!("  {label}\n    {value}")
+        let lines = value
+            .split("  previously ")
+            .enumerate()
+            .map(|(index, part)| {
+                let prefix = if index == 0 { "" } else { "previously " };
+                wrap(&format!("    {prefix}{part}"), width)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("  {label}\n{lines}")
     } else {
         format!("  {label:<22}{value}")
     }
@@ -140,6 +181,7 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
     let Some(rows) = attempts.as_array() else {
         return;
     };
+    let width = Term::stdout().size().1 as usize;
     let mut variants = BTreeMap::new();
     let mut decisions = BTreeSet::new();
     let mut tools = BTreeSet::new();
@@ -203,15 +245,22 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
         .map(|a| &a["diagnostics"])
         .find(|d| d["decision_passed"] == false)
     {
+        let observed = d["decision"]
+            .as_str()
+            .map(safe)
+            .unwrap_or_else(|| "No single recognized label".into());
         println!(
-            "    Expected decision  {}  Observed  {}",
-            d["expected_decision"],
-            d["decision"]
-                .as_str()
-                .map(safe)
-                .unwrap_or_else(|| "No single recognized label".into())
+            "{}",
+            pair(
+                &format!("    Expected decision  {}", d["expected_decision"]),
+                &format!("Observed  {observed}"),
+                width
+            )
         );
-        println!("    Check the decision rule against this input.");
+        println!(
+            "{}",
+            wrap("    Check the decision rule against this input.", width)
+        );
     }
     if tools.len() > 1 {
         println!("    Distinct action sequences  {}", tools.len())
@@ -224,19 +273,24 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
         if let Some(expected) = d["expected_output"].as_str() {
             println!("    Expected  {expected:?}");
             if let Some(s) = reply {
-                println!("    Representative reply  {s:?}")
+                println!(
+                    "{}",
+                    pair("    Representative reply", &format!("{s:?}"), width)
+                )
             }
         }
         if d["failures"]
             .as_array()
             .is_some_and(|v| v.contains(&json!("output_format")))
         {
-            println!("    The decision matched but the exact reply did not. Check spacing, punctuation and repetition.")
+            println!("{}",wrap("    The decision matched but the exact reply did not. Check spacing, punctuation and repetition.",width))
         }
     }
 }
 #[test]
 fn safe_fields() {
+    assert_eq!(wrap("  短 text longer", 8), "  短\n  text\n  longer");
+    assert_eq!(pair("Reply", r#""a  b""#, 10), "Reply\n\"a  b\"");
     assert_eq!(
         field("Source", "a\x1b]8\x07", 40),
         "  Source\n    a\\u{1b}]8\\u{7}"
