@@ -189,3 +189,86 @@ fn decision_grammar() {
     );
     assert_eq!(rule.classify("REVIEW").1, Some("decision_mismatch"));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evaluators::rules::evaluate_case;
+    use serde_json::json;
+
+    fn scenario() -> Case {
+        serde_json::from_value(json!({
+            "id":"route", "input":{"messages":[]},
+            "expected":{
+                "decision":{"value":"TRACE","allowed":["TRACE","REVIEW","EXISTING","VERIFY"]},
+                "output":[{"kind":"equals","value":"TRACE"}]
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn decision_and_exact_output_are_independent() {
+        let mut case = scenario();
+        for (reply, issue) in [
+            ("TRACE", None),
+            ("TRACE!", None),
+            ("TRACE!!!", None),
+            ("TRACE TRACE!", None),
+            ("  TRACE\t\n", None),
+            ("TRACE,TRACE; TRACE.", None),
+            ("REVIEW", Some("decision_mismatch")),
+            ("TRACE or REVIEW", Some("decision_ambiguous")),
+            ("Do not TRACE", Some("decision_unrecognized")),
+            ("trace", Some("decision_unrecognized")),
+            ("TRAC", Some("decision_unrecognized")),
+            ("TRACE_BACK", Some("decision_unrecognized")),
+            ("TRACE/TRACE", Some("decision_unrecognized")),
+            ("", Some("decision_missing")),
+            (" \n", Some("decision_missing")),
+        ] {
+            let trace = ExecutionTrace {
+                steps: vec![],
+                final_output: Some(reply.into()),
+                redacted: false,
+            };
+            let exact = reply == "TRACE";
+            assert_eq!(
+                case.expected.decision.as_ref().unwrap().classify(reply).1,
+                issue,
+                "{reply:?}"
+            );
+            assert_eq!(
+                check_output(&case.expected.output.as_ref().unwrap()[0], &trace).is_ok(),
+                exact,
+                "{reply:?}"
+            );
+            assert_eq!(evaluate_case(&case, &trace).passed, exact, "{reply:?}");
+        }
+        let trace = ExecutionTrace {
+            steps: vec![],
+            final_output: Some("REVIEW".into()),
+            redacted: false,
+        };
+        case.expected.output.as_mut().unwrap()[0].value = "REVIEW".into();
+        assert!(!evaluate_case(&case, &trace).passed);
+        case.expected.decision = None;
+        assert!(evaluate_case(&case, &trace).passed);
+    }
+
+    #[test]
+    fn correct_decision_cannot_override_actions() {
+        let mut case = scenario();
+        let trace:ExecutionTrace=serde_json::from_value(json!({
+            "steps":[{"index":0,"kind":"tool_call","source":"observed","tool":"send","latency_ms":0}],
+            "final_output":"TRACE"
+        })).unwrap();
+        assert!(evaluate_case(&case, &trace).passed);
+        case.expected.tool_sequence =
+            Some(serde_json::from_value(json!([{"tool":"lookup"}])).unwrap());
+        assert!(!evaluate_case(&case, &trace).passed);
+        case.expected.tool_sequence = None;
+        case.expected.forbidden_tools = Some(vec!["send".into()]);
+        assert!(!evaluate_case(&case, &trace).passed);
+    }
+}
