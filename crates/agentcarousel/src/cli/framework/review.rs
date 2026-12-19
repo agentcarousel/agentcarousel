@@ -277,6 +277,15 @@ impl Draft {
         {
             return Err("Keep the generated opaque case ID".into());
         }
+        if c.messages
+            .last()
+            .is_none_or(|message| message.role != "user")
+        {
+            return Err(
+                "End the proposed conversation with a user request, leaving the reply to the agent"
+                    .into(),
+            );
+        }
         let mut checks = c.checks();
         if checks.is_empty() {
             return Err("Missing observable check".into());

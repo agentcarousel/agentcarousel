@@ -1173,6 +1173,10 @@ fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
     let preview = ok(&dir, &["discover", "--resume", register, "--preview"]);
     let item = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
     assert!(item["properties"]["behavior"].is_object());
+    assert_eq!(
+        item["properties"]["messages"]["items"]["properties"]["role"]["enum"],
+        json!(["user"])
+    );
     assert!(item["properties"]["equals"].is_null());
     assert!(!jsonschema::validator_for(item)
         .unwrap()

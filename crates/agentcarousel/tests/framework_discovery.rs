@@ -356,4 +356,17 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     .status
     .success());
     assert_eq!(ok(path, &["review", "--list"]), pending);
+
+    // A model or editor may supply an answer in place of the user request.
+    let mut invalid = pending[0]["draft"].clone();
+    invalid["candidate"]["messages"][0]["role"] = json!("assistant");
+    let group = invalid["analysis"]["register"]["id"].as_str().unwrap();
+    fs::write(
+        path.join(format!(".agc/drafts/{group}/{first}.draft")),
+        invalid.to_string(),
+    )
+    .unwrap();
+    let failed = run(path, &["review", "--accept", first, "--confirm", "R01"]);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("user request"));
 }
