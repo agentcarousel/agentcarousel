@@ -101,11 +101,16 @@ def check(root):
         assert counts[0] == 0 and counts[-1] == 10, screen
         assert all(b-a in (0, 1) for a, b in zip(counts, counts[1:])), counts
         text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r\n", "\n").replace("\r", "\n")
-        snapshot = ("Regression detected\n  Attempts passed\n    2/10 (20.0%)",
-                    "Evaluation passed\n  Attempts passed       10/10 (100.0%)")[not plain]
+        snapshot = ("  Attempts passed\n    2/10 (20.0%)",
+                    "  Attempts passed       10/10 (100.0%)")[not plain]
         assert "Varying replies" in text and "0/5 cases" in text, text
         assert snapshot in text and "10/10 attempts" in text, text
+        assert ("Regression detected" if plain else "Evaluation passed") in text, text
+        assert "Evidence integrity verified (unsigned)" in text and "/run.tar.gz" in text
+        assert f"Consistently passed {1 if plain else 5}" in text
         if plain:
+            assert "right decision" in text and text.count("    Received") == 1, text
+            assert "Consistently failed 4" in " ".join(text.split()), text
             # Paths remain intact for copying. Wrap prose at word boundaries.
             for line in text.splitlines():
                 assert len(line) <= 44 or line.startswith(".agc/evidence/"), line

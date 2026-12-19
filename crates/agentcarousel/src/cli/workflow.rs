@@ -553,6 +553,13 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
             } else {
                 use super::view::{pair, wrap};
                 let width = console::Term::stdout().size().1 as usize;
+                if v["regression"] == true {
+                    println!("{}", console::style("Regression detected").bold().red())
+                } else if v["ok"] == false {
+                    println!("{}", console::style("Evaluation failed").red().bold())
+                } else {
+                    println!("{}", console::style("Evaluation passed").green().bold())
+                }
                 println!(
                     "{}",
                     wrap(
@@ -579,13 +586,6 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                         )
                     )
                 }
-                if v["regression"] == true {
-                    println!("{}", console::style("Regression detected").bold().red())
-                } else if v["ok"] == false {
-                    println!("{}", console::style("Evaluation failed").red().bold())
-                } else {
-                    println!("{}", console::style("Evaluation passed").green().bold())
-                }
                 super::view::summary(&v["diagnostics"], &v["comparison"]["diagnostics"]);
                 let summary = &v["summary"];
                 let counts = format!(
@@ -605,12 +605,33 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 } else {
                     println!("{counts}")
                 }
-                for (id, c) in v["cases"].as_object().unwrap() {
+                let cases = v["cases"].as_object().unwrap();
+                if v["rotations"].as_u64().is_some_and(|n| n > 1) {
+                    let consistent = |status: &str| {
+                        cases
+                            .values()
+                            .filter(|c| c["status"] == status && c["attempts"] == v["rotations"])
+                            .count()
+                    };
+                    println!(
+                        "{}",
+                        wrap(
+                            &format!(
+                                "Consistently passed {} · Consistently failed {}",
+                                consistent("passed"),
+                                consistent("failed")
+                            ),
+                            width
+                        )
+                    );
+                }
+                let mut example = false;
+                for (id, c) in cases {
                     if globals.quiet && c["status"] == "passed" {
                         continue;
                     }
+                    let old = &v["comparison"]["baseline_cases"][id];
                     let id = super::view::safe(id);
-                    let old = &v["comparison"]["baseline_cases"][&id];
                     let previous = if old.is_null() {
                         String::new()
                     } else {
@@ -628,12 +649,24 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                     } else {
                         println!("{line}")
                     }
-                    if (!globals.quiet && c["status"] != "passed") || globals.verbose > 0 {
+                    if globals.verbose > 0 {
                         super::view::case(
                             &c["observations"],
                             c["representative"].as_str(),
                             globals.verbose > 0,
                         )
+                    } else if !globals.quiet && !example && c["status"] == "failed" {
+                        // With no passing rotation the runner retains the first trace.
+                        let d = &c["observations"][0]["diagnostics"];
+                        if let (Some(expected), Some(actual)) =
+                            (d["expected_output"].as_str(), c["representative"].as_str())
+                        {
+                            if d["output_passed"] == false && expected != actual {
+                                println!("    Expected  {expected:?}");
+                                println!("    Received  {actual:?}");
+                                example = true;
+                            }
+                        }
                     }
                 }
                 if !v["suite_changes"].is_null() {
@@ -713,10 +746,12 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                     "{}",
                     pair(
                         "Next",
-                        &format!(
+                        &console::style(format!(
                             "agc report show {}",
                             v["run_id"].as_str().unwrap_or_default()
-                        ),
+                        ))
+                        .cyan()
+                        .to_string(),
                         width
                     )
                 );

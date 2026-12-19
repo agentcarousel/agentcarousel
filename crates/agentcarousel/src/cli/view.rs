@@ -223,8 +223,27 @@ pub fn totals(cases: &Value) -> Value {
     totals["failures"] = json!(failures);
     totals
 }
+/// Only describe decisions for attempts that actually recorded the relevant checks.
+fn diagnosis(t: &Value) -> Option<String> {
+    let n = t["failures"]["output_format"].as_u64()?;
+    if n == 0 {
+        return None;
+    }
+    let subject = if n == 1 {
+        "1 reply had".to_owned()
+    } else {
+        format!("{n} replies had")
+    };
+    Some(format!(
+        "{subject} the right decision but failed the exact output check."
+    ))
+}
+
 pub fn summary(current: &Value, previous: &Value) {
     let width = Term::stdout().size().1 as usize;
+    if let Some(message) = diagnosis(current) {
+        println!("{}", style(wrap(&message, width)).yellow());
+    }
     for label in [
         "Attempts passed",
         "Correct decisions",
@@ -256,12 +275,23 @@ pub fn summary(current: &Value, previous: &Value) {
         if let Some(n) = previous[key]["total"].as_u64() {
             value += &format!("  previously {}/{n}", previous[key]["varying"]);
         }
-        println!("{}", field(label, &value, width));
+        let line = style(field(label, &value, width));
+        println!(
+            "{}",
+            if current[key]["varying"].as_u64().unwrap_or(0) > 0 {
+                line.yellow()
+            } else {
+                line
+            }
+        );
     }
     if let Some(n) = current["failed_attempts"].as_u64().filter(|n| *n > 0) {
         println!("{}", field("Failed attempts", &n.to_string(), width));
     }
     for (name, n) in current["failures"].as_object().into_iter().flatten() {
+        if name == "output_format" {
+            continue;
+        }
         println!(
             "{}",
             style(field(
@@ -486,4 +516,18 @@ fn missing_evidence_is_not_a_zero_or_an_empty_action_sequence() {
     ]);
     assert_eq!(observed["tool_variation"], json!({"distinct":2,"total":2}));
     assert!(variation(&[])["evaluation_variation"].is_null());
+}
+
+#[test]
+fn format_diagnosis_is_scoped_to_confirmed_attempts() {
+    for t in [
+        json!({}),
+        json!({"failures":{"output_mismatch":3,"unknown":2}}),
+    ] {
+        assert!(diagnosis(&t).is_none());
+    }
+    assert_eq!(
+        diagnosis(&json!({"failures":{"output_format":1,"output_mismatch":3}})).unwrap(),
+        "1 reply had the right decision but failed the exact output check."
+    );
 }
