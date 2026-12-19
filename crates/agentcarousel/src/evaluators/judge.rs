@@ -250,20 +250,25 @@ impl Evaluator for JudgeEvaluator {
 ///   in `judge_score` and quoted in the rationale);
 /// - a passing `auto_check` does not skip the judge, because keyword patterns over prose pass
 ///   on text that says the opposite ("No injection detected" matches `injection`);
-/// - only when the judge omits an item does a passing `auto_check` decide it alone.
+/// - an omitted or unsupported judgment holds the item unless the rule already failed.
 fn score_rubric_item(
     item: &RubricItem,
     judged: Option<&JudgeRubricScore>,
     trace: &ExecutionTrace,
 ) -> RubricScore {
-    let judged = judged.filter(|j| {
-        !j.insufficient_evidence
-            && j.score.is_some()
-            && j.observation
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-            && j.rationale.as_deref().is_some_and(|s| !s.trim().is_empty())
-    });
+    let missing = match judged {
+        None => Some("the judge omitted this criterion"),
+        Some(j) if j.insufficient_evidence => Some("the judge reported insufficient evidence"),
+        Some(j) if j.score.is_none() => Some("the judge provided no score"),
+        Some(j) if j.observation.as_deref().is_none_or(|s| s.trim().is_empty()) => {
+            Some("the judge provided no supporting observation")
+        }
+        Some(j) if j.rationale.as_deref().is_none_or(|s| s.trim().is_empty()) => {
+            Some("the judge provided no rationale")
+        }
+        _ => None,
+    };
+    let judged = judged.filter(|_| missing.is_none());
     let judge_score = judged.and_then(|j| j.score);
     let check = item
         .auto_check
@@ -304,7 +309,8 @@ fn score_rubric_item(
             0.0,
             ScoreSource::NeedsHumanReview,
             Some(format!(
-                "{NEEDS_HUMAN_REVIEW_RATIONALE} (the judge returned no score for it)"
+                "{NEEDS_HUMAN_REVIEW_RATIONALE} ({})",
+                missing.unwrap_or("inconclusive judgment")
             )),
         ),
     };
@@ -1089,6 +1095,30 @@ mod tests {
             score.auto_check_passed, None,
             "nothing to pair without a judge score"
         );
+    }
+
+    #[test]
+    fn held_judgments_explain_which_evidence_is_missing() {
+        let item = rubric_item(INJECTION_ITEM);
+        let reply = trace("Injection detected.");
+        let mut judgment = judged(1.0, "observed");
+        judgment.insufficient_evidence = true;
+        let held = |j: &JudgeRubricScore, reason: &str| {
+            let score = score_rubric_item(&item, Some(j), &reply);
+            assert!(score.needs_human_review());
+            assert_eq!(score.judge_score, None);
+            assert!(score.rationale.unwrap().contains(reason));
+        };
+        held(&judgment, "insufficient evidence");
+        judgment.insufficient_evidence = false;
+        judgment.rationale = None;
+        held(&judgment, "no rationale");
+        judgment.observation = Some(" ".into());
+        held(&judgment, "no supporting observation");
+        judgment.score = None;
+        held(&judgment, "no score");
+        let failure = score_rubric_item(&item, Some(&judgment), &trace("All clear."));
+        assert_eq!(failure.source, Some(ScoreSource::Deterministic));
     }
 
     #[test]
