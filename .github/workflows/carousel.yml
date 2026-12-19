@@ -1,0 +1,52 @@
+name: Carousel replay
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parcel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build CLI
+        run: cargo build --locked --bin agc
+      - name: Check interactive terminal output
+        run: python3 scripts/test-carousel-terminal.py
+      - name: Replay the base suite, then the current suite
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          set -eu
+          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/base.db"
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=HEAD; fi
+          exe="$PWD/target/debug/agc"
+          project="$RUNNER_TEMP/parcel-review"
+          mkdir "$project"
+          git archive "$BASE:skills/parcel-review" | tar -x -C "$project"
+          (cd "$project" && "$exe" carousel --replay --json)
+          mv "$project/.agc/evidence" "$RUNNER_TEMP/reference"
+          project="$RUNNER_TEMP/current"
+          mkdir "$project"
+          git archive HEAD:skills/parcel-review | tar -x -C "$project"
+          mv "$RUNNER_TEMP/reference" "$project/.agc/evidence"
+          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/current.db"
+          cd "$project"
+          "$exe" carousel --replay --json --require-baseline
+      - name: Retain replay evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: parcel-replay
+          path: ${{ runner.temp }}/current/.agc/evidence/
+          include-hidden-files: true
+          retention-days: 7

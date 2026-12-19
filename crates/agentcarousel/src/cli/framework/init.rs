@@ -4,7 +4,10 @@ use init_view::{field, heading, section};
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
 pub struct InitArgs {
-    /// Scan and initialize this project directory.
+    /// Project directory or prompt file. Defaults to the current directory.
+    #[arg(conflicts_with = "dir")]
+    path: Option<PathBuf>,
+    /// Initialize this project directory.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
     /// List agents and standalone skills without writing files. Add --verbose for project clues.
@@ -59,8 +62,20 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         }
     }
     let mut scan = scan::inspect(&args.dir, verbose)?;
+    if !args.list
+        && args.skill.is_none()
+        && args.agent.is_none()
+        && args.framework.is_none()
+        && scan.candidates.iter().any(|c| c.directory.is_some())
+    {
+        return Err(
+            "This workspace contains separate projects. Run agc scan, then agc init <directory>."
+                .into(),
+        );
+    }
     scan.candidates.retain(|c| {
-        args.skill.is_none()
+        (args.list || c.directory.is_none())
+            && args.skill.is_none()
             && args.framework.as_ref().is_none_or(|v| &c.framework == v)
             && args.agent.as_ref().is_none_or(|v| v == &c.name)
             && args.entry.as_ref().is_none_or(|v| v == &c.entry)
@@ -71,6 +86,14 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
             && args.entry.is_none()
             && args.skill.as_ref().is_none_or(|v| v == &s.name)
     });
+    if !args.list && args.skill.is_none() {
+        if scan.candidates.is_empty() && !scan.skills.is_empty() {
+            return Err("This directory contains other skills. Run agc scan, then agc init <skill-directory>.".into());
+        }
+        if !scan.skills.is_empty() {
+            return Err("Multiple subjects. Run agc scan and choose agc init <directory>, --agent or --skill.".into());
+        }
+    }
     let report = scan.describe();
     if args.list && !json {
         eprintln!("{report}");
@@ -109,9 +132,7 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         return Ok(None);
     }
     if let Some(name) = &args.skill {
-        return Err(format!(
-            "No standalone skill named {name}. Run agc init --list."
-        ));
+        return Err(format!("No standalone skill named {name}. Run agc scan."));
     }
     if args.framework.is_none() && args.agent.is_none() && args.entry.is_none() && scan.has_suite {
         let path = command_path(&args.dir.join(&scan.suites[0]))?;
@@ -124,7 +145,75 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
     Err(format!("{report}\n{hint}"))
 }
 
-pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
+pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
+    if let Some(path) = args.path.take() {
+        if path.is_file() {
+            if args.framework.is_some() || args.skill.is_some() || args.agent.is_some() || args.list
+            {
+                return Err("Provide a directory for agent or skill selection".into());
+            }
+            args.skill = Some(
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("Invalid instruction filename")?
+                    .to_string(),
+            );
+            args.dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .into();
+        } else {
+            args.dir = path;
+        }
+    }
+    if !args.list
+        && args.skill.is_none()
+        && args.framework.is_none()
+        && args.agent.is_none()
+        && args.entry.is_none()
+        && args.dir.is_dir()
+        && !args.dir.is_symlink()
+    {
+        let root = &args.dir;
+        if fs::read_dir(root)
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_none()
+        {
+            return Err("Empty project. Add SKILL.md, use agc init prompt.md or try agc init --starter --framework langgraph".into());
+        }
+        checked_under(root, Path::new(".agc/project.toml"))?;
+        if root.join(".agc/project.toml").exists() && !args.dry_run {
+            std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+            super::super::project::load().map_err(|e|format!("Existing .agc/project.toml is invalid. Preserve it and correct the configuration before retrying: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"directory":root,"create":[],"conflicts":[],"next":"agc discover","initialized":true})
+                )
+            } else {
+                eprintln!("Already initialized. Next  agc discover")
+            }
+            return Ok(());
+        }
+        if root.join("SKILL.md").is_file() {
+            checked_under(root, Path::new("SKILL.md"))?;
+            let delegated = root.join("prompt.md").is_file()
+                && fs::read_to_string(root.join("SKILL.md"))
+                    .is_ok_and(|s| s.contains("](prompt.md)"));
+            if delegated && !args.yes && !args.dry_run && io::stdin().is_terminal() {
+                confirm("SKILL.md links to prompt.md. Use prompt.md as the instructions?")?;
+            } else if delegated && !args.dry_run {
+                return Err("SKILL.md links to prompt.md. Select the instructions with agc init prompt.md or agc init SKILL.md".into());
+            }
+            args.skill = Some(if delegated { "prompt.md" } else { "SKILL.md" }.into());
+        } else if root.join("prompt.md").is_file()
+            && scan::inspect(root, false)?.candidates.is_empty()
+        {
+            args.skill = Some("prompt.md".into());
+        }
+    }
     let root = &args.dir;
     if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
         return Err(format!(
@@ -135,7 +224,8 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     let mut files = BTreeMap::<PathBuf, String>::new();
     files.insert(
         ".agc/.gitignore".into(),
-        "drafts/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n".into(),
+        "drafts/\nevidence/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n"
+            .into(),
     );
     let mut dirs = vec![".agc", ".agc/fixtures", ".agc/mocks"];
     let instructions = args.skill.as_deref().map(Path::new);
@@ -152,6 +242,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         {
             return Err("Empty skill instructions".into());
         }
+        dirs.push(".agc/drafts");
         let project = super::super::project::Skill {
             version: 1,
             instructions: path.to_owned(),
@@ -162,7 +253,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         );
         (
             format!("Skill  ·  {}", path.display()),
-            "Add cases to .agc/fixtures and recorded responses to .agc/mocks, then run agc eval.",
+            "agc discover",
             serde_json::json!({"instructions":path}),
             None,
         )
@@ -217,9 +308,9 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         }
         let next = match (id.as_str(), args.starter) {
             ("http", true) => "Start python agent.py in another terminal, then run agc trust --target local --show.",
-            ("http", false) => "Run agc discover --source description.md --model ollama/qwen2.5:7b --preview.",
+            ("http", false) => "Run agc discover --source description.md.",
             (_, true) => "Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
-            _ => "Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview.",
+            _ => "Check the tested dependencies and run agc discover.",
         };
         (
             format!("Agent {name}  ·  {}  ·  {entry}", f.display),
@@ -240,6 +331,8 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         let dest = root.join(p);
         if !dest.try_exists().map_err(|e| e.to_string())? {
             new.push(p)
+        } else if p == Path::new(".agc/.gitignore") && dest.is_file() {
+            continue;
         } else if !dest.is_file() || fs::read(dest).map_err(|e| e.to_string())? != data.as_bytes() {
             conflicts.push(p)
         }
@@ -376,22 +469,18 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
                 );
             }
         }
-        eprintln!("  Inspect the local target before authorizing it");
-        eprintln!("  {}", style("agc trust --target local --show").cyan());
-        if !args.starter {
+        if args.starter {
+            eprintln!("  Inspect the local target before authorizing it");
+            eprintln!("  {}", style("agc trust --target local --show").cyan());
+            eprintln!("  {}", style("agc carousel").cyan());
+        } else {
             let source = if id == "http" {
                 " --source description.md"
             } else {
                 ""
             };
-            eprintln!("  Preview suggested tests with a local model");
-            eprintln!(
-                "  {}",
-                style(format!(
-                    "agc discover{source} --model ollama/qwen2.5:7b --preview"
-                ))
-                .cyan()
-            );
+            eprintln!("  Propose tests using your configured model");
+            eprintln!("  {}", style(format!("agc discover{source}")).cyan());
         }
     }
     if json {

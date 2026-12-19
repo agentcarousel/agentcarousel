@@ -1,0 +1,105 @@
+"""Exercise the built CLI on a real Unix terminal using offline parcel fixtures."""
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import struct
+import subprocess
+import tempfile
+import termios
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "examples/conflicting-instructions"
+
+
+def terminal(project, args, answers="", width=96, **settings):
+    env = dict(os.environ, TERM="xterm-256color", LANG="en_US.UTF-8",
+               AGENTCAROUSEL_HISTORY_DB=str(project / "test.db"),
+               XDG_CONFIG_HOME=str(project / "config"))
+    for key in ("CI", "NO_COLOR", "CLICOLOR_FORCE", "AGC_ENDPOINT", "AGC_MODEL"):
+        env.pop(key, None)
+    env.update(settings)
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, width, 0, 0))
+    chunks = []
+    try:
+        with subprocess.Popen([ROOT / "target/debug/agc", *args], cwd=project, env=env,
+                              stdin=slave, stdout=slave, stderr=slave) as proc:
+            os.close(slave)
+            if answers:
+                os.write(master, answers.encode())
+            while True:
+                if not select.select([master], [], [], 45)[0]:
+                    proc.kill()
+                    raise TimeoutError(args, chunks)
+                try:
+                    data = os.read(master, 65536)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not data:
+                    break
+                chunks.append(data)
+        return proc.returncode, b"".join(chunks).decode()
+    finally:
+        os.close(master)
+
+
+def check(root):
+    project = root / "parcel-review"
+    shutil.copytree(EXAMPLE / "original", project)
+    code, screen = terminal(project, ["init", "prompt.md"], "y\n")
+    assert code == 0 and "agc discover" in screen, screen
+    code, screen = terminal(project, ["carousel", "--replay", "--no-color"])
+    assert code and "\033[" not in screen and "review" in screen, screen
+    code, screen = terminal(project, ["discover", "--model", "ollama/demo",
+                                      "--endpoint", "http://192.0.2.2:11434"], "v\nn\n")
+    assert code != 0 and screen.count("Send source excerpts?") == 2, screen
+    assert "Source  prompt.md" in screen and "without encryption" in screen, screen
+    assert screen.index("Send source excerpts?") < screen.index('"sha256"'), screen
+    group = project / ".agc/drafts/trial"
+    group.mkdir(parents=True)
+    draft = {
+        "agent": "parcel-review", "tools": [], "issue": "trial-output",
+        "analysis": {"conflicting_sources": ["prompt.md:3", "prompt.md:12"]},
+        "candidate": {
+            "id": "cutoff", "description": "At the cutoff", "basis": "inferred",
+            "messages": [{"role": "user", "content": '{"hours":48}'}],
+            "source": "prompt.md:3", "why": "At 48 hours", "severity": "high",
+            "equals": "TRACE TRACE!",
+        },
+    }
+    proposal = group / "trial-0.draft"
+    proposal.write_text(json.dumps(draft))
+    code, screen = terminal(project, ["review", "--no-color"], "1\ny\ns\n")
+    assert code == 0 and "Clarify requirements" in screen and "inferred" in screen, screen
+    assert "Exact response  \"TRACE\"" in screen and "\033[" not in screen, screen
+    assert json.loads(proposal.read_text())["original"]["equals"] == "TRACE TRACE!"
+    code, screen = terminal(project, ["review", "--json"])
+    assert code == 0 and json.loads(screen)[0]["draft"]["candidate"]["equals"] == "TRACE", screen
+    shutil.copyfile(EXAMPLE / "fixtures/cases.yaml", project / ".agc/fixtures/cases.yaml")
+    for version in ("original", "modified"):
+        shutil.copyfile(EXAMPLE / version / "prompt.md", project / "prompt.md")
+        shutil.copyfile(EXAMPLE / "recordings" / (version + ".json"),
+                        project / ".agc/mocks/responses.json")
+        plain = version == "modified"
+        code, screen = terminal(project, ["carousel", "--replay", "--runs", "2"],
+                                width=44 if plain else 110, **({"NO_COLOR": "1"} if plain else {}))
+        assert ("\033[" in screen) != plain, screen
+        assert code == int(plain), screen
+        text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r", "")
+        snapshot = ("Regression detected\n  Attempts passed\n    2/10 (20.0%)",
+                    "Evaluation passed\n  Attempts passed       10/10 (100.0%)")[not plain]
+        assert "Varying replies" in text and "0/5 cases" in text, text
+        assert snapshot in text and "10/10 attempts" in text, text
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        check(Path(directory))

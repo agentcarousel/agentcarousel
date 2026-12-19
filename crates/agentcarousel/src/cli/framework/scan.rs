@@ -9,6 +9,8 @@ pub(super) struct Candidate {
     pub framework: String,
     pub name: String,
     pub entry: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<PathBuf>,
     source: PathBuf,
     line: usize,
 }
@@ -57,6 +59,13 @@ impl Scan {
                 c.source.display(),
                 c.line
             ));
+            if let Some(dir) = &c.directory {
+                if dir.join(".agc/project.toml").is_file() {
+                    lines.push("       Initialized".into())
+                } else {
+                    lines.push(format!("       Run agc init from {}", dir.display()));
+                }
+            }
         }
         for (i, skill) in self.skills.iter().enumerate() {
             lines.push(format!(
@@ -65,6 +74,9 @@ impl Scan {
                 style("Standalone skill").magenta(),
                 skill.instructions.display()
             ));
+            if skill.directory().join(".agc/project.toml").is_file() {
+                lines.push("       Initialized".into())
+            }
             if let Some(issue) = &skill.warning {
                 lines.push(format!("       {}", style(issue).yellow()));
             }
@@ -322,9 +334,26 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             } else {
                 continue;
             };
-            let entry = format!("{module}:{}", &cap[1]);
+            let mut entry = format!("{module}:{}", &cap[1]);
+            // A workspace directory such as parcel-desk cannot be part of
+            // a Python import path. Show the entry relative to its own folder.
+            let mut directory = None;
             if validate_entry(framework, &entry).is_err() {
-                continue;
+                let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
+                    continue;
+                };
+                let Some(stem) = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| *s != "__init__")
+                else {
+                    continue;
+                };
+                entry = format!("{stem}:{}", &cap[1]);
+                if validate_entry(framework, &entry).is_err() {
+                    continue;
+                }
+                directory = Some(parent.to_path_buf());
             }
             let matched = cap.get(0).unwrap();
             line += src[previous..matched.start()]
@@ -345,6 +374,7 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
                 framework: framework.into(),
                 name: label.into(),
                 entry,
+                directory,
                 source: path.into(),
                 line,
             });

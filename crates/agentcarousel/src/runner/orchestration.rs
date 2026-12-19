@@ -757,6 +757,12 @@ async fn run_case_eval(
         }
 
         super::aggregation::apply_provider_error_metrics(&mut result);
+        if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
+            eprintln!(
+                "AGC_EVENT {}",
+                serde_json::json!({"completed":run_index+1,"case":case.id.0,"status":result.status})
+            );
+        }
         per_run_results.push(result);
     }
 

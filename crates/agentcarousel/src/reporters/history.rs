@@ -176,6 +176,9 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
 }
 
 pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {
+    fetch_with_capture(run_id, false)
+}
+pub(crate) fn fetch_with_capture(run_id: &str, include: bool) -> Result<Run, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
 
@@ -196,7 +199,7 @@ pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {
         });
 
     match json {
-        Some(j) => parse_stored_run(&j),
+        Some(j) => parse_with_capture(&j, include),
         None => Err(HistoryError::QueryError {
             source: rusqlite::Error::QueryReturnedNoRows,
         }),
@@ -207,9 +210,26 @@ pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {
 /// before a redaction pattern existed are never shown, exported, or uploaded
 /// with the secret intact.
 fn parse_stored_run(json: &str) -> Result<Run, HistoryError> {
+    parse_with_capture(json, false)
+}
+pub(crate) fn omit_responses(run: &mut Run) {
+    for d in run
+        .cases
+        .iter_mut()
+        .filter_map(|c| c.metrics.rotations_v1.as_mut())
+        .flat_map(|r| &mut r.attempts)
+        .filter_map(|a| a.diagnostics.as_mut())
+    {
+        d.response = None;
+    }
+}
+fn parse_with_capture(json: &str, include: bool) -> Result<Run, HistoryError> {
     let mut run: Run =
         serde_json::from_str(json).map_err(|source| HistoryError::ParseError { source })?;
     crate::runner::scrub_case_results(&mut run.cases);
+    if !include {
+        omit_responses(&mut run)
+    }
     hold_undecided_cases(&mut run);
     Ok(run)
 }

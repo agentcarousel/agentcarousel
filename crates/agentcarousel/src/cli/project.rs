@@ -17,7 +17,7 @@ pub(super) struct Skill {
 #[derive(Debug)]
 pub(super) struct Prompt {
     pub text: String,
-    digest: FileDigest,
+    pub(super) digest: FileDigest,
 }
 
 impl Prompt {
@@ -78,6 +78,29 @@ fn find(paths: &[PathBuf], cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
+    if matches!(
+        command,
+        Command::Config(_)
+            | Command::Discover(_)
+            | Command::Review(_)
+            | Command::Carousel(_)
+            | Command::Report(_)
+            | Command::Compare(_)
+            | Command::Trust(_)
+    ) {
+        let cwd = env::current_dir().map_err(|e| e.to_string())?;
+        if let Some(root) = find(&[], &cwd)? {
+            env::set_current_dir(root).map_err(|e| e.to_string())?;
+        } else if matches!(
+            command,
+            Command::Discover(_) | Command::Review(_) | Command::Carousel(_)
+        ) {
+            return Err(
+                "No initialized project here. Run agc init in your skill or agent directory."
+                    .into(),
+            );
+        }
+    }
     let (paths, config, mocks, schema, target) = match command {
         Command::Eval(a) => (
             &mut a.paths,
@@ -157,13 +180,13 @@ pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-enum Project {
+pub(super) enum Project {
     Skill(Prompt),
     Stdio,
     Framework,
 }
 
-fn load() -> Result<Project, String> {
+pub(super) fn load() -> Result<Project, String> {
     let file = Path::new(".agc/project.toml");
     framework::checked_under(Path::new("."), file)?;
     let raw = fs::read_to_string(file).map_err(|e| e.to_string())?;

@@ -6,6 +6,49 @@ pub mod review;
 mod scan;
 pub mod trust;
 pub use init::{init, InitArgs};
+
+#[derive(Debug, clap::Args)]
+pub struct ScanArgs {
+    #[arg(default_value = ".")]
+    path: std::path::PathBuf,
+}
+pub fn inventory(a: ScanArgs, json: bool, verbose: bool) -> Result<(), String> {
+    let report = scan::inspect(&a.path, verbose)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&report).map_err(|e| e.to_string())?
+        )
+    } else {
+        super::view::heading("Workspace");
+        println!("{}", report.describe())
+    }
+    Ok(())
+}
+
+fn skill_name() -> Result<Option<String>, String> {
+    match super::project::load()? {
+        super::project::Project::Skill(_) => {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let name = cwd
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+                .to_ascii_lowercase();
+            Ok(Some(if name.is_empty() {
+                "skill".into()
+            } else {
+                name
+            }))
+        }
+        super::project::Project::Framework => Ok(None),
+        _ => Err("Discovery needs an instruction file or a supported framework project".into()),
+    }
+}
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -194,7 +237,7 @@ pub fn finish(result: Result<(), String>, json: bool) -> i32 {
         if json {
             println!("{}", serde_json::json!({"error":e}))
         }
-        eprintln!("error: {e}");
+        eprintln!("error: {}", super::view::safe(&e));
         4
     } else {
         0

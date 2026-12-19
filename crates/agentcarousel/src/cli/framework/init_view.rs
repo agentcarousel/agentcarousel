@@ -36,7 +36,7 @@ pub(super) fn planned_file(path: &Path, new: bool, conflict: bool) -> String {
         style("Keep    ").dim()
     };
     let purpose = match path.to_str() {
-        Some(".agc/project.toml") => "Agent entry and local target",
+        Some(".agc/project.toml") => "Skill instructions or agent entry and local target",
         Some(".agc/.gitignore") => "Ignore drafts and temporary files",
         Some("agent.py") => "Calendar example",
         Some("requirements.txt") => "Python dependencies",

@@ -2,7 +2,7 @@
 
 AI agents can make different decisions on the same task. **Carouseling** means repeating the same tests before and after a change.
 
-Start with [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
+Start with [the four-command walkthrough](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
 ## Install AgentCarousel
 
@@ -17,12 +17,62 @@ cargo install --locked --path crates/agentcarousel
 agc init --help
 ```
 
+## Configure a model
+
+Run `agc config` once. For Ollama, choose an installed model or install one on the server first. For example, run `ollama pull qwen2.5:7b` on the machine serving Ollama. For a remote server enter its full address, such as `http://ollama.lan:11434`. Use `agc config --test` to check the Ollama connection. Discovery asks for approval before sending source excerpts to a remote server. Live skill runs send the prompt and cases to the configured generator. See [model settings](reference.md#agc-config).
+
+## Investigate an exact-output failure
+
+[Replay a formatting regression](../examples/conflicting-instructions/README.md) without a model or account. Compare a correct routing code with the same code followed by punctuation. Then inspect a wrong waiting time to see why the two failures need different fixes. The walkthrough also shows how to repeat the experiment with live generation.
+
+## Try a skill and an agent
+
+From the repository root, create clean source copies. You can inspect each new `.agc/` directory without changing the reference examples.
+
+```sh
+repo=$PWD
+lab=$(mktemp -d)
+mkdir "$lab/parcel-review" "$lab/parcel-desk"
+cp skills/parcel-review/{SKILL.md,prompt.md} "$lab/parcel-review/"
+cp agents/parcel-desk/{agent.py,requirements.txt} "$lab/parcel-desk/"
+cd "$lab/parcel-review"
+agc init
+agc discover --limit 2 --preview
+agc discover --limit 2
+agc review
+agc carousel
+```
+
+Confirm the linked `prompt.md` when prompted. Review the actual policy. For example, a shipment with an active investigation should get EXISTING even if the tracking status is delivered. Reject invented requirements. At least one accepted case is needed. If you prefer a fixed exercise, skip discovery and review and copy `"$repo/skills/parcel-review/.agc/fixtures/cases.yaml"` into `.agc/fixtures/`.
+
+Next, try the agent in the same shell.
+
+```sh
+cd "$lab/parcel-desk"
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+agc init
+agc discover --limit 2
+agc review
+agc carousel
+```
+
+Review the Python, dependencies, adapter and mocks before approval. Each parcel ID needs a matching simulated lookup. For a predictable first comparison, skip discovery and review and copy the two reviewed files below into the freshly initialized project before carouseling.
+
+```sh
+cp "$repo/agents/parcel-desk/.agc/fixtures/parcel.yaml" .agc/fixtures/
+cp "$repo/agents/parcel-desk/.agc/mocks/carrier.json" .agc/mocks/
+agc carousel
+```
+
+Change `hours < 48` to `hours <= 48` in the disposable agent. Run `agc carousel` again. Inspect the cutoff case and the comparison archive. Restore the condition and repeat. This intentionally introduced regression tests the rule-based example. [Try the model-driven version](parcel-desk.md#run-parcel-desk-with-a-local-model) separately.
+
 ## Replay a skill
 
 From the repository root, run the guided Parcel Review exercise with Python 3 and the installed CLI.
 
 ```sh
-python scripts/getting-started.py
+python3 scripts/getting-started.py
 ```
 
 The exercise initializes a temporary copy, replays six saved decisions five times each and asks you to diagnose one failure. At 48 hours the rule expects `TRACE`, but the recording says `WAIT 1`. Editing the prompt alone cannot change that recording.
@@ -38,7 +88,7 @@ Expect six passing cases and 30 passing attempts. For fresh answers, [run the pr
 
 ## Test your own agent
 
-Run `agc init --list` in your agent's directory to find available entries. Use `agc init --dry-run` to preview setup. For an existing Google ADK application, follow the example below. Python agents need [their SDK and dependencies](local-agents.md) in a Python 3.12 `.venv`.
+Run `agc scan` in your agent's directory to find available entries. Use `agc init --dry-run` to preview setup. For an existing Google ADK application, follow the example below. Python agents need [their SDK and dependencies](local-agents.md) in a Python 3.12 `.venv`.
 
 ```sh
 agc init --framework google-adk
@@ -48,18 +98,16 @@ Other options are [`openai-agents`](local-agents.md#openai-agents-sdk), [`langgr
 
 ### Discover and review tests
 
-Start [Ollama](https://ollama.com/download) and download Qwen once (about 4.7 GB). Check the preview for sensitive content before asking Qwen to propose tests. Your agent keeps its own model.
-
 ```sh
-ollama pull qwen2.5:7b
-agc discover --model ollama/qwen2.5:7b --preview
-agc discover --model ollama/qwen2.5:7b
+agc discover --preview
+agc discover
 agc review
+agc carousel
 ```
 
-Accept, edit or reject each suggestion. If a sitter cancels, you might require `ask_first` and forbid `add_event`. Remove checks for exact wording if only the action matters. Review the simulated tool responses too.
+For manual cases, put [fixtures](fixture-format.md) in `.agc/fixtures/` and simulated responses in `.agc/mocks/`. Run `agc validate`, then `agc carousel`. Run discovery again when the behavior you want to cover changes.
 
-### Run your first test
+### Run your first test with explicit options
 
 Review the launcher and [credential settings](local-agents.md#decide-what-may-run) before approving. Your application runs with your permissions and can make real network requests or incur charges. Only intercepted tools receive simulated results.
 

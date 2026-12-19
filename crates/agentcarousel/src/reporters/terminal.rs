@@ -1,3 +1,4 @@
+use crate::cli::view::safe;
 use crate::core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
 use console::style;
 use serde_json::Value;
@@ -67,16 +68,6 @@ fn fmt_duration(ms: f64) -> String {
     } else {
         format!("{:.1}s", ms / 1000.0)
     }
-}
-
-fn cli_binary_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "agc".to_string())
 }
 
 /// Collapse whitespace and cap length with an ellipsis (character-aware).
@@ -151,7 +142,7 @@ fn print_eval_failure_rationale(scores: &EvalScores) {
                         print_section_header_yellow("RULES");
                         println!(
                             "        {}",
-                            style(truncate_human(rat, HUMAN_ERROR_MAX)).dim()
+                            style(safe(&truncate_human(rat, HUMAN_ERROR_MAX))).dim()
                         );
                     }
                     break;
@@ -186,9 +177,9 @@ fn print_eval_failure_rationale(scores: &EvalScores) {
                 };
                 println!(
                     "        {} ({})  {}",
-                    style(format!("· {}", rs.rubric_id)).bold(),
+                    style(format!("· {}", safe(&rs.rubric_id))).bold(),
                     score_styled,
-                    style(snippet).dim()
+                    style(safe(snippet)).dim()
                 );
             }
             if failing.is_empty() && !scores.passed {
@@ -213,7 +204,7 @@ fn judge_overall_summary_line(judge_rationale: Option<&str>) -> Option<String> {
 
 fn print_judge_failure_summary(scores: &EvalScores) {
     if let Some(line) = judge_overall_summary_line(scores.judge_rationale.as_deref()) {
-        println!("        {}", line);
+        println!("        {}", safe(&line));
     }
 
     let mut low: Vec<&RubricScore> = scores
@@ -244,9 +235,9 @@ fn print_judge_failure_summary(scores: &EvalScores) {
         };
         println!(
             "        {} ({})  {}",
-            style(format!("· {}", rs.rubric_id)).bold(),
+            style(format!("· {}", safe(&rs.rubric_id))).bold(),
             score_styled,
-            style(snippet).dim()
+            style(safe(snippet)).dim()
         );
     }
 
@@ -303,7 +294,7 @@ fn print_case_details(case: &CaseResult) {
             let role = role_label(&msg.role);
             println!("        {}", style(format!("[{}]", role)).bold());
             for line in msg.content.trim().lines() {
-                println!("          {}", style(line).dim());
+                println!("          {}", style(safe(line)).dim());
             }
         }
         println!();
@@ -314,7 +305,7 @@ fn print_case_details(case: &CaseResult) {
         if !out.is_empty() {
             print_section_header_cyan("AGENT REPLIED");
             for line in out.lines() {
-                println!("          {}", line);
+                println!("          {}", safe(line));
             }
             println!();
         }
@@ -328,7 +319,7 @@ fn print_case_details(case: &CaseResult) {
         if !err.is_empty() {
             let human = humanize_error_line(err);
             if !human.is_empty() {
-                println!("        {}", style(human).bold().red());
+                println!("        {}", style(safe(&human)).bold().red());
             }
         }
     }
@@ -337,7 +328,7 @@ fn print_case_details(case: &CaseResult) {
 
 /// Full terminal report (eval/test/report): banner, case rows, summary, run id hint.
 pub fn print_terminal(run: &Run, verbose: bool) {
-    let skill = header_skill_label(run);
+    let skill = safe(&header_skill_label(run));
     let n = run.summary.total;
     println!(
         "🎠 AgentCarousel v{} · {} · {}",
@@ -346,7 +337,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         count(n as usize, "case", "cases")
     );
     println!();
-    println!("{}", run_subtitle(run));
+    println!("{}", safe(&run_subtitle(run)));
     print_rotation_summary(run);
     println!();
 
@@ -367,7 +358,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         if case.status == CaseStatus::Skipped && !verbose {
             continue;
         }
-        let label = case_label(&case.case_id.0);
+        let label = safe(case_label(&case.case_id.0));
         let secs = case_duration_secs(case);
         let pad = col_w.saturating_sub(label.chars().count());
         let padding = " ".repeat(pad);
@@ -425,8 +416,16 @@ pub fn print_terminal(run: &Run, verbose: bool) {
             print_case_details(case);
         }
 
+        if case.metrics.rotations_v1.is_none() {
+            println!("    Diagnostics  Not recorded by this run")
+        }
         if let Some(r) = &case.metrics.rotations_v1 {
             print_attempts(r, verbose);
+            crate::cli::view::case(
+                &serde_json::json!(r.attempts),
+                case.trace.final_output.as_deref(),
+                verbose,
+            );
         }
 
         if case.metrics.runs_attempted > 1 {
@@ -537,30 +536,32 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         }
     }
 
-    // A held case is not a pass, so it blocks the certificate like a failure.
+    if verbose
+        && !run
+            .cases
+            .iter()
+            .filter_map(|c| c.metrics.rotations_v1.as_ref())
+            .flat_map(|r| &r.attempts)
+            .any(|a| a.diagnostics.as_ref().is_some_and(|d| d.response.is_some()))
+    {
+        println!("  No individual replies in this report. To retain them locally next time, run agc carousel --capture-responses.");
+    }
     let issues = failed + s.errored + s.timed_out + s.flaky + held;
-    if issues == 0 {
-        println!(
-            "  {}",
-            style("Certificate: ISSUED — all checks passed").green()
-        );
+    if issues == 0 && passed == total && total > 0 {
+        println!("  {}", style("Evaluation passed").green());
     } else {
-        println!(
-            "  {}",
-            style("Certificate: NOT ISSUED — agent quarantined until all cases pass cleanly").red()
-        );
+        println!("  {}", style("Review failed or incomplete checks").red());
     }
 
-    let bin = cli_binary_name();
     let id = run.id.0.as_str();
-    println!("  run id: {}", id);
-    println!("  Next:   {} report show {}", bin, id);
+    println!("  Run  {}", safe(id));
+
     println!("  ──────────────────────────────────────────────────────");
 }
 
 /// Quiet / condensed output: banner + pass-rate line + optional provider errors.
 pub fn print_terminal_summary(run: &Run) {
-    let skill = header_skill_label(run);
+    let skill = safe(&header_skill_label(run));
     println!(
         "🎠 AgentCarousel v{} · {} · {}",
         run.agentcarousel_version,

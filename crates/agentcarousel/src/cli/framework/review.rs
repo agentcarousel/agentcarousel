@@ -1,4 +1,5 @@
 //! Proposals use a deliberately narrower language than runnable fixtures.
+use super::super::view::{heading, safe};
 use super::{checked, discover::ask, valid_id};
 use crate::fixtures::{load_fixture, validate_fixture_value, MockStub, SchemaLocation};
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,20 @@ use std::{
 
 #[derive(Debug, clap::Args)]
 pub struct ReviewArgs {
+    /// Resolve one discovery group before accepting its scenarios.
+    #[arg(long,requires="choice",conflicts_with_all=["accept","reject","list"])]
+    resolve: Option<String>,
+    #[arg(long,requires="resolve",value_parser=["exact","custom"])]
+    choice: Option<String>,
+    /// Exact custom output. Use {label} wherever the decision should appear.
+    #[arg(long, requires = "choice")]
+    value: Option<String>,
+    /// Rename a top-level JSON user input field across one pending discovery.
+    #[arg(long, requires="rename_field",conflicts_with_all=["resolve","list","accept","reject"])]
+    discovery: Option<String>,
+    /// Correct an inferred field name with OLD=NEW.
+    #[arg(long, requires = "discovery")]
+    rename_field: Option<String>,
     /// List pending proposals as JSON without accepting any.
     #[arg(long,conflicts_with_all=["accept","reject"])]
     list: bool,
@@ -42,24 +57,47 @@ pub(super) struct Candidate {
     forbidden: Vec<String>,
     #[serde(default)]
     contains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equals: Option<String>,
     #[serde(default)]
-    tags: Vec<String>,
+    pub(super) tags: Vec<String>,
     #[serde(default)]
     pub(super) mocks: Vec<Value>,
     severity: String,
     why: String,
-    source: String,
-    basis: String,
+    pub(super) source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decision: Option<crate::evaluators::diagnostics::Decision>,
+    pub(super) basis: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Draft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Value>,
     pub agent: String,
     pub tools: BTreeSet<String>,
     pub candidate: Candidate,
 }
 impl Draft {
+    fn ensure_resolved(&self) -> Result<(), String> {
+        if let Some(issue) = &self.issue {
+            return Err(format!("Conflicting instructions. Run agc review --resolve {issue} --choice exact or choose custom with --value"));
+        }
+        if self.candidate.basis == "unresolved" {
+            return Err("resolve this rule via Edit before accepting".into());
+        }
+        Ok(())
+    }
     pub fn fixture(&self) -> Result<Value, String> {
         let c = &self.candidate;
         if !valid_id(&self.agent)
@@ -100,6 +138,16 @@ impl Draft {
             }
         }
         let mut expected = json!({});
+        if let Some(d) = &c.decision {
+            d.validate()?;
+            expected["decision"] = json!(d);
+        }
+        if let Some(value) = &c.equals {
+            if value.trim().is_empty() || !c.contains.is_empty() {
+                return Err("Use a single nonempty equals value or contains checks".into());
+            }
+            expected["output"] = json!([{"kind":"equals","value":value}]);
+        }
         if !c.required.is_empty() {
             expected["tool_sequence"] = json!(c
                 .required
@@ -159,26 +207,28 @@ fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Result<(), Stri
 }
 
 const DRAFTS: &str = ".agc/drafts";
-pub(super) fn save(drafts: &[Draft]) -> Result<String, String> {
+pub(super) fn save(drafts: &mut [Draft], conflict: bool) -> Result<String, String> {
     let id = ulid::Ulid::new().to_string();
     let dir = Path::new(DRAFTS).join(&id);
     checked(&dir)?;
-    fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    for (n, draft) in drafts.iter().enumerate() {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (n, draft) in drafts.iter_mut().enumerate() {
+        if conflict {
+            draft.issue = Some(format!("{id}-output"));
+        }
         persist(&dir.join(format!("{id}-{n}.draft")), draft, false)?;
     }
     Ok(id)
 }
 
 fn accept(draft: &Draft, id: &str) -> Result<(), String> {
-    if draft.candidate.basis == "unresolved" {
-        return Err("resolve this rule via Edit before accepting".into());
-    }
+    draft.ensure_resolved()?;
     let fixture = draft.fixture()?;
     let fixtures = Path::new(".agc/fixtures");
     let mocks = Path::new(".agc/mocks");
     for dir in [fixtures, mocks] {
         checked(dir)?;
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         for item in walkdir::WalkDir::new(dir) {
             let entry = item.map_err(|e| e.to_string())?;
             let path = entry.path();
@@ -227,7 +277,7 @@ fn accept(draft: &Draft, id: &str) -> Result<(), String> {
     result
 }
 
-fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
+fn external(draft: &mut Draft, path: &Path) -> Result<(), String> {
     let editor = std::env::var("EDITOR").map_err(|_| "set EDITOR to an editor executable")?;
     let mut temp = tempfile::Builder::new()
         .suffix(".json")
@@ -243,15 +293,32 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
     {
         return Err("editor exited unsuccessfully".into());
     }
+    draft.original.get_or_insert_with(|| json!(draft.candidate));
     draft.candidate = serde_json::from_slice(&fs::read(temp.path()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     draft.fixture()?;
     persist(path, draft, true)
 }
 
-pub fn run(args: ReviewArgs) -> Result<(), String> {
-    let project = super::load()?;
+pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
+    let skill = super::skill_name()?;
+    let project = if skill.is_none() {
+        Some(super::load()?)
+    } else {
+        None
+    };
     checked(Path::new(DRAFTS))?;
+    if !Path::new(DRAFTS).exists() {
+        if args.discovery.is_some()
+            || args.resolve.is_some()
+            || !args.accept.is_empty()
+            || !args.reject.is_empty()
+        {
+            return Err("No pending scenarios. Run agc discover".into());
+        }
+        println!("[]");
+        return Ok(());
+    }
     let mut pending: Vec<(String, PathBuf, Draft)> = vec![];
     for entry in walkdir::WalkDir::new(DRAFTS)
         .max_depth(2)
@@ -277,14 +344,124 @@ pub fn run(args: ReviewArgs) -> Result<(), String> {
         }
         let draft: Draft = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-        if !project.agents.contains_key(&draft.agent) {
+        if let Some(name) = &skill {
+            if &draft.agent != name || !draft.tools.is_empty() {
+                return Err("Expected output-only proposals for this skill".into());
+            }
+        } else if !project
+            .as_ref()
+            .is_some_and(|p| p.agents.contains_key(&draft.agent))
+        {
             return Err("draft belongs to an unknown agent".into());
         }
         draft.fixture()?;
         pending.push((id, path.to_owned(), draft));
     }
-    let interactive = args.accept.is_empty() && args.reject.is_empty();
-    if args.list || (interactive && !io::stdin().is_terminal()) {
+    if let Some(group) = args.discovery {
+        let (old, new) = args
+            .rename_field
+            .as_deref()
+            .and_then(|s| s.split_once('='))
+            .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty() && a != b)
+            .ok_or("Use --rename-field OLD=NEW with two different field names")?;
+        let mut changed = Vec::new();
+        for (id, path, draft) in &mut pending {
+            if path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+                != Some(&group)
+            {
+                continue;
+            }
+            let before = json!(draft.candidate);
+            let mut edited = false;
+            for message in &mut draft.candidate.messages {
+                if message.role != "user" {
+                    continue;
+                }
+                let Ok(Value::Object(mut fields)) = serde_json::from_str(&message.content) else {
+                    continue;
+                };
+                let Some(value) = fields.remove(old) else {
+                    continue;
+                };
+                if fields.insert(new.into(), value).is_some() {
+                    return Err(format!(
+                        "Field {new:?} already exists in {id}. No drafts changed."
+                    ));
+                }
+                message.content = Value::Object(fields).to_string();
+                edited = true;
+            }
+            if edited {
+                draft.original.get_or_insert(before);
+                draft.fixture()?;
+                changed.push((id, path, draft));
+            }
+        }
+        if changed.is_empty() {
+            return Err("No matching JSON user input fields. Check agc review --list".into());
+        }
+        for (_, path, draft) in &changed {
+            persist(path, draft, true)?;
+        }
+        println!(
+            "{}",
+            json!({"discovery":group,"updated":changed.len(),"from":old,"to":new})
+        );
+        return Ok(());
+    }
+    let interactive = !json_mode
+        && args.accept.is_empty()
+        && args.reject.is_empty()
+        && args.resolve.is_none()
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && std::env::var_os("CI").is_none();
+    if let Some(issue) = args.resolve.as_deref() {
+        let n = resolve(
+            &mut pending,
+            issue,
+            args.choice.as_deref().unwrap(),
+            args.value.as_deref(),
+            false,
+        )?;
+        println!("{}", json!({"resolved":issue,"updated":n}));
+        return Ok(());
+    }
+    if interactive && !args.list {
+        let issues = pending
+            .iter()
+            .filter_map(|p| p.2.issue.clone())
+            .collect::<BTreeSet<_>>();
+        for issue in issues {
+            let group = pending
+                .iter()
+                .filter(|p| p.2.issue.as_ref() == Some(&issue))
+                .collect::<Vec<_>>();
+            heading("Clarify requirements");
+            eprintln!("{} scenarios have conflicting output instructions at {}. Choose the reviewed format.",group.len(),group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]);
+            let choice = ask("1  Exact label  2  Custom format  S  Skip  Q  Quit")?;
+            let value = match choice.to_lowercase().as_str() {
+                "q" => return Ok(()),
+                "1" => None,
+                "2" => Some(ask(
+                    "Exact template with {label} placeholders (JSON string for newlines)",
+                )?),
+                _ => continue,
+            };
+            let value = value.map(|s| serde_json::from_str::<String>(&s).unwrap_or(s));
+            resolve(
+                &mut pending,
+                &issue,
+                if value.is_some() { "custom" } else { "exact" },
+                value.as_deref(),
+                true,
+            )?;
+        }
+    }
+    if args.list || (!interactive && args.accept.is_empty() && args.reject.is_empty()) {
         println!(
             "{}",
             json!(pending
@@ -299,15 +476,83 @@ pub fn run(args: ReviewArgs) -> Result<(), String> {
             return Err(format!("unknown review ID {key:?}. Run agc review --list"));
         }
     }
+    for (id, _, draft) in &pending {
+        if args.accept.contains(id) {
+            draft.ensure_resolved()?
+        }
+    }
     let mut changes = vec![];
-    for (id, path, mut draft) in pending {
+    let total = pending.len();
+    for (index, (id, path, mut draft)) in pending.into_iter().enumerate() {
         let decision = if interactive {
             loop {
-                eprintln!("{id}\n{:#}", json!(draft));
-                match ask("[A]ccept [E]dit [R]eject [S]kip [Q]uit")?
+                let c = &draft.candidate;
+                heading(&format!("Review  {} of {total}", index + 1));
+                eprintln!(
+                    "{}  [{} · {}]\nSource  {} {}\nWhy  {}",
+                    safe(&c.description),
+                    safe(&c.severity),
+                    c.basis,
+                    safe(&c.source),
+                    if draft.source_verified == Some(false) {
+                        "(unverified)"
+                    } else {
+                        ""
+                    },
+                    safe(&c.why)
+                );
+                if let Some(issue) = &draft.issue {
+                    eprintln!("Unresolved  {}", safe(issue))
+                }
+                for m in &c.messages {
+                    eprintln!("Given  {}", safe(&m.content));
+                    if let Ok(Value::Object(fields)) = serde_json::from_str(&m.content) {
+                        eprintln!("Confirm input fields and types. To rename a field across this group, quit and run agc review --discovery {} --rename-field OLD=NEW",safe(path.parent().and_then(Path::file_name).and_then(|v|v.to_str()).unwrap_or_default()));
+                        for (k, v) in fields {
+                            let kind = super::discover::json_type(&v);
+                            let hints = &draft.analysis.as_ref().unwrap_or(&Value::Null)
+                                ["input_fields"][&k];
+                            let note = match hints.as_array() {
+                                None => "inferred field".into(),
+                                Some(types) if types.iter().any(|t| t == kind) => {
+                                    "matches example type".into()
+                                }
+                                Some(_) => format!("different from example {hints}"),
+                            };
+                            eprintln!("  {}  {v}  ({kind}, {note})", safe(&k))
+                        }
+                    }
+                }
+                if let Some(d) = &c.decision {
+                    eprintln!("Decision  {:?} from {:?}", d.value, d.allowed)
+                }
+                if let Some(v) = &c.equals {
+                    eprintln!(
+                        "Exact response  {v:?}\nFails with extra punctuation  {:?}",
+                        format!("{v}!")
+                    )
+                }
+                for v in &c.contains {
+                    eprintln!("Must contain  {v:?}")
+                }
+                if !c.required.is_empty() {
+                    eprintln!("Required in order  {:?}", c.required)
+                }
+                if !c.forbidden.is_empty() {
+                    eprintln!("Forbidden  {:?}", c.forbidden)
+                }
+                for m in &c.mocks {
+                    eprintln!(
+                        "Simulate {}  {}",
+                        m["tool"],
+                        m.get("response").unwrap_or(&m["error"])
+                    )
+                }
+                match ask("[A]ccept [E]dit [R]eject [S]kip [V]iew JSON [Q]uit")?
                     .to_lowercase()
                     .as_str()
                 {
+                    "v" => eprintln!("{:#}", json!(draft)),
                     "e" => edit(&mut draft, &path)?,
                     "a" => break Some("accepted"),
                     "r" => break Some("rejected"),
@@ -336,6 +581,167 @@ pub fn run(args: ReviewArgs) -> Result<(), String> {
             changes.push(json!({"id":id,"decision":action}));
         }
     }
-    println!("{}", json!({"changes":changes}));
+    if interactive {
+        let accepted = changes
+            .iter()
+            .filter(|c| c["decision"] == "accepted")
+            .count();
+        eprintln!(
+            "{accepted} accepted · {} rejected · {} pending",
+            changes.len() - accepted,
+            total - changes.len()
+        );
+        if changes.iter().any(|c| c["decision"] == "accepted") {
+            let runs = super::super::profile::resolve("generator", None, None)?.runs;
+            eprintln!("Review saved. {accepted} new scenarios × {runs} rotations = {} new attempts. Next  agc carousel",accepted*runs as usize);
+        } else {
+            eprintln!("No new tests accepted. Run agc discover to propose more or agc carousel to run existing tests.");
+        }
+    } else {
+        println!("{}", json!({"changes":changes}));
+    }
+    Ok(())
+}
+
+type Pending = (String, PathBuf, Draft);
+fn resolve(
+    pending: &mut [Pending],
+    issue: &str,
+    choice: &str,
+    value: Option<&str>,
+    interactive: bool,
+) -> Result<usize, String> {
+    let template = match (choice, value) {
+        ("exact", None) => "{label}",
+        ("custom", Some(s)) if !s.trim().is_empty() => s,
+        _ => return Err("Use --choice exact or --choice custom --value '…'".into()),
+    };
+    let mut updates = vec![];
+    for (index, (_, _, draft)) in pending
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.2.issue.as_deref() == Some(issue))
+    {
+        let mut next: Draft = serde_json::from_value(json!(draft)).map_err(|e| e.to_string())?;
+        next.original.get_or_insert_with(|| json!(draft.candidate));
+        let c = &mut next.candidate;
+        let label = if let Some(d) = &c.decision {
+            d.value.clone()
+        } else if template.contains("{label}") {
+            let text = c
+                .equals
+                .as_deref()
+                .ok_or("Edit the proposal to specify its decision first")?;
+            let mut tokens = text
+                .split(|ch: char| ch.is_whitespace() || "!.,?;:".contains(ch))
+                .filter(|s| !s.is_empty());
+            let first = tokens.next().ok_or("Missing label")?;
+            if first
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())
+                && tokens.all(|s| s == first)
+            {
+                first.to_string()
+            } else if text.starts_with("WAIT ") && text[5..].parse::<u32>().is_ok() {
+                text.into()
+            } else {
+                return Err(
+                    "Set the expected decision in Edit before applying a shared format".into(),
+                );
+            }
+        } else {
+            String::new()
+        };
+        c.equals = Some(template.replace("{label}", &label));
+        c.contains.clear();
+        next.issue = None;
+        next.resolution = Some(json!({"issue":issue,"choice":choice,"template":template}));
+        next.fixture()?;
+        if interactive {
+            eprintln!(
+                "{}  {:?} → {:?}",
+                safe(&draft.candidate.id),
+                draft.candidate.equals,
+                next.candidate.equals
+            )
+        }
+        updates.push((index, next));
+    }
+    if updates.is_empty() {
+        return Err("Unknown issue. Check agc review --list".into());
+    }
+    let count = updates.len();
+    if interactive
+        && !matches!(
+            ask("Apply these changes? [y/N]")?.to_lowercase().as_str(),
+            "yes" | "y"
+        )
+    {
+        return Ok(0);
+    }
+    for (i, draft) in updates {
+        persist(&pending[i].1, &draft, true)?;
+        pending[i].2 = draft;
+    }
+    Ok(count)
+}
+fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
+    let mut next: Draft = serde_json::from_value(json!(draft)).map_err(|e| e.to_string())?;
+    next.original.get_or_insert_with(|| json!(draft.candidate));
+    let c = &mut next.candidate;
+    let tools = if draft.tools.is_empty() {
+        ""
+    } else {
+        " 4 Required tools  5 Forbidden tools  6 Simulated responses"
+    };
+    let list = |label| {
+        ask(label).map(|v| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+    };
+    match ask(&format!(
+        "1 Input  2 Decision  3 Exact response{tools}  7 Priority  8 JSON editor"
+    ))?
+    .as_str()
+    {
+        "1" => c.messages[0].content = ask("First message")?,
+        "2" => {
+            let value = ask("Expected decision")?;
+            let allowed = list("Allowed labels, comma separated")?;
+            c.decision = Some(crate::evaluators::diagnostics::Decision { value, allowed })
+        }
+        "3" => {
+            c.equals = Some(ask("Exact response")?);
+            c.contains.clear()
+        }
+        "4" if !tools.is_empty() => c.required = list("Tools in order, comma separated")?,
+        "5" if !tools.is_empty() => c.forbidden = list("Forbidden tools, comma separated")?,
+        "6" if !tools.is_empty() => {
+            let tool = ask("Tool name")?;
+            let response = ask("Simulated response")?;
+            c.mocks.retain(|m| m["tool"] != tool);
+            c.mocks.push(json!({"tool":tool,"response":response}))
+        }
+        "7" => c.severity = ask("low, medium, high or critical")?,
+        "8" => return external(draft, path),
+        _ => return Ok(()),
+    }
+    if c.basis == "unresolved"
+        && matches!(
+            ask("Does this edit resolve the uncertain rule? [y/N]")?
+                .to_lowercase()
+                .as_str(),
+            "y" | "yes"
+        )
+    {
+        c.basis = "inferred".into();
+    }
+    next.fixture()?;
+    persist(path, &next, true)?;
+    *draft = next;
     Ok(())
 }

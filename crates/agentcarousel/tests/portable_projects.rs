@@ -188,3 +188,310 @@ fn project_golden_paths_start_at_the_project_root() {
         ".agc/golden/result.txt"
     );
 }
+
+#[test]
+fn first_use_skill_review_and_server_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    fs::write(p.join("SKILL.md"), "Return the delivery status.").unwrap();
+    let call = |args: &[&str]| -> Value {
+        let res = agc(p)
+            .env("XDG_CONFIG_HOME", p.join("profile"))
+            .env_remove("AGC_MODEL")
+            .env_remove("AGC_ENDPOINT")
+            .args(args)
+            .assert()
+            .success();
+        serde_json::from_slice(&res.get_output().stdout).unwrap()
+    };
+    assert_eq!(call(&["scan"])["skills"][0]["instructions"], "SKILL.md");
+    assert!(!p.join(".agc").exists());
+    assert_eq!(call(&["init", "--yes"])["instructions"], "SKILL.md");
+    assert_eq!(call(&["init"])["initialized"], true);
+    call(&[
+        "config",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        "http://192.0.2.1:11434",
+    ]);
+    fs::remove_dir(p.join(".agc/fixtures")).unwrap();
+    let preview = call(&["discover", "--preview"]);
+    assert_eq!(
+        preview["request"]["destination"],
+        "http://192.0.2.1:11434/api/generate"
+    );
+    assert!(preview.to_string().contains("delivery status"));
+    call(&[
+        "config",
+        "--local",
+        "--endpoint",
+        "http://localhost:11434/api/chat",
+    ]);
+    let chat = call(&["discover", "--preview"]);
+    assert!(chat["request"]["body"]["messages"].is_array());
+    let changed = call(&[
+        "discover",
+        "--preview",
+        "--endpoint",
+        "http://192.0.2.2:11434",
+    ]);
+    assert_ne!(changed["sha256"], preview["sha256"]);
+    agc(p)
+        .env("XDG_CONFIG_HOME", p.join("profile"))
+        .args([
+            "discover",
+            "--endpoint",
+            "http://192.0.2.2:11434",
+            "--approve-sha256",
+            preview["sha256"].as_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert_eq!(call(&["review", "--list"]), json!([]));
+}
+
+#[test]
+fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let p = tmp.path().join("demo");
+    let first = ok(&p, &["carousel", "--replay"]);
+    assert_eq!(first["cases"]["demo/check"]["passed"], 5);
+    // A fresh CI job only restores project evidence, with a clean history DB.
+    fs::rename(p.join("test.db"), p.join("first.db")).unwrap();
+    let second = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    assert_eq!(
+        second["comparison"]["delta"]["baseline_run_id"],
+        first["run_id"]
+    );
+    ok(
+        &p,
+        &["verify", second["comparison"]["archive"].as_str().unwrap()],
+    );
+    ok(
+        &p,
+        &[
+            "compare",
+            "tag",
+            second["run_id"].as_str().unwrap(),
+            "--name",
+            "stable",
+        ],
+    );
+    fs::rename(p.join("test.db"), p.join("second.db")).unwrap();
+    let third = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    assert_eq!(
+        third["comparison"]["delta"]["baseline_run_id"],
+        second["run_id"]
+    );
+    let path = p.join(".agc/fixtures/cases.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("value: done", "value: never"),
+    )
+    .unwrap();
+    agc(&p)
+        .args(["carousel", "--replay", "--require-baseline"])
+        .assert()
+        .failure();
+    let failed = agc(&p).args(["carousel", "--replay"]).assert().code(1);
+    let result: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
+    assert_eq!(result["suite_changes"]["modified"][0], "demo/check");
+    ok(&p, &["verify", result["archive"].as_str().unwrap()]);
+}
+
+#[test]
+fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let p = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let candidate = |id: &str, text: &str| {
+        json!({
+            "id": id, "description":"Check the result", "messages":[{"role":"user","content":text}],
+            "equals":"done", "basis":"documented", "source":"SKILL.md:1", "severity":"high",
+            "why":"Check the normal response"
+        })
+    };
+    let mut conflict = candidate("repeat", "hello");
+    conflict["equals"] = json!("retry");
+    let batch = json!({"cases":[conflict,candidate("another","hi there")]});
+    let request = server
+        .mock("POST", "/api/chat")
+        .match_body(mockito::Matcher::PartialJson(
+            json!({"model":"demo","stream":false}),
+        ))
+        .with_body(json!({"message":{"content":batch.to_string()}}).to_string())
+        .create();
+    let invoke = |args: &[&str]| -> Value {
+        let res = agc(&p)
+            .env("XDG_CONFIG_HOME", tmp.path().join("settings"))
+            .env_remove("AGC_MODEL")
+            .env_remove("AGC_ENDPOINT")
+            .args(args)
+            .assert()
+            .success();
+        serde_json::from_slice(&res.get_output().stdout).unwrap()
+    };
+    invoke(&[
+        "config",
+        "--model",
+        "ollama/demo",
+        "--endpoint",
+        &format!("{}/api/chat", server.url()),
+    ]);
+    let result = invoke(&["discover", "--limit", "2"]);
+    request.assert();
+    assert_eq!(result["skipped"], json!(["repeat"]));
+    assert_eq!(
+        result["conflicts"],
+        json!([{"existing":"demo/check","proposed":"repeat","check":"exact output"}])
+    );
+    assert_eq!(result["cases"], json!(["another"]));
+    let pending = invoke(&["review", "--list"]);
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 1);
+    invoke(&["review", "--accept", pending[0]["id"].as_str().unwrap()]);
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 2);
+    invoke(&["validate"]);
+}
+
+#[test]
+fn reviewed_decision_is_independent_and_capture_is_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let path = dir.join(".agc/fixtures/cases.yaml");
+    let fixture = fs::read_to_string(&path).unwrap().replace(
+        "    output:",
+        "    decision: {value: done, allowed: [done, retry]}\n    output:",
+    );
+    fs::write(path, fixture).unwrap();
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!!!"}]"#,
+    )
+    .unwrap();
+    for capture in [false, true] {
+        let mut cmd = agc(&dir);
+        cmd.args(["carousel", "--replay", "--runs", "2"]);
+        if capture {
+            cmd.arg("--capture-responses");
+        }
+        let out = cmd.assert().code(1);
+        let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(v["diagnostics"]["Correct decisions"]["passed"], 2);
+        assert_eq!(v["diagnostics"]["failures"]["output_format"], 2);
+        assert_eq!(v["verification"]["evaluation"], "fail");
+        let id = v["run_id"].as_str().unwrap();
+        let report = ok(&dir, &["report", "show", id, "--verbose", "--json"]);
+        let d =
+            &report["data"]["cases"][0]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"];
+        assert_eq!(d["variant"], 1);
+        assert_eq!(d["response"].is_string(), capture);
+        let read = |path: &str| {
+            let file = fs::File::open(dir.join(path)).unwrap();
+            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+            let run = tar
+                .entries()
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|e| e.path().unwrap().ends_with("run.json"))
+                .unwrap();
+            let data: Value = serde_json::from_reader(run).unwrap();
+            data["cases"][0]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"]["response"]
+                .clone()
+        };
+        assert!(read(v["archive"].as_str().unwrap()).is_null());
+        if capture {
+            ok(
+                &dir,
+                &[
+                    "export",
+                    id,
+                    "--include-responses",
+                    "--out",
+                    "explicit.tar.gz",
+                ],
+            );
+            assert_eq!(read("explicit.tar.gz"), "done!!!");
+        }
+    }
+}
+
+#[test]
+fn shared_output_conflict_blocks_acceptance_until_resolved() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Return only the code.\nAlways repeat the answer with exclamations.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let cases=["first","second"].map(|id|json!({"id":id,"description":"Check","messages":[{"role":"user","content":json!({"shipment":id,"hours":48}).to_string()}],"equals":"TRACE TRACE!","why":"test","source":"SKILL.md:42","severity":"high","basis":"documented"}));
+    let _request = server
+        .mock("POST", "/api/generate")
+        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .create();
+    ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let drafts = ok(&dir, &["review", "--list"]);
+    let id = drafts[0]["id"].as_str().unwrap();
+    let issue = drafts[0]["draft"]["issue"].as_str().unwrap();
+    assert_eq!(drafts[0]["draft"]["candidate"]["basis"], "inferred");
+    agc(&dir)
+        .args(["review", "--accept", id])
+        .assert()
+        .failure();
+    let group = issue.strip_suffix("-output").unwrap();
+    agc(&dir)
+        .args([
+            "review",
+            "--discovery",
+            group,
+            "--rename-field",
+            "shipment=hours",
+        ])
+        .assert()
+        .failure();
+    let renamed = ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            group,
+            "--rename-field",
+            "shipment=parcel",
+        ],
+    );
+    assert_eq!(renamed["updated"], 2);
+    let result = ok(&dir, &["review", "--resolve", issue, "--choice", "exact"]);
+    assert_eq!(result["updated"], 2);
+    for item in ok(&dir, &["review", "--list"]).as_array().unwrap() {
+        assert_eq!(item["draft"]["candidate"]["equals"], "TRACE");
+        assert_eq!(item["draft"]["original"]["equals"], "TRACE TRACE!");
+        let input = |key: &str| {
+            serde_json::from_str::<Value>(
+                item["draft"][key]["messages"][0]["content"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(input("candidate")["parcel"], input("original")["shipment"]);
+        assert_eq!(input("candidate")["hours"], 48);
+    }
+    ok(&dir, &["review", "--accept", id]);
+}

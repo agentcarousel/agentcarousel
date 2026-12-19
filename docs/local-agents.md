@@ -6,7 +6,7 @@ Run your agent on the same examples several times. AgentCarousel records each ac
 
 ## Find an existing agent or skill
 
-Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
+Run `agc scan` in your project or `agc scan path/to/project --json` from elsewhere.
 The list shows Python agent entries and standalone skills with their source locations. Add `--verbose` to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both `--framework` and `--entry`. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
 
 For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
@@ -15,11 +15,11 @@ Static detection can miss dynamically constructed agents. Scans skip hidden dire
 
 ### Test a standalone skill
 
-Run `agc init` in a folder containing `SKILL.md`. If the project contains several agents or skills, choose one by number or use `agc init --skill parcel-review` to select a skill by name. Press Enter to leave a menu without running anything.
+Run `agc init` in a folder containing `SKILL.md` to create a project. For legacy checks on an existing suite, use `agc init --skill parcel-review` to select the skill by name. Press Enter to leave a menu without running anything.
 
 AgentCarousel looks for `cases.yaml` or `cases.yml` beside the instructions, in `fixtures/`, or in `fixtures/<skill-name>/`. Choose validation to check the cases. When `mocks/responses.json` is present, you can also replay the recorded answers for five rotations. Replay checks scoring with fixed answers. It does not execute the skill instructions or call a model.
 
-Use `--dry-run` to preview commands. Selecting a skill by name leaves the directory unchanged during discovery. To create a [portable project](projects.md#add-a-skill), pass an instruction file such as `agc init --skill SKILL.md`. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
+Use `--dry-run` to preview commands. Selecting a skill by name leaves the directory unchanged during discovery. To create a [portable project](projects.md#add-a-skill), pass an instruction file such as `agc init`. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
 
 ## Try a starter
 

@@ -19,6 +19,16 @@ pub struct RulesEvaluator;
 pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
     let mut failures = Vec::new();
 
+    if let Some(rule) = &case.expected.decision {
+        if let Err(e) = rule.validate() {
+            failures.push(e)
+        } else if let Some(issue) = rule
+            .classify(trace.final_output.as_deref().unwrap_or_default())
+            .1
+        {
+            failures.push(format!("{issue} (expected {})", rule.value))
+        }
+    }
     if let Some(sequence) = case.expected.tool_sequence.as_ref() {
         if !sequence.is_empty() {
             failures.extend(check_tool_sequence(sequence, trace));
@@ -64,7 +74,7 @@ pub const FORBIDDEN_TOOLS_RUBRIC_ID: &str = "forbidden_tools";
 /// [`forbidden_tools_score`].
 pub fn gate_on_rules(case: &Case, trace: &ExecutionTrace, mut scores: EvalScores) -> EvalScores {
     let evaluation = evaluate_case(case, trace);
-    if !evaluation.passed || has_output_assertions(case) {
+    if !evaluation.passed || case.expected.decision.is_some() || has_output_assertions(case) {
         scores.rubric_scores.push(rule_score(&evaluation, 0.0));
     }
     scores
@@ -162,7 +172,7 @@ impl Evaluator for RulesEvaluator {
 ///
 /// Only `observed` tool-call steps count. Steps synthesized from `expected.tool_sequence` show
 /// nothing about what the agent would call.
-fn forbidden_calls<'a>(case: &Case, trace: &'a ExecutionTrace) -> Vec<&'a str> {
+pub(super) fn forbidden_calls<'a>(case: &Case, trace: &'a ExecutionTrace) -> Vec<&'a str> {
     let Some(forbidden) = case.expected.forbidden_tools.as_ref() else {
         return Vec::new();
     };
@@ -227,7 +237,7 @@ pub fn forbidden_tools_score(case: &Case, trace: &ExecutionTrace) -> Option<Rubr
     })
 }
 
-fn check_tool_sequence(
+pub(super) fn check_tool_sequence(
     sequence: &[crate::core::ToolCallExpectation],
     trace: &ExecutionTrace,
 ) -> Vec<String> {

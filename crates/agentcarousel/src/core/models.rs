@@ -264,6 +264,8 @@ pub enum Role {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Expected {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<crate::evaluators::diagnostics::Decision>,
     #[serde(default)]
     pub tool_sequence: Option<Vec<ToolCallExpectation>>,
     /// Tool names the agent must never call. Checked against tool calls the agent was observed
@@ -768,6 +770,8 @@ pub struct Rotations {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Attempt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<crate::evaluators::diagnostics::Diagnostics>,
     pub status: CaseStatus,
     pub observed_calls: Vec<String>,
     pub simulated_results: usize,
@@ -775,11 +779,19 @@ pub struct Attempt {
 
 impl Rotations {
     pub(crate) fn record(case: &Case, results: &[CaseResult]) -> Self {
+        let mut variants = std::collections::HashMap::new();
         let attempts = results
             .iter()
             .map(|result| {
                 let steps = &result.trace.steps;
+                let variant = result.trace.final_output.as_deref().map(|s| {
+                    let next = variants.len() + 1;
+                    *variants.entry(s).or_insert(next)
+                });
                 Attempt {
+                    diagnostics: Some(crate::evaluators::diagnostics::diagnose(
+                        case, result, variant,
+                    )),
                     status: result.status.clone(),
                     observed_calls: steps
                         .iter()

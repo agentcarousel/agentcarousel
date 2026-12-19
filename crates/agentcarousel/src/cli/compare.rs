@@ -100,7 +100,14 @@ pub fn run_compare(args: CompareArgs, globals: &GlobalOptions) -> i32 {
 fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
     {
         // Local SQLite tag
-        match tag_run(name, run_id) {
+        match tag_run(name, run_id)
+            .map_err(|err| err.to_string())
+            .and_then(|_| {
+                if name == "stable" {
+                    super::workflow::pin_stable(run_id)?;
+                }
+                Ok(())
+            }) {
             Ok(()) => {
                 if globals.json {
                     JsonOutput::ok(
@@ -293,7 +300,7 @@ fn resolve_baseline(
     }
 }
 
-fn build_compare_result(
+pub(super) fn build_compare_result(
     baseline: &crate::core::Run,
     current: &crate::core::Run,
     threshold: f32,

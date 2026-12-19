@@ -260,6 +260,17 @@ pub fn run(args: TrustArgs) -> Result<(), String> {
     temp.write_all(plan.local.as_bytes())
         .map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;
-    eprintln!("Authorized. Run agc eval --target local --runs 5");
+    eprintln!("Authorized. Run agc carousel");
     Ok(())
+}
+
+pub(crate) fn ensure_approved(interactive: bool) -> Result<(), String> {
+    if !approved(&resolve()?) && interactive {
+        run(TrustArgs {
+            target: "local".into(),
+            show: false,
+            revoke: false,
+        })?;
+    }
+    authorize().map(|_| ())
 }

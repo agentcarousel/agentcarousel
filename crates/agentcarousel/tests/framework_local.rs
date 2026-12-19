@@ -246,7 +246,7 @@ fn parcel_desk_discovery_keeps_the_skill_separate_from_the_graph() {
         ok(p, &["init", "--agent", "graph", "--dry-run"])["entry"],
         "agent.agent:graph"
     );
-    let direct = ok(&skill, &["init"]);
+    let direct = ok(&skill, &["init", "--skill", "parcel-review"]);
     assert_eq!(direct["skill"]["instructions"], "SKILL.md");
     assert_eq!(
         direct["skill"]["prompt"],
@@ -275,4 +275,26 @@ fn standalone_skills_are_scoped_and_missing_metadata_is_reported() {
     reject(p, &["init", "--skill", "missing"], "No standalone skill");
     fs::remove_file(p.join("one/SKILL.md")).unwrap();
     reject(&p.join("one"), &["init", "--dry-run"], "fixtures/cases.yml");
+}
+
+#[test]
+fn scan_reports_hyphenated_project_without_importing_it_from_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("agents/parcel-desk");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("agent.py"),
+        "from langgraph.graph import StateGraph\ngraph = builder.compile()\n",
+    )
+    .unwrap();
+    let scan = ok(root, &["scan"]);
+    assert_eq!(scan["candidates"][0]["directory"], "agents/parcel-desk");
+    assert_eq!(scan["candidates"][0]["entry"], "agent:graph");
+    reject(root, &["init", "--yes"], "agc scan");
+    assert!(!root.join(".agc").exists());
+    assert_eq!(
+        ok(root, &["init", "agents/parcel-desk", "--dry-run"])["entry"],
+        "agent:graph"
+    );
 }

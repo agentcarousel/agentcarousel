@@ -1,6 +1,6 @@
 use crate::core::hex_util::hex_lower;
 use crate::core::{CaseStatus, Role, Run};
-use crate::reporters::{fetch_run, list_runs};
+use crate::reporters::{fetch_with_capture, list_runs};
 use chrono::Utc;
 use clap::Parser;
 use flate2::write::GzEncoder;
@@ -25,6 +25,9 @@ use super::GlobalOptions;
 /// agc export packages one or more run records (including results, traces, and cryptographic fingerprints) into a .tar.gz archive with a SHA-256 MANIFEST.json. Pass --sign-key to also sign the manifest with minisign so recipients can check it with `agc verify --minisign-pubkey`.
 #[derive(Debug, Parser)]
 pub struct ExportArgs {
+    /// Include locally captured replies. Review sensitive data before sharing.
+    #[arg(long,conflicts_with_all=["baseline","evidence_dir","evidence"])]
+    include_responses: bool,
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,
     /// Combine the .tar.gz run archives directly inside this directory.
@@ -84,6 +87,7 @@ pub(crate) struct ExportOptions<'a> {
     pub import_ap: Option<&'a str>,
     /// Disclose system prompts verbatim instead of their digests (spec INV-7).
     pub include_prompt: bool,
+    pub include_responses: bool,
     /// Reviewer mappings to validate against the run and package.
     pub reviewer_mappings: Option<&'a Path>,
     /// Supplementary files to copy under `attachments/` and list in MANIFEST.json.
@@ -100,7 +104,11 @@ const EXPORT_LAST_MAX: usize = 50;
 
 pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
     let json = globals.json;
+    if args.include_responses {
+        eprintln!("Including any captured replies. Check for sensitive data before sharing.")
+    }
     let opts = ExportOptions {
+        include_responses: args.include_responses,
         sign: args.sign_key.as_deref().map(|secret_key| SignOptions {
             secret_key,
             minisign_bin: args.minisign_bin.as_str(),
@@ -306,6 +314,7 @@ fn export_history(args: &ExportArgs, opts: &ExportOptions<'_>) -> Result<PathBuf
     }
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let member = ExportOptions {
+        include_responses: opts.include_responses,
         include_prompt: opts.include_prompt,
         import_ap: opts.import_ap,
         ..Default::default()
@@ -380,7 +389,7 @@ pub(crate) fn export_run_artifact_with(
 ) -> Result<PathBuf, String> {
     // Check attachments before any work, so a bad path fails fast and writes nothing.
     let attachments = attachment_names(opts.attachments)?;
-    let run = fetch_run(run_id).map_err(|err| err.to_string())?;
+    let run = fetch_with_capture(run_id, opts.include_responses).map_err(|err| err.to_string())?;
     let run = if opts.include_prompt {
         run
     } else {

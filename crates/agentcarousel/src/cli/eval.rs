@@ -28,6 +28,10 @@ use super::GlobalOptions;
     after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
 )]
 pub struct EvalArgs {
+    #[arg(long, hide = true)]
+    capture_responses: bool,
+    #[arg(long, hide = true)]
+    progress_events: bool,
     /// Run the trusted local agent live against reviewed .agc/fixtures.
     #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
     pub(super) target: Option<String>,
@@ -179,6 +183,10 @@ pub fn run_eval_command(
     config: &ResolvedConfig,
     globals: &GlobalOptions,
 ) -> i32 {
+    crate::evaluators::diagnostics::CAPTURE
+        .store(args.capture_responses, std::sync::atomic::Ordering::Relaxed);
+    crate::evaluators::diagnostics::PROGRESS
+        .store(args.progress_events, std::sync::atomic::Ordering::Relaxed);
     if globals.verbose >= 2 {
         std::env::set_var("AGENTCAROUSEL_DEBUG_JUDGE", "1");
     }

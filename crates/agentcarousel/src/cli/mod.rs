@@ -21,6 +21,7 @@ mod local_config;
 mod metrics;
 mod minisign;
 mod output;
+mod profile;
 mod project;
 mod promote;
 mod report;
@@ -33,6 +34,8 @@ mod test;
 mod update;
 mod validate;
 mod verify;
+pub(crate) mod view;
+mod workflow;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -98,12 +101,18 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Choose your model and server
+    Config(profile::Args),
     /// Set up tests for a skill or agent without changing application files
     Init(framework::InitArgs),
     /// Propose behavioral tests using a selected model
     Discover(framework::discover::DiscoverArgs),
     /// Review proposed tests and accept them into the suite
     Review(framework::review::ReviewArgs),
+    /// Repeat reviewed tests, compare results and verify evidence
+    Carousel(workflow::Args),
+    /// List skills and agents without changing files
+    Scan(framework::ScanArgs),
     /// Inspect, authorize or revoke local application execution
     Trust(framework::trust::TrustArgs),
     /// Check suite files without running any tests
@@ -174,10 +183,17 @@ pub fn run() -> i32 {
     };
 
     let json_mode = cli.json || !stdout_is_tty;
+    if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(false);
+    }
     crate::core::tls::set_allow_classical(cli.allow_classical_tls);
 
     if let Err(e) = project::prepare(&mut cli.command) {
-        return framework::finish(Err(e), cli.json);
+        return framework::finish(Err(e), json_mode);
+    }
+    if let Command::Config(a) = cli.command {
+        return framework::finish(profile::configure(a, json_mode), json_mode);
     }
     let config_path: Option<&std::path::Path> = match &cli.command {
         Command::Validate(a) => a.config.as_deref(),
@@ -243,12 +259,20 @@ pub fn run() -> i32 {
         .as_deref()
         .map(config::expand_tilde);
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
+        Command::Config(_) => unreachable!(),
+        Command::Scan(a) => framework::finish(
+            framework::inventory(a, json_mode, globals.verbose > 0),
+            json_mode,
+        ),
+        Command::Carousel(a) => workflow::run(a, &globals, config.report.regression_threshold),
         Command::Init(a) => framework::finish(
             framework::init(a, json_mode, globals.verbose > 0),
             json_mode,
         ),
-        Command::Discover(a) => framework::finish(framework::discover::run(a), json_mode),
-        Command::Review(a) => framework::finish(framework::review::run(a), json_mode),
+        Command::Discover(a) => {
+            framework::finish(framework::discover::run(a, json_mode), json_mode)
+        }
+        Command::Review(a) => framework::finish(framework::review::run(a, json_mode), json_mode),
         Command::Trust(a) => framework::finish(framework::trust::run(a), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),
         Command::Test(args) => test::run_test(args, &config, &globals),
@@ -276,7 +300,7 @@ fn print_compact_help() {
 }
 
 fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
-    if no_color {
+    if no_color || std::env::var_os("NO_COLOR").is_some() {
         console::set_colors_enabled(false);
         return;
     }

@@ -1,5 +1,5 @@
 use crate::core::Run;
-use crate::reporters::{fetch_run, list_runs, print_json, print_terminal, RunListing};
+use crate::reporters::{fetch_with_capture, list_runs, print_json, print_terminal, RunListing};
 use clap::{Parser, Subcommand};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ fn report_list(limit: usize, json: bool) -> i32 {
 }
 
 /// Load a run from the history database, or from `run.json` (file path or parent directory).
-fn load_run_for_show(run_ref: &str) -> Result<Run, String> {
+fn load_run_for_show(run_ref: &str, verbose: bool) -> Result<Run, String> {
     let path = Path::new(run_ref);
     if path.exists() {
         let json_path = if path.is_dir() {
@@ -94,13 +94,16 @@ fn load_run_for_show(run_ref: &str) -> Result<Run, String> {
         let raw = fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
         serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", json_path.display()))
     } else {
-        fetch_run(run_ref).map_err(|e| e.to_string())
+        fetch_with_capture(run_ref, verbose).map_err(|e| e.to_string())
     }
 }
 
 fn report_show(run_id: &str, json: bool, envelope: bool, verbose: bool) -> i32 {
-    match load_run_for_show(run_id) {
-        Ok(run) => {
+    match load_run_for_show(run_id, verbose) {
+        Ok(mut run) => {
+            if !verbose {
+                crate::reporters::omit_responses(&mut run)
+            }
             if envelope {
                 let value = serde_json::to_value(&run).unwrap_or(serde_json::Value::Null);
                 JsonOutput::ok("report show", value).print();

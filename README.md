@@ -1,35 +1,47 @@
 # AgentCarousel
 
-Carouseling
-`kar-uh-sel-ing`  *verb*
+AgentCarousel helps you find realistic tests for an AI skill or agent, run each test several times and see whether a change made its behavior worse. Each run produces evidence you can verify offline.
 
-**Continuous AI Agent Testing**
+```sh
+agc init       # Set up this project
+agc discover   # Ask a model to suggest scenarios
+agc review     # Decide which expectations to keep
+agc carousel   # Repeat the tests, compare results and verify the evidence
+```
 
-AgentCarousel (`agc`) is a CLI that carousels an agent with the same tasks several times.
-Change a prompt, model or tool and observe the agent's behavior, compare the results to see which decisions improved or regressed from one attempt to the next.
+Change a prompt, model or tool and run **`agc carousel`** again. Keep the reviewed tests fixed so the comparison answers the same questions.
 
-<table>
-  <tr>
-    <th width="50%" align="center">Skill</th>
-    <th width="50%" align="center">Agent (Langgraph)</th>
-  </tr>
-  <tr>
-    <td><img width="100%" src="docs/assets/skill-ollama.gif" alt="Initialize SKILL.md, write a fixture for a polite rewrite that keeps Friday’s deadline, then run three live evaluations with Qwen 2.5 7B on Ollama as generator and judge."></td>
-    <td><img width="100%" src="docs/assets/agent-ollama.gif" alt="Initialize the LangGraph calendar agent, write a fixture for tentative dinner plans, then run three live evaluations with Qwen 2.5 7B on Ollama judging whether the agent asks before booking."></td>
-  </tr>
-</table>
+## A correct decision can still break your application
 
-## Quick Start
+Your application expects `TRACE`. A new instruction makes the model return `TRACE!!!`. The routing decision is correct, but a parser that requires an exact match rejects the reply.
 
-For a guided test with saved answers, use python and `agc`. No model or API key is required.
+[Try the five parcel cases offline or with a live model](examples/conflicting-instructions/README.md). In the two-rotation replay below, 8 of 10 decisions are correct and only 2 replies match exactly. The second recording shows how to inspect the failures and verify the evidence.
+
+| Compare recorded answers | Investigate and verify |
+| --- | --- |
+| ![Replaying five parcel cases before and after changing the recorded answers](docs/assets/parcel-conflict.gif) | ![Inspecting the failed run and verifying both archives](docs/assets/parcel-investigation.gif) |
+
+## See the workflow
+
+These recordings use the [parcel examples](docs/getting-started.md#try-a-skill-and-an-agent). Each skips one proposal during review and loads the checked-in tests for two rotations. The skill passes 9 of 12 attempts. It fails both attempts on the duplicate ticket and gives inconsistent answers when data is missing. The rules agent passes all 16 attempts and saves a baseline.
+
+| Skill with local Ollama | LangGraph agent with simulated tools |
+| --- | --- |
+| ![Parcel Review passes nine of twelve attempts](docs/assets/parcel-review-workflow.gif) | ![Parcel Desk runs eight cases and saves a baseline](docs/assets/parcel-desk-workflow.gif) |
+
+## Installation
+
+The four-command workflow requires a build with `agc carousel`. If your installed version lacks that command (including v0.16.0), build this checkout with Rust 1.95 or later.
 
 ```sh
 git clone --depth 1 https://github.com/agentcarousel/agentcarousel.git
 cd agentcarousel
-python scripts/getting-started.py
+cargo install --locked --path crates/agentcarousel
+agc carousel --help
 ```
 
-## Installation
+<details>
+<summary>Other ways to install a released version</summary>
 
 ### Installer
 ```sh
@@ -51,6 +63,42 @@ brew install agentcarousel/agentcarousel/agentcarousel
 
 Download binaries from [Releases](https://github.com/agentcarousel/agentcarousel/releases)
 
+</details>
+
+## Quick start
+
+### Choose a model once
+
+```sh
+agc config
+agc config --test  # Check an Ollama connection
+```
+
+Choose Ollama and an installed model. For a server on another machine, enter its URL, for example `http://ollama.lan:11434`. Check where your data will go with `agc config --show`. [Configure models and endpoints](docs/reference.md#agc-config).
+
+### Test a skill
+
+From the directory containing `SKILL.md`, run the four commands above. For a single prompt, start with `agc init prompt.md`. Review what the model will see with `agc discover --preview`. Start small with `agc discover --limit 2`.
+
+For example, a parcel support skill should wait at 47 hours overdue and open a trace at 48. Check both cases in review. Accept an expectation only when it matches the policy. You can also [write tests yourself](docs/fixture-format.md) in `.agc/fixtures/`.
+
+### Test an agent
+
+Run the same commands from your application directory. Install its dependencies in a Python 3.12 `.venv`. AGC recognizes supported LangGraph, Google ADK and OpenAI Agents SDK entries. Use `agc scan` to list projects in a larger repository.
+
+Check tool calls and simulated results in review. Before the first run, inspect the proposed execution details. Approval lets application code run as you. Only intercepted tools receive simulated results. Your application still chooses its own model.
+
+### Read the result
+
+Five rotations give every case five attempts. A case can consistently give the wrong answer or vary between attempts. Inspect the individual outcomes with `agc report show <run-id> --verbose`. The first complete passing run establishes a baseline. Future runs compare against it and save a verified archive under `.agc/evidence/`.
+
+[Try both parcel examples](docs/getting-started.md) · [Run in CI](docs/continuous-testing.md) · [Verify evidence](docs/carousel.md)
+
+### Try it in two minutes
+
+For a guided exercise with saved responses, run `python3 scripts/getting-started.py` from this checkout. No model or API key is needed. Replay checks scoring against fixed responses. Use live generation to measure model behavior.
+
+
 ## CLI commands
 
 Use `agc --help` to list commands and `agc eval --help` to see every option for a command.
@@ -58,9 +106,12 @@ Replace values in angle brackets with your own. Find run IDs with `agc report li
 
 | Command | What it does | Useful flags and examples |
 | --- | --- | --- |
-| `agc init` | Set up tests for a skill or agent. | `--list` to see agents, `--framework langgraph --dry-run` to preview setup |
+| `agc config` | Choose your model and server. | `--show`, `--test`, `--local`, `--model`, `--endpoint` |
+| `agc scan` | List skills and agent entries. | `agc scan ./examples` |
+| `agc carousel` | Repeat tests, compare runs and verify evidence. | `--runs 5`, `--replay`, `--baseline stable` |
+| `agc init` | Initialize a skill, prompt or agent. | `agc init prompt.md`, `--framework langgraph --dry-run` to preview setup |
 | `agc doctor` | Check your environment, configuration and suite. | `--json` for scripts |
-| `agc discover` | Ask a model to propose tests. | `--model ollama/qwen2.5:7b`, `--preview` |
+| `agc discover` | Ask a model to propose test cases. | `--limit 3`, `--preview`, `--endpoint <url>` |
 | `agc review` | Decide which proposed tests to keep. | `--list`, `--accept <id>`, `--reject <id>` |
 | `agc validate` | Check suite files without running tests. | `--strict` to fail on warnings |
 | `agc test` | Run tests offline with recorded responses. | `--filter <pattern>`, `--filter-tags <tag>` |

@@ -69,3 +69,7 @@ Start with `report.html`. Use `evidence/carousel.json` for overall and per-group
 The index also contains scope, limitations, run identifiers, digests and review history. Find the originals in `evidence/runs/`. The run-set ID stays the same when only reviews change. Use the SHA-256 of `MANIFEST.json` to distinguish revisions.
 
 Offline verification checks every member and regenerates the index and derived results. Require `data.conformance` to be `conformant` and inspect `data.carousel` in JSON output. The outer public key checks only the carousel manifest. Verify individual runs separately with their own keys. A matching minisign signature gives `valid_untrusted` and `integrity_only`. Verification cannot establish who performed a review, whether a judgment was correct or whether the supplied plan was complete.
+
+## Automatic archives
+
+Run `agc carousel` in the initialized project to evaluate the reviewed cases and verify the resulting archive. Each completed run has a `.agc/evidence/<run-id>/run.tar.gz`. A compatible baseline also produces `comparison.tar.gz` with an offline report. Verify either with `agc verify PATH`. Automatic archives are unsigned. Integrity checks alone do not establish the author's identity. Use the explicit signing procedure above when distributing evidence. Inspect contents for sensitive information first.

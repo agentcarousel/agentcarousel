@@ -127,6 +127,21 @@ pub fn scrub_case_results(results: &mut [CaseResult]) {
     for result in results {
         tracer.scrub_trace(&mut result.trace);
         if let Some(r) = &mut result.metrics.rotations_v1 {
+            for d in r.attempts.iter_mut().filter_map(|a| a.diagnostics.as_mut()) {
+                for text in [
+                    &mut d.response,
+                    &mut d.decision,
+                    &mut d.expected_decision,
+                    &mut d.expected_output,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let (clean, changed) = scrubber.scrub_string(text);
+                    *text = clean;
+                    result.trace.redacted |= changed;
+                }
+            }
             for name in r
                 .required
                 .iter_mut()

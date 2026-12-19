@@ -773,6 +773,7 @@ mod tests {
                 env_overrides: None,
             },
             expected: Expected {
+                decision: None,
                 tool_sequence: None,
                 forbidden_tools: None,
                 output: None,
@@ -982,6 +983,7 @@ mod tests {
                 env_overrides: None,
             },
             expected: Expected {
+                decision: None,
                 tool_sequence: None,
                 forbidden_tools: None,
                 output: None,

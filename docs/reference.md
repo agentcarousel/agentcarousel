@@ -1,12 +1,12 @@
 # CLI Reference
 
-`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#try-it-in-two-minutes).
+`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#quick-start).
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 
 ## Project directories
 
-Run `agc init --skill SKILL.md` to prepare tests for a skill. Substitute `prompt.md` if that file holds the instructions. Use `--dir` to select a project or `--dry-run` to preview the files.
+Run `agc init` to prepare tests for a skill. Use `agc init prompt.md` if that file holds the instructions. Use `--dir` to select a project or `--dry-run` to preview the files.
 
 The commands `agc eval`, `agc test`, `agc validate` and `agc promote` accept a [project directory](projects.md) in place of fixture paths. With no paths, they look for the nearest project. For example, run `agc eval skills/parcel-review` from this checkout or `agc eval` from the skill directory.
 
@@ -53,13 +53,46 @@ agc eval --target local --runs 5
 
 ---
 
-## agc init
+## agc config
 
-Find agents and skills, inspect the proposed setup, or create a [project](projects.md). Scanning reads local files without importing your application. Run these from the application directory.
+Use `agc config` to choose a provider. Ollama supports local and remote servers. OpenAI uses its fixed provider URL and `OPENAI_API_KEY`. Live hosted requests can incur charges.
 
 ```sh
-agc init --list
-agc init --list --verbose --json
+agc config --model ollama/qwen2.5:7b --endpoint http://ollama.lan:11434
+agc config --show
+agc config --test
+agc config --local --model ollama/gemma4:e2b
+```
+
+Settings live in `$XDG_CONFIG_HOME/agentcarousel/config.toml` or `~/.config/agentcarousel/config.toml`. Use `--local` for `agentcarousel.local.toml` in the current project. Keep this file out of Git. The connection test checks the discovery model on Ollama. HTTP sends inputs in clear text. Use trusted endpoints and review the destination first.
+
+For discovery and live skill carousels, command flags override `AGC_MODEL` and `AGC_ENDPOINT`, then local project settings, `agentcarousel.toml`, user settings and provider defaults. Within one file, `[discovery]` or `[generator]` settings override `[model]`. Supply a server root, `/api/chat` or `/api/generate`. A framework application controls its own runtime. Configuring a model never enables judging by itself.
+
+```toml
+[model]
+provider = "ollama"
+name = "qwen2.5:7b"
+endpoint = "http://127.0.0.1:11434"
+
+[carousel]
+runs = 5
+```
+
+## agc scan
+
+`agc scan [DIRECTORY]` lists agents and skills without executing them. Add `--verbose` or `--json`. The earlier `agc init --list` interface remains available.
+
+## agc carousel
+
+Run the accepted suite five times per case. Use `--runs N` to change the count. Skills use live generation unless you supply `--replay`. Use `--model` and `--endpoint` for one live skill run. Agent projects use the local target and require authorization. Use `--baseline ID_OR_TAG` to select a previous carousel or `--require-baseline` to require a compatible comparison in CI. See [continuous testing](continuous-testing.md).
+
+## agc init
+
+Use `agc init [DIRECTORY_OR_FILE]` to create a [project](projects.md). Scanning reads local files without importing your application. Run these from the application directory.
+
+```sh
+agc scan
+agc scan --verbose --json
 agc init --framework langgraph --entry agent:graph --dry-run
 ```
 
@@ -77,7 +110,7 @@ agc init --framework langgraph --entry agent:graph --dry-run
 
 ## agc discover
 
-Ask a model to propose tests for a configured agent. Run from the project root. Proposals stay inactive in `.agc/drafts/` until [review](#agc-review).
+Ask a model to propose tests for an initialized agent, skill or prompt. Run from the project root. Proposals stay inactive in `.agc/drafts/` until [review](#agc-review).
 
 ```sh
 agc discover --model ollama/qwen2.5:7b --limit 4 --preview
@@ -87,14 +120,17 @@ agc discover --model ollama/qwen2.5:7b --limit 4
 | Option | What it does |
 |---|---|
 | `--agent NAME` | Select an agent from `.agc/project.toml`. A single agent is selected automatically. |
-| `--model MODEL` | Choose local `ollama/<model>` or hosted `openai/<model>` for test generation. The application chooses its own model. |
-| `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
+| `--endpoint URL` | Override the Ollama endpoint for this request. |
+| `--model MODEL` | Choose `ollama/<model>` or hosted `openai/<model>` for test generation. The application chooses its own model. |
+| `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the selected instructions or Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
 | `--exclude PATH` | Skip a project-relative file or directory. Repeat as needed. |
-| `--limit N` | Request up to N tests, from 1 to 50. Defaults to 20. |
+| `--limit N` | Request up to N tests, from 1 to 50. Defaults to 3. |
 | `--preview` | Print the exact request, destination and SHA-256 digest without contacting the model. |
-| `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive OpenAI discovery. |
+| `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive discovery outside loopback, including LAN servers. |
 
 Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Preview again if you change the request.
+
+Discovery lists proposed requirements, assumptions and concerns when the model supplies them. Check source references against the actual instructions. A matching line number alone cannot establish the meaning of a rule. Identical inputs with different exact answers, decisions or contradictory tool permissions are flagged. Existing fixtures stay unchanged.
 
 ## agc review
 
@@ -102,9 +138,36 @@ Run `agc review` to inspect proposed messages, assertions and simulated tool res
 
 | Option | What it does |
 |---|---|
+| `--discovery ID --rename-field OLD=NEW` | Rename a top-level field in pending JSON user messages from this discovery. Existing destination keys block the change. |
+| `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
+| `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
 | `--list` | Print pending proposals as JSON without making decisions. |
 | `--accept ID` | Accept a proposal by its review ID. Repeat for multiple proposals. |
 | `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
+
+Review compares the proposed JSON field types with single-line JSON examples in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
+
+### Check decisions separately
+
+A reviewed case can require both a decision and a precise reply.
+
+```yaml
+expected:
+  decision:
+    value: TRACE
+    allowed: [TRACE, REVIEW, VERIFY, EXISTING]
+  output:
+    - kind: equals
+      value: TRACE
+```
+
+The decision check recognizes complete, case-sensitive labels. Whitespace and `!,.;:?` can separate repetitions. `TRACE!!!` passes the decision and fails the exact match. `TRACE or REVIEW` is ambiguous. `Do not TRACE` is unrecognized. Every mandatory check must pass, including tool restrictions.
+
+### Inspect and share replies
+
+The default history keeps a representative reply for each case, per-attempt checks and variation identifiers. Variant numbers are local to one case in one run. Compare distinct counts across runs. Older runs may lack diagnostics.
+
+Use `agc carousel --capture-responses` to retain extra replies in local history. Inspect them with `agc report show RUN_ID --verbose`. Scrubbing may miss sensitive text. Ordinary run exports omit these extra replies. Use `agc export RUN_ID --include-responses --out reviewed.tar.gz` only after reviewing what you plan to share. Combining existing archives preserves their contents.
 
 ## agc trust
 
@@ -189,7 +252,7 @@ Exits `0` when the test gate passes, `1` when it fails, and `3` when a discovere
 
 ## agc eval
 
-Use `agc eval --target local --runs 5` for an approved agent. The target uses rules, `.agc/fixtures/` and `.agc/mocks/`. Omit generation, judge, transport and mock directory overrides. Cases with environment overrides, process commands or golden references are ineligible. With no paths, agc uses the nearest project or falls back to `fixtures/`. Without a named target, eval attempts a public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
+Use `agc eval --target local --runs 5` for an approved agent. The target uses rules, `.agc/fixtures/` and `.agc/mocks/`. Omit generation, judge, transport and mock directory overrides. Cases with environment overrides, process commands or golden references are ineligible. With no paths, agc uses the nearest project or falls back to `fixtures/`. Live generation without a named target and enabled judges can trigger public pricing lookups. A selected hosted judge can make scoring requests regardless of generation mode.
 
 ```bash
 agc eval [paths] [flags]
@@ -502,6 +565,7 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | `--sign-key` | minisign secret key; writes `MANIFEST.json.minisig` |
 | `--import-ap` | OSCAL Assessment Plan href for `assessment-results.oscal.json` |
 | `--minisign-bin` | minisign binary (default: `minisign`) |
+| `--include-responses` | Include additional locally captured replies in a run export. |
 | `--include-prompt` | Keep system prompts verbatim and add `prompt.md` (if unchanged since the run) |
 | `--reviewer-mappings <json>` | Reviewer verdicts on framework controls for this run; adds `reviewer-mappings.json` and `reviewer-mappings.md` |
 | `--attach <file>` | Supplementary file to carry under `attachments/`, hashed in `MANIFEST.json` (repeatable; not with `--last` or `--baseline`) |

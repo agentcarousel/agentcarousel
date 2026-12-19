@@ -1,0 +1,37 @@
+[
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "parcel-review/recent-delay"
+    },
+    "response": "WAIT 2"
+  },
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "parcel-review/trace-at-cutoff"
+    },
+    "response": "TRACE!!!"
+  },
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "parcel-review/disputed"
+    },
+    "response": "REVIEW!"
+  },
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "parcel-review/duplicate"
+    },
+    "response": "EXISTING EXISTING!"
+  },
+  {
+    "tool": "agent_response",
+    "args_match": {
+      "case_id": "parcel-review/missing-data"
+    },
+    "response": "VERIFY"
+  }
+]

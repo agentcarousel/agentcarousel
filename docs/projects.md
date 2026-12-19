@@ -7,11 +7,19 @@ A project is a directory with an `.agc/project.toml` file. Keep the application 
 From your skill directory, choose the file containing the instructions. If `SKILL.md` links to a separate prompt, select that prompt instead. AGC reads the selected text verbatim.
 
 ```sh
-agc init --skill SKILL.md --dry-run
-agc init --skill SKILL.md
+agc init --dry-run
+agc init
 ```
 
-This creates a version 1 project with `instructions = "SKILL.md"`. Add [cases](fixture-format.md) under `.agc/fixtures/` and recorded responses under `.agc/mocks/`. See [Parcel Review](../skills/parcel-review/) for a complete example. Keep golden references in `.agc/golden/` and use project-relative paths in the fixture. Put any scope profile in `.agc/scope.yaml`.
+For a standalone skill this creates a version 1 project with `instructions = "SKILL.md"`. Confirm a linked prompt if prompted. With a model selected through `agc config`, continue with the following commands.
+
+```sh
+agc discover
+agc review
+agc carousel
+```
+
+After a change, repeat `agc carousel` to compare the same tests. To work from recordings instead, add [cases](fixture-format.md) under `.agc/fixtures/` and recorded responses under `.agc/mocks/`. See [Parcel Review](../skills/parcel-review/) for a complete example. Keep golden references in `.agc/golden/` and use project-relative paths in the fixture. Put any scope profile in `.agc/scope.yaml`.
 
 ```sh
 agc validate
@@ -22,7 +30,7 @@ Replay uses recorded responses. In live mode, an inline system message takes pre
 
 ## Find an existing skill
 
-Run `agc init --list` to see detected skills and agents. Selecting a skill **by name** with `agc init --skill NAME` offers [checks for existing cases](local-agents.md#test-a-standalone-skill). Selecting an **instruction file** with `agc init --skill SKILL.md` sets up the project described above.
+Run `agc scan` to see detected skills and agents. Selecting a skill **by name** with `agc init --skill NAME` offers [checks for existing cases](local-agents.md#test-a-standalone-skill). Selecting an **instruction file** with `agc init` sets up the project described above.
 
 ## Choose a project
 
