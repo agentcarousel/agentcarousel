@@ -51,6 +51,57 @@ def terminal(project, args, answers="", width=96, **settings):
         os.close(master)
 
 
+def reading(project):
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    from threading import Thread
+    calls = []
+
+    class Model(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(body)
+            result = dict(purpose="Route parcels", information=[], restrictions=[], output=[],
+                          requirements=[], questions=[], conflicts=[], assumptions=[], limitations=[])
+            if body["system"].startswith("Designer/v1"):
+                result = {"cases": []}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"response": json.dumps(result)}).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Model) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        args = ["discover", "--model", "ollama/demo", "--endpoint",
+                f"http://127.0.0.1:{server.server_port}"]
+        code, screen = terminal(project, args + ["--no-color"], "v\ns\n", width=44)
+        assert code == 0 and "Understanding your agent" in screen and len(calls) == 1, screen
+        register = re.search(r"--resume (\w+)", screen).group(1)
+        resume = ["discover", "--resume", register, "--json"]
+        code, result = terminal(project, resume + ["--quiet"])
+        assert code == 0 and json.loads(result)["stage"] == "designer", result
+        assert len(calls) == 2 and "Designer/v1" in calls[-1]["system"]
+        # A DNS spelling outside the loopback allowlist exercises remote approval on a stub.
+        args[-1] = f"http://localhost.:{server.server_port}"
+        code, preview = terminal(project, args + ["--preview", "--json"])
+        digest = json.loads(preview)["sha256"]
+        code, result = terminal(project, args + ["--approve-sha256", digest, "--json"])
+        assert code == 0 and "--preview" in json.loads(result)["next"] and len(calls) == 3, result
+        resume[2] = json.loads(result)["discovery"]
+        code, preview = terminal(project, resume + ["--preview"])
+        design = json.loads(preview)["sha256"]
+        assert design != digest
+        code, result = terminal(project, resume + ["--approve-sha256", digest])
+        assert code and len(calls) == 3, result
+        code, result = terminal(project, resume + ["--approve-sha256", design])
+        assert code == 0 and len(calls) == 4, result
+        source = project / "prompt.md"
+        original = source.read_bytes()
+        source.write_bytes(original + b"\nUpdated policy")
+        code, result = terminal(project, resume + ["--preview"])
+        assert code and "Stale register" in result, result
+        source.write_bytes(original)
+        server.shutdown()
+
+
 def check(root):
     project = root / "parcel-review"
     shutil.copytree(EXAMPLE / "original", project)
@@ -67,6 +118,7 @@ def check(root):
     assert code != 0 and screen.count("Send source excerpts?") == 2, screen
     assert "Source  prompt.md" in screen and "without encryption" in screen, screen
     assert screen.index("Send source excerpts?") < screen.index('"sha256"'), screen
+    reading(project)
     group = project / ".agc/drafts/trial"
     group.mkdir(parents=True)
     draft = {

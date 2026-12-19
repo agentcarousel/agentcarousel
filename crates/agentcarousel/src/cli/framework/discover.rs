@@ -478,10 +478,8 @@ pub fn run(mut args: DiscoverArgs, json_mode: bool, quiet: bool) -> Result<(), S
                 "equals":{"type":"string"},"contains":{"type":"array","items":{"type":"string"}},"required":{"type":"array","items":{"type":"string"}},"forbidden":{"type":"array","items":{"type":"string"}},"mocks":{"type":"array","items":{"type":"object","additionalProperties":true}},
                 "why":{"type":"string"},"source":{"type":"string"},"basis":{"enum":["documented","inferred","unresolved"]},"severity":{"enum":["critical","high","medium","low"]},"tags":{"type":"array","items":{"type":"string"}}
                 }}}}});
-                for field in ["overlaps"] {
-                    body["format"]["properties"][field] =
-                        json!({"type":"array","items":{"type":"string"},"maxItems":12});
-                }
+                body["format"]["properties"]["overlaps"] =
+                    json!({"type":"array","items":{"type":"string"},"maxItems":12});
                 let item = &mut body["format"]["properties"]["cases"]["items"];
                 item["required"]
                     .as_array_mut()

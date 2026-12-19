@@ -114,7 +114,14 @@ fn replay_inputs(bytes: &[u8]) -> Option<Vec<u8>> {
     changed.then(|| serde_json::to_vec(&mocks).expect("JSON mock values"))
 }
 
-fn suite(mode: &str) -> Result<Record, String> {
+pub(super) fn annotations(id: &str) -> Option<Value> {
+    let p = directory(id).ok()?.join("requirements.json");
+    checked(&p).ok()?;
+    let data: Value = serde_json::from_slice(&fs::read(p).ok()?).ok()?;
+    (data["run_id"] == id).then(|| data["findings"].clone())
+}
+fn suite(mode: &str) -> Result<(Record, BTreeMap<String, Value>), String> {
+    let mut contracts = BTreeMap::new();
     let mut hash = Sha256::new();
     let mut cases = BTreeMap::new();
     for root in [".agc/fixtures", ".agc/mocks"] {
@@ -150,7 +157,16 @@ fn suite(mode: &str) -> Result<Record, String> {
             {
                 let file = crate::fixtures::load_fixture(p).map_err(|e| e.to_string())?;
                 for case in file.cases {
-                    let d = digest(serde_json::to_vec(&case).map_err(|e| e.to_string())?);
+                    let mut d = digest(serde_json::to_vec(&case).map_err(|e| e.to_string())?);
+                    if let Some(contract) = super::findings::contract(p, &bytes) {
+                        let mut criteria = contract.clone();
+                        for k in ["sources", "limitations", "questions", "title"] {
+                            criteria.as_object_mut().unwrap().remove(k);
+                        }
+                        d = digest(json!([d, criteria]).to_string());
+                        hash.update(d.as_bytes());
+                        contracts.insert(case.id.0.clone(), contract);
+                    }
                     if cases.insert(case.id.0, d).is_some() {
                         return Err("Duplicate case ID. Run agc validate".into());
                     }
@@ -161,13 +177,16 @@ fn suite(mode: &str) -> Result<Record, String> {
     if cases.is_empty() {
         return Err("No accepted cases. Run agc discover, then agc review.".into());
     }
-    Ok(Record {
-        id: ulid::Ulid::new().to_string(),
-        mode: mode.into(),
-        suite: digest(hash.finalize()),
-        archive: String::new(),
-        cases,
-    })
+    Ok((
+        Record {
+            id: ulid::Ulid::new().to_string(),
+            mode: mode.into(),
+            suite: digest(hash.finalize()),
+            archive: String::new(),
+            cases,
+        },
+        contracts,
+    ))
 }
 #[derive(serde::Deserialize)]
 struct Event {
@@ -327,7 +346,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     } else {
         "live"
     };
-    let mut rec = suite(mode)?;
+    let (mut rec, contracts) = suite(mode)?;
     let resolved = profile::resolve("generator", a.model, a.endpoint)?;
     let runs = a.runs.unwrap_or(resolved.runs);
     let mut args = vec![
@@ -523,7 +542,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
                         && r.attempts.iter().all(|a| a.status == CaseStatus::Passed)
                 })
         });
-    if suite(mode)?.suite != rec.suite {
+    if suite(mode)?.0.suite != rec.suite {
         return Err("The suite changed during execution. Run agc carousel again.".into());
     }
     fs::write(
@@ -538,9 +557,17 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             .and_then(|mut f| f.write_all(rec.id.as_bytes()))
             .map_err(io)?;
     }
+    let findings = super::findings::summarize(&run, mode, &contracts);
+    let annotation = dir.join("requirements.json");
+    checked(&annotation)?;
+    serde_json::to_writer(
+        fs::File::create_new(annotation).map_err(io)?,
+        &json!({"run_id":rec.id,"findings":findings}),
+    )
+    .map_err(|e| e.to_string())?;
     let cases = counts(&run);
     Ok(
-        json!({"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
+        json!({"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
     )
 }
 pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
@@ -552,6 +579,9 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 println!("{v}")
             } else {
                 use super::view::{pair, wrap};
+                if !globals.quiet {
+                    super::findings::show(&v["findings"], globals.verbose > 0)
+                }
                 let width = console::Term::stdout().size().1 as usize;
                 let held = v["diagnostics"]["held_attempts"].as_u64().unwrap_or(0);
                 let awaiting_review = held > 0 && v["diagnostics"]["failed_attempts"] == 0;

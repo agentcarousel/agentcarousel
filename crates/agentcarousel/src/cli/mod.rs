@@ -14,6 +14,7 @@ mod doctor;
 mod eval;
 mod exit_codes;
 mod export;
+mod findings;
 mod fixture_utils;
 mod framework;
 mod help;

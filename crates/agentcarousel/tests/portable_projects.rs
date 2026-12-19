@@ -1025,7 +1025,19 @@ fn five_different_explanations_pass_the_same_field_checks() {
         "--endpoint",
         &endpoint,
     ];
+    fs::write(dir.join("SKILL.md"), "The policy has changed.").unwrap();
     let run = ok(&dir, &[&args[..], &["--runs", "5"]].concat());
+    assert_eq!(run["findings"]["exercised"], 1);
+    assert_eq!(run["findings"]["source_drift"], json!(["SKILL.md"]));
+    let key = format!(
+        "{}.R01",
+        pending[0]["draft"]["analysis"]["register"]["id"]
+            .as_str()
+            .unwrap()
+    );
+    assert_eq!(run["findings"]["requirements"][&key]["satisfied"], 5);
+    let report = ok(&dir, &["report", "show", run["run_id"].as_str().unwrap()]);
+    assert_eq!(report["data"]["local_findings"], run["findings"]);
     for reply in replies {
         reply.assert();
     }

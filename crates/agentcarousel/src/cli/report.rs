@@ -107,13 +107,26 @@ fn report_show(run_id: &str, json: bool, envelope: bool, verbose: bool) -> i32 {
             if !verbose {
                 crate::reporters::omit_responses(&mut run)
             }
-            if envelope {
-                let value = serde_json::to_value(&run).unwrap_or(serde_json::Value::Null);
+            let findings = super::workflow::annotations(&run.id.0);
+            if envelope || (json && findings.is_some()) {
+                let mut value = serde_json::to_value(&run).unwrap_or(serde_json::Value::Null);
+                if let Some(v) = findings {
+                    value["local_findings"] = v
+                }
+                if !envelope {
+                    println!("{value:#}");
+                    return 0;
+                }
                 JsonOutput::ok("report show", value).print();
             } else if json {
                 print_json(&run);
             } else {
                 print_terminal(&run, verbose);
+                if verbose {
+                    if let Some(v) = findings {
+                        super::findings::show(&v, true)
+                    }
+                }
                 if let Some(tally) = super::severity::failed_tally(&run.cases) {
                     println!("{}", tally.summary_line());
                 }

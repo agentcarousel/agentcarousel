@@ -795,6 +795,9 @@ async fn evaluate_case_result(
         "rules" => return RulesEvaluator.evaluate(case, result),
         "golden" => GoldenEvaluator::from_case(case)?.evaluate(case, result)?,
         "process" => ProcessEvaluator::from_case(case)?.evaluate(case, result)?,
+        "judge" if case.expected.rubric.as_ref().is_none_or(Vec::is_empty) => {
+            return RulesEvaluator.evaluate(case, result)
+        }
         "judge" => judge_scores(case, result, config, run_id, judge_cache).await?,
         other => return Err(EvaluatorError::UnknownEvaluator(other.to_string())),
     };

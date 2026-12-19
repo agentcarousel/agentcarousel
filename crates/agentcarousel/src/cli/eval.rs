@@ -304,6 +304,29 @@ pub fn run_eval_command(
         };
         eprintln!("Judge at {destination} receives case messages, observed outputs, approved criteria and judge guidance.");
     }
+    if judge_enabled && effective_evaluator == "judge" {
+        for (fixture, path) in fixtures.iter_mut().zip(&fixture_paths) {
+            if let Some(contract) = std::fs::read(path)
+                .ok()
+                .and_then(|bytes| super::findings::contract(path, &bytes))
+            {
+                let guidance = super::findings::guidance(&contract);
+                for case in &mut fixture.cases {
+                    if case.evaluator_config.is_none() && guidance != serde_json::json!({}) {
+                        case.evaluator_config = Some(crate::core::EvaluatorConfig {
+                            evaluator: "judge".into(),
+                            judge_prompt: Some(guidance.to_string()),
+                            golden_path: None,
+                            golden_threshold: None,
+                            golden_normalize_whitespace: None,
+                            process_cmd: None,
+                            effectiveness_threshold: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
     let plan = if args.target.is_some() {
         match super::framework::trust::authorize() {
             Ok(plan) => Some(plan),
