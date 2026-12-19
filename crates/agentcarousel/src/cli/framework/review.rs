@@ -110,6 +110,25 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    fn checks(&self) -> BTreeSet<(&'static str, usize)> {
+        let c = self;
+        let mut checks = BTreeSet::new();
+        for (k, n) in [
+            ("equals", usize::from(c.equals.is_some())),
+            ("decision", usize::from(c.decision.is_some())),
+            ("required", c.required.len()),
+            ("forbidden", c.forbidden.len()),
+            ("fields", c.fields.len()),
+            ("behavior", c.behavior.len()),
+            ("contains", c.contains.len()),
+        ] {
+            for i in 0..n {
+                checks.insert((k, i));
+            }
+        }
+        checks
+    }
+
     pub(super) fn decision_missing(&self) -> bool {
         self.decision.is_none()
     }
@@ -215,20 +234,7 @@ impl Draft {
         {
             return Err("Keep the generated opaque case ID".into());
         }
-        let mut checks = BTreeSet::new();
-        for (k, n) in [
-            ("equals", usize::from(c.equals.is_some())),
-            ("decision", usize::from(c.decision.is_some())),
-            ("required", c.required.len()),
-            ("forbidden", c.forbidden.len()),
-            ("fields", c.fields.len()),
-            ("behavior", c.behavior.len()),
-            ("contains", c.contains.len()),
-        ] {
-            for i in 0..n {
-                checks.insert((k, i));
-            }
-        }
+        let mut checks = c.checks();
         if checks.is_empty() {
             return Err("Missing observable check".into());
         }
@@ -1120,6 +1126,31 @@ fn resolve(
         };
         c.equals = Some(template.replace("{label}", &label));
         c.contains.clear();
+        if next.register().is_some() {
+            let c = &mut next.candidate;
+            if !c.links.iter().any(|l| l.method == "equals") {
+                let ids: BTreeSet<_> = c
+                    .links
+                    .iter()
+                    .filter(|l| matches!(l.method.as_str(), "decision" | "contains"))
+                    .map(|l| l.requirement.clone())
+                    .collect();
+                if ids.len() != 1 {
+                    return Err(
+                        "Use the JSON editor to link the new exact response to one requirement"
+                            .into(),
+                    );
+                }
+                c.links.push(Link {
+                    method: "equals".into(),
+                    index: 0,
+                    requirement: ids.into_iter().next().unwrap(),
+                    justification: "Reviewer selected a shared output template".into(),
+                });
+            }
+            c.links.retain(|l| l.method != "contains");
+            next.validate_links(false)?;
+        }
         next.issue = None;
         next.resolution = Some(json!({"issue":issue,"choice":choice,"template":template}));
         next.fixture()?;
@@ -1228,6 +1259,37 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
         )
     {
         c.basis = "inferred".into();
+    }
+    if draft.register().is_some() {
+        // Reordering tools changes the observation even when the count stays the same.
+        let checks = c.checks();
+        c.links.retain(|l| {
+            checks.contains(&(l.method.as_str(), l.index))
+                && !(l.method == "required" && c.required != draft.candidate.required)
+                && !(l.method == "forbidden" && c.forbidden != draft.candidate.forbidden)
+                && !(l.method == "equals" && c.equals != draft.candidate.equals)
+                && !(l.method == "decision" && json!(c.decision) != json!(draft.candidate.decision))
+        });
+        for (method, index) in checks {
+            if !c
+                .links
+                .iter()
+                .any(|l| l.method == method && l.index == index)
+            {
+                let requirement = ask(&format!(
+                    "Supporting requirement ID for {method} #{}",
+                    index + 1
+                ))?;
+                let justification = ask("Why does this check establish the requirement?")?;
+                c.links.push(Link {
+                    method: method.into(),
+                    index,
+                    requirement,
+                    justification,
+                });
+            }
+        }
+        next.validate_links(false)?;
     }
     next.fixture()?;
     persist(path, &next, true)?;

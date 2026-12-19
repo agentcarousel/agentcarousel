@@ -131,6 +131,24 @@ def check(root):
             "equals": "TRACE TRACE!",
         },
     }
+    # Editing a mapped check needs a fresh link and reason before it can be saved.
+    mapped = json.loads(json.dumps(draft))
+    del mapped["issue"]
+    mapped["analysis"] = {"execution_id": "case-" + "0" * 26, "register": {
+        "id": "trial", "requirements": [{"id": "R01", "classification": "documented",
+                                          "interpretation": "Explain next steps"}]}}
+    mapped["candidate"]["links"] = [dict(method="equals", index=0, requirement="R01",
+                                         justification="Match prescribed reply")]
+    draft_path = group / "mapped.draft"
+    draft_path.write_text(json.dumps(mapped))
+    code, screen = terminal(project, ["review", "--no-color"],
+                            "e\n9\nExplain next steps\nR01\nRead the explanation\ns\n")
+    assert code == 0 and "Supporting requirement ID" in screen, screen
+    saved = json.loads(draft_path.read_text())
+    assert saved["candidate"]["links"] == [dict(method="behavior", index=0, requirement="R01",
+                                                 justification="Read the explanation")]
+    assert saved["original"]["links"][0]["method"] == "equals"
+    draft_path.unlink()
     proposal = group / "trial-0.draft"
     proposal.write_text(json.dumps(draft))
     code, screen = terminal(project, ["review", "--no-color"], "1\ny\ns\n")
