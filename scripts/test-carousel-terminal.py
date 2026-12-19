@@ -97,7 +97,10 @@ def check(root):
                                 width=44 if plain else 110, **({"NO_COLOR": "1"} if plain else {}))
         assert ("\033[" in screen) != plain, screen
         assert code == int(plain), screen
-        text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r", "")
+        counts = [int(n) for n in re.findall(r"(\d+)/10 attempts", screen)]
+        assert counts[0] == 0 and counts[-1] == 10, screen
+        assert all(b-a in (0, 1) for a, b in zip(counts, counts[1:])), counts
+        text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r\n", "\n").replace("\r", "\n")
         snapshot = ("Regression detected\n  Attempts passed\n    2/10 (20.0%)",
                     "Evaluation passed\n  Attempts passed       10/10 (100.0%)")[not plain]
         assert "Varying replies" in text and "0/5 cases" in text, text

@@ -169,12 +169,67 @@ fn suite(mode: &str) -> Result<Record, String> {
         cases,
     })
 }
-fn child(args: &[String], total: Option<usize>) -> Result<i32, String> {
+#[derive(serde::Deserialize)]
+struct Event {
+    case: String,
+    completed: usize,
+    status: Option<CaseStatus>,
+}
+
+struct Progress {
+    // The runner executes rotations serially within each case, but cases can interleave.
+    cases: BTreeMap<String, (usize, usize)>,
+    runs: usize,
+    done: usize,
+}
+
+impl Progress {
+    fn new(record: &Record, runs: u32) -> Self {
+        Self {
+            cases: record.cases.keys().map(|id| (id.clone(), (0, 0))).collect(),
+            runs: runs as usize,
+            done: 0,
+        }
+    }
+
+    fn update(&mut self, event: Event, width: usize) -> Option<String> {
+        let total = self.cases.len() * self.runs;
+        let (seen, passed) = self.cases.get_mut(&event.case)?;
+        match event.status {
+            None if event.completed == 0 && *seen == 0 => {}
+            Some(status) if event.completed == *seen + 1 && event.completed <= self.runs => {
+                *seen += 1;
+                *passed += usize::from(status == CaseStatus::Passed);
+                self.done += usize::from(status != CaseStatus::Skipped);
+            }
+            _ => return None,
+        }
+        let state = if *seen == self.runs {
+            format!("{passed}/{} passed", self.runs)
+        } else {
+            "Running".into()
+        };
+        let bar = if width >= 72 {
+            let filled = self.done * 12 / total;
+            format!("[{}{}] ", "=".repeat(filled), " ".repeat(12 - filled))
+        } else {
+            String::new()
+        };
+        let prefix = format!("{bar}{}/{total} attempts  {state}  ", self.done);
+        let name = super::view::safe(&event.case);
+        Some(format!(
+            "{prefix}{}",
+            console::truncate_str(&name, width.saturating_sub(prefix.len() + 1), "…")
+        ))
+    }
+}
+
+fn child(args: &[String], progress: Option<Progress>) -> Result<i32, String> {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
     let mut cmd = Command::new(std::env::current_exe().map_err(io)?);
     cmd.arg("--json").stdin(Stdio::inherit()).args(args);
-    let output = if let Some(total) = total {
+    let output = if let Some(mut progress) = progress {
         let mut child = cmd
             .arg("--progress-events")
             .stdout(Stdio::piped())
@@ -184,26 +239,29 @@ fn child(args: &[String], total: Option<usize>) -> Result<i32, String> {
         let stderr = child.stderr.take().unwrap();
         let reader = std::thread::spawn(move || {
             let mut log = String::new();
-            let mut count = 0;
+            let mut displayed = false;
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(event) = line
                     .strip_prefix("AGC_EVENT ")
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|s| serde_json::from_str::<Event>(s).ok())
                 {
-                    count += 1;
-                    let case = super::view::safe(event["case"].as_str().unwrap_or_default());
-                    let status = super::view::safe(event["status"].as_str().unwrap_or_default());
-                    eprintln!(
-                        "{}",
-                        super::view::wrap(
-                            &format!("  {count}/{total} attempts  {case}  {status}"),
-                            console::Term::stderr().size().1 as usize
-                        )
-                    );
+                    let width = console::Term::stderr().size().1 as usize;
+                    let finished = event.completed == progress.runs;
+                    if let Some(line) = progress.update(event, width) {
+                        let padding = width.saturating_sub(console::measure_text_width(&line) + 1);
+                        eprint!("\r{line}{}", " ".repeat(padding));
+                        displayed = !finished;
+                        if finished {
+                            eprintln!();
+                        }
+                    }
                 } else {
                     log.push_str(&line);
                     log.push('\n')
                 }
+            }
+            if displayed {
+                eprintln!();
             }
             log
         });
@@ -284,6 +342,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     } else if !a.replay {
         let model = resolved
             .model
+            .as_ref()
             .ok_or("Choose a model with agc config or supply --model")?;
         if model.starts_with("ollama/") {
             let url = resolved.endpoint.ok_or("Missing Ollama URL")?;
@@ -298,7 +357,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             "--execution-mode".into(),
             "live".into(),
             "--model".into(),
-            model,
+            model.clone(),
         ]);
     }
     let dir = directory(&rec.id)?;
@@ -374,8 +433,15 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     if !json_mode && !quiet {
         super::view::heading("Carousel");
         eprintln!(
-            "Carousel  {mode} · {} cases × {runs} rotations",
-            rec.cases.len()
+            "{}",
+            super::view::wrap(
+                &format!(
+                    "Carousel  {mode} · Cases {} · Rotations {runs} · Attempts {}",
+                    rec.cases.len(),
+                    rec.cases.len() * runs as usize
+                ),
+                console::Term::stderr().size().1 as usize
+            )
         );
     }
     if a.capture_responses {
@@ -383,9 +449,18 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
         super::eval::warn_capture();
         args.push("--capture-responses".into());
     }
-    let progress =
-        !json_mode && !quiet && std::io::stderr().is_terminal() && std::env::var_os("CI").is_none();
-    let code = child(&args, progress.then_some(rec.cases.len() * runs as usize))?;
+    let progress = !json_mode
+        && !quiet
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+        && std::env::var_os("CI").is_none();
+    if progress {
+        if let Some(model) = resolved.model.filter(|_| mode == "live") {
+            eprintln!("Model  {}", super::view::safe(&model));
+        }
+        eprintln!("Cases pending  {}", rec.cases.len());
+    }
+    let code = child(&args, progress.then(|| Progress::new(&rec, runs)))?;
     let run = reporters::fetch_run(&rec.id)
         .map_err(|e| format!("Could not read evaluation {}: {e}", rec.id))?;
     fs::create_dir_all(&dir).map_err(io)?;
@@ -653,4 +728,30 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
             }
         }
     }
+}
+
+#[test]
+fn progress_counts_only_completed_attempts() {
+    let mut p = Progress {
+        cases: BTreeMap::from([("a".into(), (0, 0)), ("b".into(), (0, 0))]),
+        runs: 2,
+        done: 0,
+    };
+    let mut send = |case: &str, completed, status| {
+        p.update(
+            Event {
+                case: case.into(),
+                completed,
+                status,
+            },
+            55,
+        )
+        .unwrap_or_default()
+    };
+    assert!(send("a", 0, None).contains("0/4 attempts  Running"));
+    assert!(send("b", 1, Some(CaseStatus::Failed)).contains("1/4"));
+    assert!(send("b", 1, Some(CaseStatus::Failed)).is_empty());
+    assert!(send("unknown", 1, Some(CaseStatus::Passed)).is_empty());
+    assert!(send("a", 1, Some(CaseStatus::Skipped)).contains("1/4"));
+    assert!(send("b", 2, Some(CaseStatus::Passed)).contains("2/4 attempts  1/2 passed"));
 }

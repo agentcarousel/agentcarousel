@@ -710,6 +710,12 @@ async fn run_case_eval(
     let mut variants = crate::core::ResponseVariants::default();
     let base_seed = case.seed.unwrap_or(config.seed);
 
+    if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
+        eprintln!(
+            "AGC_EVENT {}",
+            serde_json::json!({"case":case.id.0,"completed":0})
+        );
+    }
     for run_index in 0..runs {
         let mut run_case = case.clone();
         // Only the generator needs the fallback. Keep it out of fixture input,
