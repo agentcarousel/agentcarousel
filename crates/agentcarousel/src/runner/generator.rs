@@ -211,14 +211,13 @@ fn generation_text_preserves_spacing() {
     assert_eq!(generation_text("   "), None);
 }
 
-async fn generate_custom_model(
+pub(super) fn custom_request(
     endpoint: &str,
     model_name: Option<&str>,
     case: &Case,
-    timeout_secs: u64,
     max_tokens: Option<u32>,
-) -> Result<GenerationResult, GeneratorError> {
-    let body = custom::request_body(
+) -> serde_json::Value {
+    custom::request_body(
         endpoint,
         model_name,
         max_tokens,
@@ -232,7 +231,17 @@ async fn generate_custom_model(
                 format!("{system}\n\n{user}")
             }
         },
-    );
+    )
+}
+
+async fn generate_custom_model(
+    endpoint: &str,
+    model_name: Option<&str>,
+    case: &Case,
+    timeout_secs: u64,
+    max_tokens: Option<u32>,
+) -> Result<GenerationResult, GeneratorError> {
+    let body = custom_request(endpoint, model_name, case, max_tokens);
     let output = custom::generate(
         shared_custom_client(),
         endpoint,

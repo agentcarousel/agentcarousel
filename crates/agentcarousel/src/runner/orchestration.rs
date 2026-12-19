@@ -256,7 +256,7 @@ pub async fn submit_batch_only(
     judge_model: Option<String>,
 ) -> Result<String, super::batch::BatchError> {
     use super::batch::{AnthropicBatch, BatchStateRecord, BatchStateStore, CaseBatchItem};
-    use super::generator::{resolve_generator_key, resolve_system_prompt, GeneratorProvider};
+    use super::generator::{resolve_generator_key, GeneratorProvider};
 
     let model = config
         .generator_model
@@ -275,15 +275,7 @@ pub async fn submit_batch_only(
     let max_tokens = config.generator_max_tokens.unwrap_or(2048);
     let items: Vec<CaseBatchItem> = cases
         .iter()
-        .map(|case| CaseBatchItem {
-            case_id: case.id.clone(),
-            system: resolve_system_prompt(case),
-            messages: case.input.messages.clone(),
-            context: case.input.context.clone(),
-            model: model.clone(),
-            max_tokens,
-            seed: case.seed,
-        })
+        .map(|case| CaseBatchItem::from_case(case, &model, max_tokens))
         .collect();
 
     let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
@@ -369,7 +361,7 @@ pub(super) async fn run_batch(
     use super::batch::{
         AnthropicBatch, BatchDispatcher, BatchStateStore, CaseBatchItem, OpenAiBatch,
     };
-    use super::generator::{resolve_generator_key, resolve_system_prompt, GeneratorProvider};
+    use super::generator::{resolve_generator_key, GeneratorProvider};
 
     // ── Collect-only path: results from an already-submitted batch ───────────────
     if let Some(ref collect_id) = config.batch_collect_id {
@@ -476,15 +468,7 @@ pub(super) async fn run_batch(
     // Map Case → CaseBatchItem
     let batch_items: Vec<CaseBatchItem> = cases
         .iter()
-        .map(|case| CaseBatchItem {
-            case_id: case.id.clone(),
-            system: resolve_system_prompt(case),
-            messages: case.input.messages.clone(),
-            context: case.input.context.clone(),
-            model: model.clone(),
-            max_tokens,
-            seed: case.seed,
-        })
+        .map(|case| CaseBatchItem::from_case(case, &model, max_tokens))
         .collect();
 
     // Dispatch to the appropriate batch dispatcher
