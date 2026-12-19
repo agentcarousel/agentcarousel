@@ -353,7 +353,35 @@ fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
     assert_eq!(result["cases"], json!(["another"]));
     let pending = invoke(&["review", "--list"]);
     assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 1);
-    invoke(&["review", "--accept", pending[0]["id"].as_str().unwrap()]);
+    let id = pending[0]["id"].as_str().unwrap();
+    assert_eq!(pending[0]["requires_literal_reason"], true);
+    for extra in [vec![], vec!["--literal-reason", " "]] {
+        agc(&p)
+            .args(["review", "--accept", id])
+            .args(extra)
+            .assert()
+            .failure();
+    }
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 1);
+    invoke(&[
+        "review",
+        "--accept",
+        id,
+        "--literal-reason",
+        "The client expects a literal acknowledgement",
+    ]);
+    let record: Value = serde_json::from_slice(
+        &fs::read(p.join(format!(
+            ".agc/drafts/{}/{id}.accepted",
+            result["discovery"].as_str().unwrap()
+        )))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        record["analysis"]["reviewed_literal_reason"],
+        "The client expects a literal acknowledgement"
+    );
     assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 2);
     invoke(&["validate"]);
 }
@@ -494,7 +522,13 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     let issue = drafts[0]["draft"]["issue"].as_str().unwrap();
     assert_eq!(drafts[0]["draft"]["candidate"]["basis"], "inferred");
     agc(&dir)
-        .args(["review", "--accept", id])
+        .args([
+            "review",
+            "--accept",
+            id,
+            "--literal-reason",
+            "The router compares the full code",
+        ])
         .assert()
         .failure();
     let group = issue.strip_suffix("-output").unwrap();
@@ -535,7 +569,16 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
         assert_eq!(input("candidate")["parcel"], input("original")["shipment"]);
         assert_eq!(input("candidate")["hours"], 48);
     }
-    ok(&dir, &["review", "--accept", id]);
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
 }
 
 #[test]
@@ -575,7 +618,13 @@ Return the routing code."#,
     let drafts = ok(&dir, &["review", "--list"]);
     let first = drafts[0]["id"].as_str().unwrap();
     agc(&dir)
-        .args(["review", "--accept", first])
+        .args([
+            "review",
+            "--accept",
+            first,
+            "--literal-reason",
+            "The router compares the full code",
+        ])
         .assert()
         .failure();
     ok(
@@ -590,13 +639,38 @@ Return the routing code."#,
     );
     let updated = ok(&dir, &["review", "--list"]);
     assert_eq!(updated[0]["rule_conflicts"], json!([]));
-    ok(&dir, &["review", "--accept", first]);
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            first,
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
     let second = drafts[1]["id"].as_str().unwrap();
     agc(&dir)
-        .args(["review", "--accept", second])
+        .args([
+            "review",
+            "--accept",
+            second,
+            "--literal-reason",
+            "The router compares the full code",
+        ])
         .assert()
         .failure();
-    ok(&dir, &["review", "--accept", second, "--negative-input"]);
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            second,
+            "--negative-input",
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
 }
 
 #[test]
@@ -650,7 +724,16 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
         assert!(pending[n]["draft"]["candidate"].get("decision").is_none());
     }
     let id = pending[4]["id"].as_str().unwrap();
-    ok(&dir, &["review", "--accept", id]);
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
     let fixture: Value =
         serde_json::from_slice(&fs::read(fixtures.join(format!("{id}.yaml"))).unwrap()).unwrap();
     let expected = &fixture["cases"][0]["expected"];
@@ -780,4 +863,73 @@ fn check_response_exports(dir: &Path, run: &Value, secret: &str) {
         }
         assert!(policy && record);
     }
+}
+
+#[test]
+fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let proposal = |id: &str| {
+        json!({"id":id,"description":"Respond","messages":[{"role":"user","content":id}],
+        "why":"test the policy","source":"SKILL.md:1","severity":"medium","basis":"inferred"})
+    };
+    let mut explain = proposal("explain");
+    explain["behavior"] = json!(["Explain the deadline", "Do not promise approval"]);
+    let mut route = proposal("route");
+    route["decision"] = json!({"value":"TRACE","allowed":["TRACE","WAIT"]});
+    let batch = json!({"cases":[explain,route]});
+    let _request = server
+        .mock("POST", "/api/generate")
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    let args = [
+        "discover",
+        "--model",
+        "ollama/demo",
+        "--endpoint",
+        &server.url(),
+    ];
+    let preview = ok(&dir, &[&args[..], &["--preview"]].concat());
+    let body = &preview["request"]["body"];
+    assert!(body["system"]
+        .as_str()
+        .unwrap()
+        .contains("Allow paraphrases"));
+    let schema = &body["format"]["properties"]["cases"]["items"];
+    let validator = jsonschema::validator_for(schema).unwrap();
+    for item in batch["cases"].as_array().unwrap() {
+        assert!(validator.is_valid(item));
+    }
+    ok(&dir, &args);
+    let pending = ok(&dir, &["review", "--list"]);
+    let a = pending[0]["id"].as_str().unwrap();
+    let b = pending[1]["id"].as_str().unwrap();
+    assert_eq!(pending[0]["requires_literal_reason"], false);
+    assert!(pending[0]["methods"].to_string().contains("human review"));
+    ok(&dir, &["review", "--accept", a, "--accept", b]);
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(dir.join(format!(".agc/fixtures/{a}.yaml"))).unwrap())
+            .unwrap();
+    let expected = &fixture["cases"][0]["expected"];
+    assert!(expected.get("output").is_none());
+    assert_eq!(expected["rubric"][1]["weight"], 0.5);
+    fs::write(dir.join(".agc/mocks/responses.json"),json!([
+        {"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done"},
+        {"tool":"agent_response","args_match":{"case_id":"demo/explain"},"response":"Please apply within thirty days."},
+        {"tool":"agent_response","args_match":{"case_id":"demo/route"},"response":"TRACE!!!"}
+    ]).to_string()).unwrap();
+    let run = agc(&dir)
+        .args(["carousel", "--replay", "--runs", "2"])
+        .assert()
+        .code(1);
+    let result: Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
+    assert_eq!(
+        result["cases"]["demo/explain"]["status"],
+        "needs_human_review"
+    );
+    assert_eq!(result["cases"]["demo/route"]["passed"], 2);
+    assert_eq!(result["diagnostics"]["failed_attempts"], 0);
+    assert_eq!(result["baseline_created"], false);
 }

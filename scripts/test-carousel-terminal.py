@@ -87,6 +87,14 @@ def check(root):
     assert json.loads(proposal.read_text())["original"]["equals"] == "TRACE TRACE!"
     code, screen = terminal(project, ["review", "--json"])
     assert code == 0 and json.loads(screen)[0]["draft"]["candidate"]["equals"] == "TRACE", screen
+    # A model-suggested literal is never accepted just because its source location exists.
+    code, screen = terminal(project, ["review", "--no-color"], "a\n\ne\n9\nExplain the next step\na\n")
+    assert code == 0 and "Why must the wording match literally?" in screen, screen
+    assert "Behavior criteria allow paraphrases" in screen and "human review" in screen, screen
+    reviewed = project / ".agc/fixtures/trial-0.yaml"
+    expected = json.loads(reviewed.read_text())["cases"][0]["expected"]
+    assert "output" not in expected and expected["rubric"][0]["description"] == "Explain the next step"
+    reviewed.unlink()
     shutil.copyfile(EXAMPLE / "fixtures/cases.yaml", project / ".agc/fixtures/cases.yaml")
     # A failed first run leaves room for the first passing automatic reference.
     recordings = project / ".agc/mocks/responses.json"

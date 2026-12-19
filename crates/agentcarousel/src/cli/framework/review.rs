@@ -34,6 +34,9 @@ pub struct ReviewArgs {
     /// Accept a pending proposal by review ID (repeatable).
     #[arg(long, conflicts_with = "reject")]
     accept: Vec<String>,
+    /// Explain why one scenario requires exact wording or literal fragments.
+    #[arg(long, requires = "accept")]
+    literal_reason: Option<String>,
     /// Confirm that one accepted proposal deliberately tests invalid input.
     #[arg(long, requires = "accept")]
     negative_input: bool,
@@ -61,6 +64,8 @@ pub(super) struct Candidate {
     forbidden: Vec<String>,
     #[serde(default)]
     contains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    behavior: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     equals: Option<String>,
     #[serde(default)]
@@ -76,6 +81,45 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    fn literal(&self) -> bool {
+        self.equals.is_some() || !self.contains.is_empty()
+    }
+
+    fn methods(&self) -> Vec<&'static str> {
+        let mut methods = Vec::new();
+        if self.decision.is_some() {
+            methods.push("Decision checks recognize listed labels and repetitions with supported punctuation. Prose is rejected.");
+        }
+        if !self.required.is_empty() || !self.forbidden.is_empty() {
+            methods.push("Check actions against tool traces. Simulated calls cannot establish real behavior.");
+        }
+        if !self.behavior.is_empty() {
+            methods.push("Behavior criteria allow paraphrases. Rules leave meaning for human review. A model judge requires explicit opt-in and can be wrong.");
+        }
+        if self.equals.is_some() {
+            methods.push("Exact output includes case, punctuation and whitespace. Require this only for a literal contract.");
+        }
+        if !self.contains.is_empty() {
+            methods.push("Literal fragments can miss paraphrases and match negations. They do not establish meaning.");
+        }
+        methods
+    }
+
+    fn confirm_literal(&self, reason: Option<&str>) -> Result<(), String> {
+        if self.literal() && reason.is_none_or(|r| r.trim().is_empty()) {
+            return Err("Explain why the wording is required with --literal-reason REASON, or edit the proposal to use behavior criteria.".into());
+        }
+        if !self.literal() && reason.is_some() {
+            return Err("This proposal has no literal check. Omit --literal-reason.".into());
+        }
+        if let (Some(rule), Some(reply)) = (&self.decision, &self.equals) {
+            if rule.classify(reply).1.is_some() {
+                return Err("The exact reply contradicts the decision check. Edit the proposal before accepting.".into());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn propose_decision(&mut self, allowed: &[String]) {
         if self.decision.is_some() {
             return;
@@ -206,6 +250,20 @@ impl Draft {
                 .map(|s| json!({"kind":"contains","value":s}))
                 .collect::<Vec<_>>());
         }
+        if !c.behavior.is_empty() {
+            let mut seen = BTreeSet::new();
+            if c.behavior.len() > 12
+                || c.behavior
+                    .iter()
+                    .any(|v| v.trim().is_empty() || !seen.insert(v.trim()))
+            {
+                return Err("Use up to 12 distinct nonempty behavior criteria".into());
+            }
+            let weight = 1.0 / c.behavior.len() as f64;
+            expected["rubric"] = json!(c.behavior.iter().enumerate().map(|(i,criterion)|
+                json!({"id":format!("behavior-{}",i+1),"description":criterion,"weight":weight})
+            ).collect::<Vec<_>>());
+        }
         if expected == json!({}) && c.basis != "unresolved" {
             return Err("at least one assertion is required".into());
         }
@@ -254,7 +312,7 @@ pub(super) fn save(drafts: &mut [Draft], conflict: bool) -> Result<String, Strin
     checked(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (n, draft) in drafts.iter_mut().enumerate() {
-        if conflict {
+        if conflict && (draft.candidate.literal() || draft.candidate.decision.is_some()) {
             draft.issue = Some(format!("{id}-output"));
         }
         persist(&dir.join(format!("{id}-{n}.draft")), draft, false)?;
@@ -503,11 +561,14 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             json!(pending
                 .iter()
                 .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"draft":draft,"rule_conflicts":draft.rule_conflicts()?})
+                    json!({"id":id,"draft":draft,"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
                 ))
                 .collect::<Result<Vec<_>, String>>()?)
         );
         return Ok(());
+    }
+    if args.literal_reason.is_some() && args.accept.len() != 1 {
+        return Err("Use --literal-reason with exactly one --accept ID".into());
     }
     if args.negative_input && args.accept.len() != 1 {
         return Err("Use --negative-input with exactly one --accept ID".into());
@@ -519,13 +580,17 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     }
     for (id, _, draft) in &pending {
         if args.accept.contains(id) {
-            draft.ensure_resolved(args.negative_input)?
+            draft.ensure_resolved(args.negative_input)?;
+            draft
+                .candidate
+                .confirm_literal(args.literal_reason.as_deref())?
         }
     }
     let mut changes = vec![];
     let total = pending.len();
     for (index, (id, path, mut draft)) in pending.into_iter().enumerate() {
         let mut negative_input = args.negative_input;
+        let mut reason = args.literal_reason.clone();
         let decision = if interactive {
             loop {
                 let c = &draft.candidate;
@@ -536,10 +601,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     safe(&c.severity),
                     c.basis,
                     safe(&c.source),
-                    if draft.source_verified == Some(false) {
-                        "(unverified)"
-                    } else {
-                        ""
+                    match draft.source_verified {
+                        Some(true) => "(location found, verify the interpretation)",
+                        _ => "(unverified)",
                     },
                     safe(&c.why)
                 );
@@ -579,14 +643,20 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         }
                     }
                 }
+                for method in c.methods() {
+                    eprintln!(
+                        "{}",
+                        super::super::view::wrap(method, console::Term::stderr().size().1 as usize)
+                    );
+                }
+                for criterion in &c.behavior {
+                    eprintln!("Behavior  {}", safe(criterion));
+                }
                 if let Some(d) = &c.decision {
                     eprintln!("Decision  {:?} from {:?}", d.value, d.allowed)
                 }
                 if let Some(v) = &c.equals {
-                    eprintln!(
-                        "Exact response  {v:?}\nFails with extra punctuation  {:?}",
-                        format!("{v}!")
-                    )
+                    eprintln!("Exact response  {v:?}");
                 }
                 for v in &c.contains {
                     eprintln!("Must contain  {v:?}")
@@ -626,6 +696,15 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                                 continue;
                             }
                         }
+                        reason = if c.literal() {
+                            Some(ask("Why must the wording match literally? Leave blank to keep reviewing.")?)
+                        } else {
+                            None
+                        };
+                        if let Err(message) = c.confirm_literal(reason.as_deref()) {
+                            eprintln!("{message}");
+                            continue;
+                        }
                         break Some("accepted");
                     }
                     "r" => break Some("rejected"),
@@ -654,6 +733,16 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         return Err("No input schema conflict. Omit --negative-input".into());
                     }
                     draft.analysis.as_mut().unwrap()["reviewed_negative_input"] = json!(true);
+                    persist(&path, &draft, true)?;
+                }
+                draft.candidate.confirm_literal(reason.as_deref())?;
+                if let Some(reason) = reason {
+                    let analysis = draft
+                        .analysis
+                        .get_or_insert_with(|| json!({}))
+                        .as_object_mut()
+                        .ok_or("Invalid draft analysis")?;
+                    analysis.insert("reviewed_literal_reason".into(), json!(reason.trim()));
                     persist(&path, &draft, true)?;
                 }
                 accept(&draft, &id, negative_input)?;
@@ -785,7 +874,7 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
         })
     };
     match ask(&format!(
-        "1 Input  2 Decision  3 Exact response{tools}  7 Priority  8 JSON editor"
+        "1 Input  2 Decision  3 Exact response{tools}  7 Priority  8 JSON editor  9 Replace wording with behavior  10 Remove literal checks"
     ))?
     .as_str()
     {
@@ -813,6 +902,17 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
         }
         "7" => c.severity = ask("low, medium, high or critical")?,
         "8" => return external(draft, path),
+        "9" => {
+            let criterion = ask("What must the reply accomplish? Wording may vary.")?;
+            if criterion.is_empty(){ return Ok(()); }
+            c.behavior.push(criterion);
+            c.equals=None;
+            c.contains.clear();
+        }
+        "10" => {
+            c.equals=None;
+            c.contains.clear();
+        }
         _ => return Ok(()),
     }
     if c.basis == "unresolved"
