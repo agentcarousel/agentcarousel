@@ -274,3 +274,86 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
         ok(path, &["review", "--accept", id(i)]);
     }
 }
+
+#[test]
+fn design_failure_returns_resumable_register_and_scopes_confirmations() {
+    let dir = project();
+    let path = dir.path();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Schedule","information":[],"restrictions":[],"output":[],
+        "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","conditions":"when scheduling","sources":[],"covered_by":[]}],
+        "questions":[],"assumptions":["R01 confirm date"],"conflicts":[],"limitations":[]});
+    let reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .expect(2)
+        .create();
+    let url = server.url();
+    let args = [
+        "discover",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &url,
+        "--json",
+    ];
+    let failed = run(path, &args);
+    assert!(!failed.status.success());
+    let error: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(error["stage"], "designer");
+    let id = error["discovery"].as_str().unwrap();
+    assert_eq!(
+        error["next"],
+        format!("agc discover --resume {id} --preview")
+    );
+    let preview = ok(path, &["discover", "--resume", id, "--preview"]);
+    assert_eq!(
+        preview["request"]["body"]["format"]["properties"]["cases"]["items"]["properties"]["links"]
+            ["items"]["properties"]["requirement"]["enum"],
+        json!(["R01"])
+    );
+    let mut case = candidate()["candidate"].clone();
+    case["links"] = json!([{"method":"required","index":0,"requirement":"R01","justification":"Check calendar calls"}]);
+    let designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .expect(2)
+        .create();
+    ok(path, &["discover", "--resume", id, "--json"]);
+    ok(path, &args);
+    reader.assert();
+    designer.assert();
+    let pending = ok(path, &["review", "--list"]);
+    let first = pending[0]["id"].as_str().unwrap();
+    let second = pending[1]["id"].as_str().unwrap();
+    let refused = run(
+        path,
+        &[
+            "review",
+            "--accept",
+            first,
+            "--accept",
+            second,
+            "--confirm",
+            "R01",
+        ],
+    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("one register"));
+    assert!(!run(
+        path,
+        &[
+            "review",
+            "--accept",
+            first,
+            "--confirm",
+            "R01",
+            "--confirm",
+            "R02"
+        ]
+    )
+    .status
+    .success());
+    assert_eq!(ok(path, &["review", "--list"]), pending);
+}

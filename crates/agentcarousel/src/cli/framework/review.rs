@@ -545,6 +545,7 @@ fn external(draft: &mut Draft, path: &Path) -> Result<(), String> {
     draft.original.get_or_insert_with(|| json!(draft.candidate));
     draft.candidate = serde_json::from_slice(&fs::read(temp.path()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    draft.validate_links(false)?;
     draft.fixture()?;
     persist(path, draft, true)
 }
@@ -558,7 +559,8 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     };
     checked(Path::new(DRAFTS))?;
     if !Path::new(DRAFTS).exists() {
-        if args.discovery.is_some()
+        if args.clarify.is_some()
+            || args.discovery.is_some()
             || args.resolve.is_some()
             || !args.accept.is_empty()
             || !args.reject.is_empty()
@@ -777,10 +779,43 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             return Err(format!("unknown review ID {key:?}. Run agc review --list"));
         }
     }
+    // A short requirement ID is meaningful only within its own register.
+    if !args.confirm.is_empty() {
+        let selected: Vec<_> = pending
+            .iter()
+            .filter(|(id, _, _)| args.accept.contains(id))
+            .map(|(_, _, d)| d)
+            .collect();
+        let registers: BTreeSet<_> = selected
+            .iter()
+            .filter_map(|d| d.register()?["id"].as_str())
+            .collect();
+        if registers.len() != 1 {
+            return Err("Use --confirm with proposals from one register at a time".into());
+        }
+        for id in &args.confirm {
+            if !selected.iter().any(|d| {
+                d.linked()
+                    .any(|r| r["classification"] == "inferred" && r["id"] == *id)
+            }) {
+                return Err(format!(
+                    "No linked inference {id:?} in the selected proposals"
+                ));
+            }
+        }
+    }
     for (id, _, draft) in &mut pending {
         if args.accept.contains(id) {
             if draft.register().is_some() {
-                draft.analysis.as_mut().unwrap()["register"]["confirmed"] = json!(args.confirm);
+                let confirmed: Vec<_> = draft
+                    .linked()
+                    .filter(|r| {
+                        r["classification"] == "inferred"
+                            && args.confirm.iter().any(|id| r["id"] == *id)
+                    })
+                    .map(|r| r["id"].clone())
+                    .collect();
+                draft.analysis.as_mut().unwrap()["register"]["confirmed"] = json!(confirmed);
                 draft.validate_links(true)?;
             }
             draft.ensure_resolved(args.negative_input)?;
