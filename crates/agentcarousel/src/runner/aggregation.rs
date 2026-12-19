@@ -97,10 +97,11 @@ pub(super) fn aggregate_case_results(
     results: &[CaseResult],
     runs: u32,
     effectiveness_threshold: f32,
+    variants: crate::core::ResponseVariants,
 ) -> CaseResult {
     let status = aggregate_status(results);
     let mut metrics = aggregate_metrics(results, runs);
-    metrics.rotations_v1 = Some(crate::core::Rotations::record(case, results));
+    metrics.rotations_v1 = Some(crate::core::Rotations::record(case, results, variants));
     let eval_scores = aggregate_eval_scores(results, effectiveness_threshold);
     let representative = results
         .iter()

@@ -200,6 +200,17 @@ pub async fn generate_case_output(
     }
 }
 
+// Preserve whitespace for exact assertions and response variation.
+fn generation_text(text: &str) -> Option<String> {
+    (!text.trim().is_empty()).then(|| text.to_owned())
+}
+
+#[test]
+fn generation_text_preserves_spacing() {
+    assert_eq!(generation_text(" TRACE \n").as_deref(), Some(" TRACE \n"));
+    assert_eq!(generation_text("   "), None);
+}
+
 async fn generate_custom_model(
     endpoint: &str,
     model_name: Option<&str>,
@@ -427,8 +438,7 @@ async fn generate_with_gemini(
                 .and_then(|candidates| candidates.first())
                 .and_then(|candidate| candidate.content.as_ref())
                 .and_then(|content| content.parts.first())
-                .map(|part| part.text.trim().to_string())
-                .filter(|text| !text.is_empty())
+                .and_then(|part| generation_text(&part.text))
                 .ok_or_else(|| {
                     GeneratorError::Transient("gemini returned empty generation output".to_string())
                 })?;
@@ -513,8 +523,7 @@ async fn generate_with_openai(
                 .and_then(|v| v.first())
                 .and_then(|c| c.message.as_ref())
                 .and_then(|m| m.content.as_deref())
-                .map(|s| s.trim().to_string())
-                .filter(|text| !text.is_empty())
+                .and_then(generation_text)
                 .ok_or_else(|| {
                     GeneratorError::Transient("openai returned empty generation output".to_string())
                 })?;
@@ -606,8 +615,7 @@ async fn generate_with_anthropic(
                         .find(|b| b.block_type.as_deref() == Some("text"))
                 })
                 .and_then(|b| b.text.as_deref())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
+                .and_then(generation_text)
                 .ok_or_else(|| {
                     GeneratorError::Transient(
                         "anthropic returned empty generation output".to_string(),
@@ -701,8 +709,7 @@ async fn generate_with_openrouter(
                 .and_then(|v| v.first())
                 .and_then(|c| c.message.as_ref())
                 .and_then(|m| m.content.as_deref())
-                .map(|s| s.trim().to_string())
-                .filter(|text| !text.is_empty())
+                .and_then(generation_text)
                 .ok_or_else(|| {
                     GeneratorError::Transient(
                         "openrouter returned empty generation output".to_string(),

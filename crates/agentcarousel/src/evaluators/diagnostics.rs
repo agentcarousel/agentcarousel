@@ -229,6 +229,14 @@ mod tests {
     use crate::evaluators::rules::evaluate_case;
     use serde_json::json;
 
+    fn record(case: &Case, results: &[CaseResult]) -> Rotations {
+        let mut variants = ResponseVariants::default();
+        for result in results {
+            variants.observe(result.trace.final_output.as_deref());
+        }
+        Rotations::record(case, results, variants)
+    }
+
     fn scenario() -> Case {
         serde_json::from_value(json!({
             "id":"route", "input":{"messages":[]},
@@ -323,7 +331,7 @@ mod tests {
         result.status = CaseStatus::Failed;
         result.trace.final_output = Some("private reply".into());
         result.trace.steps[0].tool = Some("send".into());
-        let records = Rotations::record(&case, &[first, result.clone()]);
+        let records = record(&case, &[first, result.clone()]);
         let data = serde_json::to_value(records).unwrap();
         assert!(!data.to_string().contains("private"));
         for (i, ok) in [true, false].into_iter().enumerate() {
@@ -350,6 +358,49 @@ mod tests {
         assert_eq!(
             (d.required_tools_passed, d.forbidden_tools_passed),
             (None, None)
+        );
+    }
+
+    #[test]
+    fn variants_are_exact_local_and_exclude_missing_replies() {
+        let case = scenario();
+        let failed = |reply: &str| -> CaseResult {
+            serde_json::from_value(json!({
+                "case_id":"route","status":"failed",
+                "trace":{"steps":[],"final_output":reply},
+                "metrics":{"total_latency_ms":0}
+            }))
+            .unwrap()
+        };
+        let mut results = ["TRACE!", "TRACE!!", "TRACE!", "TRACE! ", "TRACE!!"]
+            .map(failed)
+            .to_vec();
+        let mut timeout = failed("");
+        timeout.status = CaseStatus::TimedOut;
+        timeout.trace.final_output = None;
+        results.push(timeout);
+        let records = record(&case, &results);
+        assert!(!records.variable());
+        assert_eq!(records.variant_counts, Some(vec![2, 2, 1]));
+        let ids = records
+            .attempts
+            .iter()
+            .map(|a| a.diagnostics.as_ref().unwrap().variant)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, [Some(1), Some(2), Some(1), Some(3), Some(2), None]);
+        let mut data = serde_json::to_value(records).unwrap();
+        assert!(!data.to_string().contains("TRACE!"));
+        data.as_object_mut().unwrap().remove("variant_counts");
+        assert!(serde_json::from_value::<Rotations>(data)
+            .unwrap()
+            .variant_counts
+            .is_none());
+
+        let fresh = record(&case, &[failed("TRACE!!"), failed("")]);
+        assert_eq!(fresh.variant_counts, Some(vec![1, 1]));
+        assert_eq!(
+            fresh.attempts[0].diagnostics.as_ref().unwrap().variant,
+            Some(1)
         );
     }
 

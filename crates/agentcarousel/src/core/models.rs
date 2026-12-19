@@ -766,6 +766,9 @@ pub struct Rotations {
     pub required: Vec<String>,
     pub forbidden: Vec<String>,
     pub attempts: Vec<Attempt>,
+    /// Entry i counts variant i + 1 in this case only. Older runs may lack counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_counts: Option<Vec<usize>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -779,18 +782,37 @@ pub struct Attempt {
     pub simulated_results: usize,
 }
 
+/// Lives only for the current case. Never serialize the response lookup.
+#[derive(Default)]
+pub(crate) struct ResponseVariants {
+    replies: std::collections::HashMap<String, usize>,
+    ids: Vec<Option<usize>>,
+    counts: Vec<usize>,
+}
+
+impl ResponseVariants {
+    pub(crate) fn observe(&mut self, output: Option<&str>) {
+        let id = output.map(|text| {
+            let index = *self.replies.entry(text.to_owned()).or_insert_with(|| {
+                self.counts.push(0);
+                self.counts.len() - 1
+            });
+            self.counts[index] += 1;
+            index + 1
+        });
+        self.ids.push(id);
+    }
+}
+
 impl Rotations {
-    pub(crate) fn record(case: &Case, results: &[CaseResult]) -> Self {
-        let mut variants = std::collections::HashMap::new();
+    pub(crate) fn record(case: &Case, results: &[CaseResult], variants: ResponseVariants) -> Self {
+        assert_eq!(results.len(), variants.ids.len());
         let attempts = results
             .iter()
             .enumerate()
             .map(|(index, result)| {
                 let steps = &result.trace.steps;
-                let variant = result.trace.final_output.as_deref().map(|s| {
-                    let next = variants.len() + 1;
-                    *variants.entry(s).or_insert(next)
-                });
+                let variant = variants.ids[index];
                 Attempt {
                     number: Some(index + 1),
                     diagnostics: Some(crate::evaluators::diagnostics::diagnose(
@@ -823,6 +845,7 @@ impl Rotations {
                 .collect(),
             forbidden: case.expected.forbidden_tools.clone().unwrap_or_default(),
             attempts,
+            variant_counts: Some(variants.counts),
         }
     }
 

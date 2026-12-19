@@ -403,6 +403,10 @@ fn reviewed_decision_is_independent_and_capture_is_private() {
             let data: Value = serde_json::from_reader(run).unwrap();
             let case = &data["cases"][0];
             assert_eq!(case["trace"]["final_output"], "done!!!");
+            assert_eq!(
+                case["metrics"]["rotations_v1"]["variant_counts"],
+                json!([2])
+            );
             let attempts = &case["metrics"]["rotations_v1"]["attempts"];
             for i in 0..2 {
                 let attempt = &attempts[i];

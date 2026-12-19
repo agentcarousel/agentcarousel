@@ -707,6 +707,7 @@ async fn run_case_eval(
 ) -> CaseResult {
     let runs = std::cmp::max(1, config.runs);
     let mut per_run_results = Vec::new();
+    let mut variants = crate::core::ResponseVariants::default();
     let base_seed = case.seed.unwrap_or(config.seed);
 
     for run_index in 0..runs {
@@ -734,6 +735,7 @@ async fn run_case_eval(
             mock_engine,
             &config.runner,
             Some(generator_unavailable.clone()),
+            &mut variants,
         )
         .await;
 
@@ -771,7 +773,7 @@ async fn run_case_eval(
         .as_ref()
         .and_then(|c| c.effectiveness_threshold)
         .unwrap_or(config.effectiveness_threshold);
-    super::aggregation::aggregate_case_results(&case, &per_run_results, runs, threshold)
+    super::aggregation::aggregate_case_results(&case, &per_run_results, runs, threshold, variants)
 }
 
 async fn evaluate_case_result(

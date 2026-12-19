@@ -15,7 +15,9 @@ use std::time::Instant;
 /// Run a single [`crate::Case`]: replay tool expectations against [`crate::MockEngine`], apply
 /// output rules when enabled, and return a [`crate::CaseResult`].
 pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfig) -> CaseResult {
-    run_case_inner(case, mock_engine, config, true, None).await
+    let mut result = run_case_inner(case, mock_engine, config, true, None).await;
+    Tracer::new(SecretScrubber).scrub_trace(&mut result.trace);
+    result
 }
 
 /// Same execution path as [`run_case`](crate::run_case) but skips embedded rules scoring
@@ -25,17 +27,26 @@ pub async fn run_case_unscored(
     mock_engine: &MockEngine,
     config: &RunnerConfig,
     generator_unavailable: Option<Arc<AtomicBool>>,
+    variants: &mut crate::core::ResponseVariants,
 ) -> CaseResult {
-    run_case_inner(
+    let mut result = run_case_inner(
         case,
         mock_engine,
         config,
         false,
         generator_unavailable.as_deref(),
     )
-    .await
+    .await;
+    record_and_scrub(&mut result.trace, variants);
+    result
 }
 
+fn record_and_scrub(trace: &mut ExecutionTrace, variants: &mut crate::core::ResponseVariants) {
+    variants.observe(trace.final_output.as_deref());
+    Tracer::new(SecretScrubber).scrub_trace(trace);
+}
+
+// Both callers scrub the returned trace before exposing it to evaluators or storage.
 async fn run_case_inner(
     case: Case,
     mock_engine: &MockEngine,
@@ -262,7 +273,7 @@ async fn run_case_inner(
 fn finish_case(
     case: Case,
     input: Vec<crate::core::Message>,
-    mut trace: ExecutionTrace,
+    trace: ExecutionTrace,
     mut metrics: Metrics,
     mut status: CaseStatus,
     mut error: Option<String>,
@@ -279,9 +290,6 @@ fn finish_case(
 
     metrics.total_steps = trace.steps.len() as u32;
     metrics.total_latency_ms = start.elapsed().as_millis() as u64;
-
-    let mut tracer = Tracer::new(SecretScrubber);
-    tracer.scrub_trace(&mut trace);
 
     CaseResult {
         case_id: case.id,
@@ -335,4 +343,32 @@ fn extract_output(response: serde_json::Value) -> String {
             .unwrap_or_else(|| serde_json::Value::Object(map).to_string()),
         other => other.to_string(),
     }
+}
+
+#[test]
+fn response_identity_precedes_scrubbing() {
+    let case: Case =
+        serde_json::from_value(json!({"id":"test","input":{"messages":[]},"expected":{}})).unwrap();
+    let mut variants = crate::core::ResponseVariants::default();
+    let results = [
+        "Bearer syntheticA",
+        "Bearer syntheticB",
+        "Bearer syntheticA",
+    ]
+    .map(|reply| {
+        let mut result = timeout_result(case.id.clone(), vec![], vec![]);
+        result.status = CaseStatus::Passed;
+        result.trace.final_output = Some(reply.into());
+        record_and_scrub(&mut result.trace, &mut variants);
+        assert_eq!(
+            result.trace.final_output.as_deref(),
+            Some("Bearer [REDACTED]")
+        );
+        result
+    });
+    let rotations = crate::core::Rotations::record(&case, &results, variants);
+    assert_eq!(rotations.variant_counts, Some(vec![2, 1]));
+    assert!(!serde_json::to_string(&rotations)
+        .unwrap()
+        .contains("synthetic"));
 }
