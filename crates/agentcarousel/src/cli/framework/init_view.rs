@@ -44,10 +44,13 @@ pub(super) fn planned_file(path: &Path, new: bool, conflict: bool) -> String {
         Some(".agc/mocks/calendar.json") => "Simulated tool results",
         _ => "Connect the agent to AgentCarousel",
     };
+    let width = console::Term::stderr().size().1 as usize;
+    let indent = if width < 60 { "    " } else { "            " };
+    let description = super::super::view::wrap(&format!("{indent}{purpose}"), width);
     format!(
-        "  {status}  {}\n            {}",
+        "  {status}  {}\n{}",
         style(path.display()).bold(),
-        style(purpose).dim()
+        style(description).dim()
     )
 }
 

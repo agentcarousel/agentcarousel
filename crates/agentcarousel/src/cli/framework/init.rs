@@ -363,6 +363,8 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
     summary["dry_run"] = args.dry_run.into();
     summary["next"] = next.into();
     if !json && !verbose {
+        let width = console::Term::stderr().size().1 as usize;
+        let prose = |s: &str| super::super::view::wrap(s, width);
         eprintln!("{label}");
         eprintln!("Project directory: {}", root.display());
         section("Integration files");
@@ -373,23 +375,33 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
             );
         }
         if missing_dirs > 0 {
-            eprintln!("\n  Directories to create for the local integration  {missing_dirs}");
+            if width < 60 {
+                eprintln!("\n  Directories to create  {missing_dirs}");
+            } else {
+                eprintln!("\n  Directories to create for the local integration  {missing_dirs}");
+            }
         }
         if !conflicts.is_empty() {
             eprintln!(
                 "\n{}",
-                style("Setup blocked. Existing files will be preserved.")
+                style(prose("Setup blocked. Existing files will be preserved."))
                     .red()
                     .bold()
             );
         } else if args.dry_run {
             eprintln!("\n{}", style("Dry run. No files written.").yellow());
             if !new.is_empty() || missing_dirs > 0 {
-                eprintln!("Run again without --dry-run to apply this plan.");
+                eprintln!(
+                    "{}",
+                    prose("Run again without --dry-run to apply this plan.")
+                );
             }
         } else if !new.is_empty() || missing_dirs > 0 {
             eprintln!(
-                "\nOnly missing files and directories will be created. The agent will not run."
+                "\n{}",
+                prose(
+                    "Only missing files and directories will be created. The agent will not run."
+                )
             );
         }
     } else if !args.yes && !args.dry_run {

@@ -54,6 +54,10 @@ def terminal(project, args, answers="", width=96, **settings):
 def check(root):
     project = root / "parcel-review"
     shutil.copytree(EXAMPLE / "original", project)
+    code, preview = terminal(project, ["init", "prompt.md", "--dry-run", "--no-color"], width=44)
+    assert code == 0 and "Directories to create" in preview, preview
+    assert "local target" in preview and not (project / ".agc").exists(), preview
+    assert all(len(line) <= 44 for line in preview.splitlines()), preview
     code, screen = terminal(project, ["init", "prompt.md"], "y\n")
     assert code == 0 and "agc discover" in screen, screen
     code, screen = terminal(project, ["carousel", "--replay", "--no-color"])
