@@ -6,8 +6,8 @@ Start with [the four-command walkthrough](#try-a-skill-and-an-agent), [a recorde
 
 ## Install AgentCarousel
 
-The four-command workflow is part of the upcoming **AgentCarousel 0.17.0**.
-For a local preview, start at the root of a checkout containing the redesign.
+The four-command workflow requires **AgentCarousel 0.17.0** or later.
+To build 0.17.0 locally, start at the root of the source checkout.
 Use Rust 1.95 or later on macOS or Linux.
 
 ```sh

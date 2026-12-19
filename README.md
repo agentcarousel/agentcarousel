@@ -17,21 +17,40 @@ Your application expects `TRACE`. A new instruction makes the model return `TRAC
 
 [Try the five parcel cases offline or with a live model](examples/conflicting-instructions/README.md). In the two-rotation replay below, 8 of 10 decisions are correct and only 2 replies match exactly. The second recording shows how to inspect the failures and verify the evidence.
 
-| Compare recorded answers | Investigate and verify |
-| --- | --- |
-| ![Replaying five parcel cases before and after changing the recorded answers](docs/assets/parcel-conflict.gif) | ![Inspecting the failed run and verifying both archives](docs/assets/parcel-investigation.gif) |
+![Replaying five parcel cases before and after changing the recorded answers](docs/assets/parcel-conflict.gif)
+
+<details>
+<summary>Investigate the regression and verify both archives</summary>
+
+![Inspecting the failed run and verifying both archives](docs/assets/parcel-investigation.gif)
+
+</details>
 
 ## See the workflow
 
-These recordings use the [parcel examples](docs/getting-started.md#try-a-skill-and-an-agent). Each skips one proposal during review and loads the checked-in tests for two rotations. The skill passes 9 of 12 attempts. It fails both attempts on the duplicate ticket and gives inconsistent answers when data is missing. The rules agent passes all 16 attempts and saves a baseline.
+These [parcel examples](docs/getting-started.md#try-a-skill-and-an-agent) use a local Ollama model for discovery. Each recording skips a proposal and runs the checked-in tests twice. Playback timing is shortened.
 
-| Skill with local Ollama | LangGraph agent with simulated tools |
-| --- | --- |
-| ![Parcel Review passes nine of twelve attempts](docs/assets/parcel-review-workflow.gif) | ![Parcel Desk runs eight cases and saves a baseline](docs/assets/parcel-desk-workflow.gif) |
+<details>
+<summary>Skill · Parcel Review passes 9 of 12 attempts</summary>
+
+The live model fails both attempts on the duplicate ticket and gives two different answers when data is missing. Your results may vary.
+
+![Parcel Review with local Ollama](docs/assets/parcel-review-workflow.gif)
+
+</details>
+
+<details>
+<summary>LangGraph agent · Parcel Desk passes all 16 attempts</summary>
+
+The rules agent uses simulated tools. All eight cases pass on both rotations, so AgentCarousel saves a baseline.
+
+![Parcel Desk with simulated tools](docs/assets/parcel-desk-workflow.gif)
+
+</details>
 
 ## Installation
 
-The redesigned CLI is in preparation for **0.17.0**. Version 0.16.0 lacks `agc carousel`. To try the new workflow before release, build from a checkout containing the [0.17.0 changes](CHANGELOG.md) with Rust 1.95 or later.
+The four-command workflow requires **AgentCarousel 0.17.0** or later. Check `agc --version` before starting. To build [0.17.0](CHANGELOG.md) from source, run these commands at the root of the checkout with Rust 1.95 or later.
 
 ```sh
 cargo build --locked --bin agc
