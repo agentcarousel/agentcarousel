@@ -340,7 +340,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
         }
     }
     let policy = format!(
-        "{policy} Test behavior independently of sample wording. Prefer deterministic decisions and actions where applicable. For free text use behavior, an array of independent criteria describing required facts, intent or prohibited claims. Allow paraphrases. Never infer a wording constraint from an example. Only use equals for an explicit exact output contract, or contains for explicitly required literal fragments. Cite that instruction in source and explain the need in why. A substring cannot prove meaning or rule out negation. Also return top-level requirements, assumptions and issues as arrays of short strings. Flag conflicting output formats and inferred input fields. Use unresolved for unsupported behavior. Preserve explicit JSON field names and types. For an explicit finite set of decision codes, propose decision with value and allowed labels separately from the exact reply. Omit decision for free text. Return between 1 and {} cases. Never exceed this limit. Use concise examples.",
+        "{policy} Test behavior independently of sample wording. Prefer deterministic decisions and actions where applicable. For an explicit JSON output contract use fields, an array of objects with field (key or JSON pointer) and value (expected nonempty scalar as text). Other fields may vary. Do not combine fields with decision, equals or contains. For free text use behavior, an array of independent criteria describing required facts, intent or prohibited claims. Allow paraphrases. Never infer a wording constraint from an example. Only use equals for an explicit exact output contract, or contains for explicitly required literal fragments. Cite that instruction in source and explain the need in why. A substring cannot prove meaning or rule out negation. Also return top-level requirements, assumptions and issues as arrays of short strings. Flag conflicting output formats and inferred input fields. Use unresolved for unsupported behavior. Preserve explicit JSON field names and types. For an explicit finite set of decision codes, propose decision with value and allowed labels separately from the exact reply. Omit decision for free text. Return between 1 and {} cases. Never exceed this limit. Use concise examples.",
         args.limit
     );
     let input = json!({"agent":agent,"framework":framework,"limit":args.limit,"evidence":evidence,"existing_case_ids":existing.keys().take(200).collect::<Vec<_>>()});
@@ -364,6 +364,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
                     json!({"type":"array","items":{"type":"string"},"maxItems":12});
             }
             let item = &mut body["format"]["properties"]["cases"]["items"];
+            item["properties"]["fields"] = json!({"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["field","value"],"properties":{"field":{"type":"string","minLength":1},"value":{"type":"string","minLength":1}}}});
             item["properties"]["behavior"] = json!({"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1}});
             item["properties"]["decision"] = json!({"type":"object","additionalProperties":false,"required":["value","allowed"],"properties":{"value":{"type":"string"},"allowed":{"type":"array","minItems":1,"items":{"type":"string"}}}});
             if framework == "skill" {
@@ -377,8 +378,13 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
                 remaining["properties"]["equals"]["minLength"] = json!(1);
                 remaining["properties"]["contains"]["minItems"] = json!(1);
                 remaining["properties"]["contains"]["items"]["minLength"] = json!(1);
-                for field in ["equals", "contains", "behavior", "decision"] {
+                for field in ["fields", "equals", "contains", "behavior", "decision"] {
                     let mut choice = remaining.clone();
+                    if field == "fields" {
+                        for key in ["equals", "contains", "decision"] {
+                            choice["properties"].as_object_mut().unwrap().remove(key);
+                        }
+                    }
                     if field == "equals" {
                         choice["properties"]
                             .as_object_mut()

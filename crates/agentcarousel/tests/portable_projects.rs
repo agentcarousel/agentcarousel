@@ -934,3 +934,85 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     assert_eq!(result["diagnostics"]["held_attempts"], 2);
     assert_eq!(result["baseline_created"], false);
 }
+
+#[test]
+fn five_different_explanations_pass_the_same_field_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::remove_file(dir.join(".agc/fixtures/cases.yaml")).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        "Return JSON with decision TRACE and hours 48. Explain in your own words.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let batch = json!({"cases":[{"id":"route","description":"Route the shipment","messages":[{"role":"user","content":"Where is my shipment?"}],"why":"Check routing and delay","source":"SKILL.md:1","severity":"high","basis":"documented","fields":[{"field":"decision","value":"TRACE"},{"field":"/hours","value":"48"}]}]});
+    let _request = server
+        .mock("POST", "/api/generate")
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    ok(
+        &dir,
+        &["review", "--accept", pending[0]["id"].as_str().unwrap()],
+    );
+    let replies = [
+        "We can trace it now.",
+        "It is time to investigate.",
+        "A trace is available.",
+        "The waiting period is over.",
+        "We can investigate today.",
+    ]
+    .map(|text| {
+        let content = json!({"decision":"TRACE","hours":48,"message":text}).to_string();
+        server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create()
+    });
+    let endpoint = format!("{}/api/chat", server.url());
+    let args = [
+        "carousel",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &endpoint,
+    ];
+    let run = ok(&dir, &[&args[..], &["--runs", "5"]].concat());
+    for reply in replies {
+        reply.assert();
+    }
+    assert_eq!(run["cases"]["demo/route"]["passed"], 5);
+    assert_eq!(
+        run["cases"]["demo/route"]["variation"]["response_variation"]["distinct"],
+        5
+    );
+    assert_eq!(run["diagnostics"]["failed_attempts"], 0);
+    for content in [
+        r#"{"decision":"TRACE","hours":480}"#,
+        r#"{"decision":"TRACE"}"#,
+        "not JSON",
+    ] {
+        let request = server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create();
+        let out = agc(&dir).args(args).args(["--runs", "1"]).assert().code(1);
+        request.assert();
+        let failed: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(failed["diagnostics"]["failures"]["output_mismatch"], 1);
+    }
+}

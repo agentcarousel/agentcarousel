@@ -143,10 +143,35 @@ Run `agc review` to inspect proposed messages, assertions and simulated tool res
 | `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
 | `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
 | `--list` | Print pending proposals as JSON without making decisions. |
-| `--accept ID` | Accept a proposal by its review ID. Repeat for multiple proposals. |
+| `--accept ID` | Accept a proposal by its review ID. Repeat for proposals without literal checks. |
+| `--accept ID --literal-reason REASON` | Explain why one pending whole-reply or substring assertion must match literally. The local review record keeps the reason. |
 | `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
 
 Review compares the proposed JSON field types with single-line or multiline JSON examples on consecutive lines in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
+
+### Choose what must stay consistent
+
+Review what the application depends on. A change in wording alone does not fail a case. Discovery proposes the following checks. Inspect `methods` and `requires_literal_reason` in `agc review --list` before scripted acceptance.
+
+| What matters | Proposal | What the check establishes |
+|---|---|---|
+| A routing label | `decision` | Recognizes one configured decision, including supported punctuation and repetitions. Free-form prose is outside this check. |
+| Values in a JSON reply | `fields` | Compares a key or JSON Pointer with a nonempty expected text value. Other fields may vary. This comparison does not enforce JSON types. |
+| Actions | `required`, `forbidden` | Checks calls against the available trace. Replay cannot prove what a live application did. |
+| Meaning, facts or tone in prose | `behavior` | Creates up to 12 equally weighted rubric items. Rules leave these for human review. |
+| An exact protocol or mandatory phrase | `equals`, `contains` | Checks literal text. A substring may also occur in a denial. |
+
+For example, [five different messages can satisfy one routing contract](../examples/variable-wording/README.md). Include a behavior criterion as well if the message itself matters. A rule that checks only `48` could also match `480` as a substring.
+
+In interactive review choose **Edit → 9** to replace literal wording with a behavior criterion. Choose **Edit → 10** to remove the literal checks when another check already covers the requirement. Review other checks separately. A decision check still rejects arbitrary prose. To keep a literal check, supply a reason when accepting it. For a script, use one ID at a time.
+
+```sh
+agc review --accept ID --literal-reason "The router reads the entire reply as a case-sensitive code"
+```
+
+This requirement applies to pending proposals, including older drafts. Existing reviewed fixtures keep their original checks. The CLI records your reason but cannot establish whether it is accurate.
+
+An undecided rubric item holds an otherwise passing case at `needs_human_review`. Inspect the fixture and `agc report show RUN_ID`. Only the representative reply is normally retained. If reviewing every reply is necessary, consider the privacy implications before enabling `--capture-responses`. A held run exits nonzero and cannot become an automatic baseline. See `diagnostics.held_attempts` separately from `diagnostics.failed_attempts`. For supported evaluation modes, `agc eval --judge` enables model assessment explicitly. A judge can be wrong and may send data to the configured provider. A judge score cannot override a failed mandatory rule.
 
 ### Explicit input and tool requirements
 

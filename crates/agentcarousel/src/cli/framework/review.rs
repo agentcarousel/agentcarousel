@@ -54,6 +54,13 @@ struct Message {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FieldCheck {
+    field: String,
+    value: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Candidate {
     pub id: String,
     description: String,
@@ -66,6 +73,8 @@ pub(super) struct Candidate {
     contains: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     behavior: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<FieldCheck>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     equals: Option<String>,
     #[serde(default)]
@@ -92,6 +101,9 @@ impl Candidate {
         }
         if !self.required.is_empty() || !self.forbidden.is_empty() {
             methods.push("Check actions against tool traces. Simulated calls cannot establish real behavior.");
+        }
+        if !self.fields.is_empty() {
+            methods.push("JSON field values match as text. Other fields may vary. This does not validate types or prose.");
         }
         if !self.behavior.is_empty() {
             methods.push("Behavior criteria allow paraphrases. Rules leave meaning for human review. A model judge requires explicit opt-in and can be wrong.");
@@ -248,6 +260,29 @@ impl Draft {
                 .contains
                 .iter()
                 .map(|s| json!({"kind":"contains","value":s}))
+                .collect::<Vec<_>>());
+        }
+        if !c.fields.is_empty() {
+            if c.literal() || c.decision.is_some() {
+                return Err(
+                    "Use JSON fields separately from whole-reply text and decision label checks"
+                        .into(),
+                );
+            }
+            let mut seen = BTreeSet::new();
+            if c.fields.len() > 12
+                || c.fields.iter().any(|f| {
+                    f.field.trim().is_empty() || f.value.trim().is_empty() || !seen.insert(&f.field)
+                })
+            {
+                return Err(
+                    "Use up to 12 distinct JSON fields with nonempty expected values".into(),
+                );
+            }
+            expected["output"] = json!(c
+                .fields
+                .iter()
+                .map(|f| json!({"kind":"equals","field":f.field,"value":f.value}))
                 .collect::<Vec<_>>());
         }
         if !c.behavior.is_empty() {
@@ -649,6 +684,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         super::super::view::wrap(method, console::Term::stderr().size().1 as usize)
                     );
                 }
+                for f in &c.fields {
+                    eprintln!("JSON field  {:?} must equal {:?}", f.field, f.value);
+                }
                 for criterion in &c.behavior {
                     eprintln!("Behavior  {}", safe(criterion));
                 }
@@ -904,13 +942,21 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
         "8" => return external(draft, path),
         "9" => {
             let criterion = ask("What must the reply accomplish? Wording may vary.")?;
-            if criterion.is_empty(){ return Ok(()); }
+            if criterion.is_empty() {
+                return Ok(());
+            }
             c.behavior.push(criterion);
-            c.equals=None;
+            c.equals = None;
             c.contains.clear();
         }
         "10" => {
-            c.equals=None;
+            if c.decision.is_none() && c.behavior.is_empty() && c.fields.is_empty()
+                && c.required.is_empty() && c.forbidden.is_empty()
+            {
+                eprintln!("Keep at least one check. Choose 9 to describe the intended behavior.");
+                return Ok(());
+            }
+            c.equals = None;
             c.contains.clear();
         }
         _ => return Ok(()),
@@ -929,4 +975,23 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
     persist(path, &next, true)?;
     *draft = next;
     Ok(())
+}
+
+#[test]
+fn wording_requires_independent_confirmation_and_a_consistent_decision() {
+    let mut c: Candidate = serde_json::from_value(json!({
+        "id":"deliver","description":"Route","messages":[],"severity":"medium","why":"model suggested",
+        "source":"prompt.md:1","basis":"documented","contains":["deliver"]
+    })).unwrap();
+    assert!(c.confirm_literal(None).is_err());
+    assert!(c.confirm_literal(Some("required token")).is_ok());
+    c.contains.clear();
+    c.decision = Some(Decision {
+        value: "TRACE".into(),
+        allowed: vec!["TRACE".into(), "WAIT".into()],
+    });
+    c.equals = Some("WAIT".into());
+    assert!(c.confirm_literal(Some("code required")).is_err());
+    c.equals = None;
+    assert!(c.confirm_literal(None).is_ok());
 }

@@ -1,0 +1,16 @@
+schema_version: 1
+skill_or_agent: parcel-update
+cases:
+  - id: parcel-update/cutoff
+    input:
+      messages:
+        - role: user
+          content: My shipment is 48 hours overdue. What can I do?
+    expected:
+      output:
+        - kind: equals
+          field: decision
+          value: TRACE
+        - kind: equals
+          field: /hours
+          value: "48"
