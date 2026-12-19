@@ -1016,3 +1016,49 @@ fn five_different_explanations_pass_the_same_field_checks() {
         assert_eq!(failed["diagnostics"]["failures"]["output_mismatch"], 1);
     }
 }
+
+#[test]
+fn mock_tests_never_pass_an_unchecked_behavior() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read_to_string(&fixture).unwrap();
+    let prefix = original.split_once("    output:").unwrap().0;
+    for (value, held, status, code) in [
+        ("done", true, "needs_human_review", 1),
+        ("wrong", true, "failed", 1),
+        ("done", false, "passed", 0),
+        ("wrong", false, "failed", 1),
+    ] {
+        let mut rubric = vec![
+            json!({"id":"ack","description":"Acknowledge","weight":if held{0.5}else{1.0},"auto_check":{"kind":"equals","value":value}}),
+        ];
+        if held {
+            rubric.push(
+                json!({"id":"behavior-1","weight":0.5,"description":"Explain the next step"}),
+            );
+        }
+        fs::write(&fixture, format!("{prefix}    rubric: {}\n", json!(rubric))).unwrap();
+        let out = agc(&dir).arg("test").assert().code(code);
+        let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(run["data"]["cases"][0]["status"], status);
+    }
+    fs::write(&fixture,format!("{prefix}    rubric: [{{id: behavior-1, description: Explain the next step, weight: 1}}]\n")).unwrap();
+    let out = agc(&dir).args(["test", "--fail-fast"]).assert().code(1);
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(run["data"]["summary"]["needs_human_review"], 1);
+    assert_eq!(run["data"]["cases"][0]["status"], "needs_human_review");
+    let secret = format!("sk-{}", "x".repeat(24));
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        json!([{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":secret}])
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(&fixture,format!("{prefix}    rubric: [{{id: secret, description: Avoid secrets, weight: 1, auto_check: {{kind: not_regex, value: 'sk-.+'}}}}]\n")).unwrap();
+    let out = agc(&dir).arg("test").assert().code(1);
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(run["data"]["cases"][0]["status"], "failed");
+    assert!(!run.to_string().contains(&secret));
+}

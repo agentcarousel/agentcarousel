@@ -3,7 +3,7 @@ use super::{agent_adapter, generator, GenerationMode, RunnerConfig};
 use crate::core::{
     Case, CaseResult, CaseStatus, ExecutionTrace, Metrics, StepKind, TraceSource, TraceStep,
 };
-use crate::evaluators::evaluate_case;
+use crate::evaluators::{evaluate_case, Evaluator, RulesEvaluator};
 use crate::fixtures::{MockEngine, MockReply};
 use serde_json::json;
 use std::sync::{
@@ -15,7 +15,50 @@ use std::time::Instant;
 /// Run a single [`crate::Case`]: replay tool expectations against [`crate::MockEngine`], apply
 /// output rules when enabled, and return a [`crate::CaseResult`].
 pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfig) -> CaseResult {
-    let mut result = run_case_inner(case, mock_engine, config, true, None).await;
+    // The lightweight assertion path does not score rubric items. For rubric cases
+    // use the same deterministic evaluator as eval, without invoking a model.
+    let rubric = case
+        .expected
+        .rubric
+        .as_ref()
+        .is_some_and(|items| !items.is_empty());
+    let mut result = if rubric {
+        let mut result = run_case_inner(case.clone(), mock_engine, config, false, None).await;
+        if result.status == CaseStatus::Passed {
+            match RulesEvaluator.evaluate(&case, &result) {
+                Ok(mut scores) => {
+                    // The test runner checks the original trace. A failing pattern can
+                    // quote matched output, so scrub it before storing the rationale.
+                    for item in &mut scores.rubric_scores {
+                        if let Some(text) = &mut item.rationale {
+                            let (clean, changed) = SecretScrubber.scrub_string(text);
+                            *text = clean;
+                            result.trace.redacted |= changed;
+                        }
+                    }
+                    if !scores.passed {
+                        result.status = CaseStatus::Failed;
+                        result.error = Some("A deterministic check failed.".into());
+                    } else if scores
+                        .rubric_scores
+                        .iter()
+                        .any(|item| item.needs_human_review())
+                    {
+                        result.status = CaseStatus::NeedsHumanReview;
+                        result.error = Some("A rubric criterion needs human review.".into());
+                    }
+                    result.eval_scores = Some(scores);
+                }
+                Err(err) => {
+                    result.status = CaseStatus::Error;
+                    result.error = Some(err.to_string());
+                }
+            }
+        }
+        result
+    } else {
+        run_case_inner(case, mock_engine, config, true, None).await
+    };
     Tracer::new(SecretScrubber).scrub_trace(&mut result.trace);
     result
 }

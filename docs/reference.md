@@ -284,7 +284,9 @@ Exits `0` when there are no reported errors, or `2` for validation errors, inclu
 
 ## agc test
 
-Run fixtures against scripted mock responses. With no paths, agc uses the nearest project or falls back to `fixtures/`. The command always uses the mock generator and needs no API keys.
+Run fixtures against scripted mock responses. The rules evaluator runs deterministic rubric checks. If any of those checks fail, the case fails. If the remaining criteria require judgment, an otherwise passing case stays at `needs_human_review`. Both outcomes block the default test gate. An explicit severity filter can change the exit code without changing case status.
+
+With no paths, agc uses the nearest project or falls back to `fixtures/`. The command always uses the mock generator and needs no API keys.
 
 ```bash
 agc test [paths] [flags]
