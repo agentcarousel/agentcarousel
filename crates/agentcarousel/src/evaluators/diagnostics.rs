@@ -164,6 +164,9 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
             )
         }
     }
+    if result.status == CaseStatus::Failed && d.failures.is_empty() {
+        d.failures.push("unknown".into());
+    }
     d
 }
 
@@ -270,5 +273,58 @@ mod tests {
         case.expected.tool_sequence = None;
         case.expected.forbidden_tools = Some(vec!["send".into()]);
         assert!(!evaluate_case(&case, &trace).passed);
+    }
+
+    #[test]
+    fn structured_causes_are_independent_of_error_text() {
+        let mut case = scenario();
+        let mut result: CaseResult = serde_json::from_value(json!({
+            "case_id":"route","status":"failed","error":"timeout",
+            "trace":{"steps":[],"final_output":"TRACE"},
+            "metrics":{"total_latency_ms":0}
+        }))
+        .unwrap();
+        assert_eq!(diagnose(&case, &result, None).failures, ["unknown"]);
+        for (reply, reason) in [
+            ("REVIEW", "decision_mismatch"),
+            ("TRACE or REVIEW", "decision_ambiguous"),
+            ("not TRACE", "decision_unrecognized"),
+        ] {
+            result.trace.final_output = Some(reply.into());
+            assert_eq!(
+                diagnose(&case, &result, None).failures,
+                [reason, "output_mismatch"]
+            );
+        }
+        result.trace.final_output = Some("TRACE!".into());
+        case.expected.tool_sequence =
+            Some(serde_json::from_value(json!([{"tool":"find"},{"tool":"read"}])).unwrap());
+        case.expected.forbidden_tools = Some(vec!["send".into()]);
+        for (index, tool) in ["send", "read", "find"].iter().enumerate() {
+            result.trace.steps.push(
+                serde_json::from_value(json!({
+                    "kind":"tool_call","source":"observed","tool":tool,"latency_ms":0,"index":index
+                }))
+                .unwrap(),
+            );
+            let cause = if index < 2 {
+                "required_tool_missing"
+            } else {
+                "tool_sequence"
+            };
+            assert_eq!(
+                diagnose(&case, &result, None).failures,
+                ["output_format", "forbidden_tool_called", cause]
+            );
+        }
+        for (status, reason) in [
+            (CaseStatus::Error, "execution_error"),
+            (CaseStatus::TimedOut, "timeout"),
+        ] {
+            result.status = status;
+            let d = diagnose(&case, &result, None);
+            assert_eq!(d.failures, [reason]);
+            assert_eq!((d.decision_passed, d.output_passed), (None, None));
+        }
     }
 }

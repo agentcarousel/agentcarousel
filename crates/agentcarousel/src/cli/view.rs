@@ -76,6 +76,7 @@ fn field(label: &str, value: &str, width: usize) -> String {
 pub fn totals(cases: &Value) -> Value {
     let mut totals = json!({});
     let mut failures = BTreeMap::<&str, usize>::new();
+    let mut failed = 0;
     for (key, label) in [
         ("decision_passed", "Correct decisions"),
         ("output_passed", "Output compliant"),
@@ -95,14 +96,21 @@ pub fn totals(cases: &Value) -> Value {
                 "execution" => Some(!matches!(a["status"].as_str(), Some("timed_out" | "error"))),
                 _ => d[key].as_bool(),
             };
-            if key == "overall" {
-                for f in d["failures"]
+            if key == "overall"
+                && matches!(a["status"].as_str(), Some("failed" | "error" | "timed_out"))
+            {
+                failed += 1;
+                let categories = d["failures"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
-                {
-                    *failures.entry(f).or_default() += 1
+                    .collect::<BTreeSet<_>>();
+                if categories.is_empty() {
+                    *failures.entry("unknown").or_default() += 1;
+                }
+                for category in categories {
+                    *failures.entry(category).or_default() += 1;
                 }
             }
             if let Some(ok) = ok {
@@ -131,6 +139,7 @@ pub fn totals(cases: &Value) -> Value {
     if measured > 0 {
         totals["response_variation"] = json!({"varying":varying,"total":measured});
     }
+    totals["failed_attempts"] = json!(failed);
     totals["failures"] = json!(failures);
     totals
 }
@@ -164,6 +173,9 @@ pub fn summary(current: &Value, previous: &Value) {
             );
         }
         println!("{}", field("Varying replies", &value, width));
+    }
+    if let Some(n) = current["failed_attempts"].as_u64().filter(|n| *n > 0) {
+        println!("{}", field("Failed attempts", &n.to_string(), width));
     }
     for (name, n) in current["failures"].as_object().into_iter().flatten() {
         println!(
@@ -296,4 +308,19 @@ fn safe_fields() {
         "  Source\n    a\\u{1b}]8\\u{7}"
     );
     assert_eq!(field("Model", "短", 110), "  Model                 短");
+}
+
+#[test]
+fn failure_counts_do_not_double_count_or_guess_historical_causes() {
+    let result = totals(&json!({"route":{"observations":[
+        {"status":"failed","diagnostics":{"failures":["output_format","required_tool_missing","output_format"]}},
+        {"status":"failed","error":"timeout"},
+        {"status":"passed"},
+        {"status":"needs_human_review"}
+    ]}}));
+    assert_eq!(result["failed_attempts"], 2);
+    assert_eq!(
+        result["failures"],
+        json!({"output_format":1,"required_tool_missing":1,"unknown":1})
+    );
 }
