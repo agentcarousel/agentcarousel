@@ -686,7 +686,27 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 }
                 if v["comparison"].is_null() {
                     if v["baseline_created"] != true && v["suite_changes"].is_null() {
-                        println!("{}",wrap("No baseline saved. Inspect failed checks, correct the implementation or expectation and rerun agc carousel. The first fully passing run becomes the baseline.",width))
+                        println!("{}", console::style("No baseline saved.").yellow().bold());
+                        let rerun = if v["mode"] == "replay" {
+                            "agc carousel --replay"
+                        } else {
+                            "agc carousel"
+                        };
+                        for line in [
+                            "This mode has no passing reference yet. Some required checks failed or were incomplete.",
+                            "Inspect the report and correct the implementation or expectation.",
+                            "The first fully passing run becomes the baseline.",
+                        ] {
+                            println!("{}",wrap(line,width));
+                        }
+                        println!(
+                            "{}",
+                            pair(
+                                "Then rerun",
+                                &console::style(rerun).cyan().to_string(),
+                                width
+                            )
+                        );
                     }
                 } else {
                     println!(

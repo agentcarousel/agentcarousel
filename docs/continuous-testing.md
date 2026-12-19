@@ -6,7 +6,9 @@ Review test proposals locally and commit the accepted fixtures, project manifest
 
 Run `agc carousel` in a trusted workspace. Each accepted test runs five times. The first run with all attempts passing becomes the baseline for this project and execution mode. Live, agent and replay results have separate baselines. A failed first evaluation still produces evidence.
 
-An explicit `--baseline ID_OR_TAG` takes priority over a compatible run tagged `stable`, then the automatic baseline. To deliberately replace the reference, inspect a completed carousel and, from its project directory, run `agc compare tag RUN_ID --name stable`. Use `agc report list` to find IDs.
+If the first run fails, inspect `agc report show RUN_ID`. Check the expected decision and the exact reply separately. A correct decision can still fail a strict output check. Use `--verbose` to see each attempt, its checks and its response variant. Individual replies are available only when captured. Fix the implementation or the reviewed expectation and rerun in the same mode. For replay, use `agc carousel --replay` with the intended recordings. Editing the prompt alone cannot change a recorded reply.
+
+An explicit `--baseline ID_OR_TAG` takes priority over a compatible run tagged `stable`, then the automatic baseline. To deliberately replace the reference, inspect a completed carousel and, from its project directory, run `agc compare tag RUN_ID --name stable`. This also works for a deliberately chosen imperfect reference. Tagging it does not change the evaluation result. Use `agc report list` to find IDs.
 
 Run `agc carousel --require-baseline --json` on subsequent builds. Changes to tests, mock matching rules or simulated tool results invalidate the overall comparison. In replay mode, you can change the recorded agent replies while keeping those checks fixed. A replay baseline from an older build may need to be established again. Review the new suite and establish a fresh reference before gating on it. Changes to a prompt or application are expected. Review comparison warnings about model or other settings.
 

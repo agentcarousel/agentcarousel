@@ -88,6 +88,16 @@ def check(root):
     code, screen = terminal(project, ["review", "--json"])
     assert code == 0 and json.loads(screen)[0]["draft"]["candidate"]["equals"] == "TRACE", screen
     shutil.copyfile(EXAMPLE / "fixtures/cases.yaml", project / ".agc/fixtures/cases.yaml")
+    # A failed first run leaves room for the first passing automatic reference.
+    recordings = project / ".agc/mocks/responses.json"
+    shutil.copyfile(EXAMPLE / "recordings/modified.json", recordings)
+    args = ["carousel", "--replay", "--runs", "2", "--no-color"]
+    code, first = terminal(project, args, width=44)
+    assert code == 1 and "No baseline saved." in first and "Then rerun  agc carousel --replay" in first, first
+    assert "first fully passing run" in first and "quarantin" not in first.lower()
+    marker = project / ".agc/evidence/replay-baseline"
+    assert not marker.exists()
+    failed_id = first.split("agc report show ")[1].split()[0]
     for version in ("original", "modified"):
         shutil.copyfile(EXAMPLE / version / "prompt.md", project / "prompt.md")
         shutil.copyfile(EXAMPLE / "recordings" / (version + ".json"),
@@ -108,6 +118,7 @@ def check(root):
         assert ("Regression detected" if plain else "Evaluation passed") in text, text
         assert "Evidence integrity verified (unsigned)" in text and "/run.tar.gz" in text
         assert f"Consistently passed {1 if plain else 5}" in text
+        assert marker.read_text() != failed_id and "No baseline saved." not in text
         if plain:
             assert "right decision" in text and text.count("    Received") == 1, text
             assert "Consistently failed 4" in " ".join(text.split()), text
@@ -122,6 +133,12 @@ def check(root):
             assert 'Received  "TRACE!!!"' in report and "^^^" in report
             assert "Variant 1" in report and "No individual replies" in report
             assert "deterministic checks failed:" not in report, report
+            assert "agc report show" not in report and "quarantin" not in report.lower()
+    # Explicit selection can deliberately supersede the passing reference.
+    code, tag = terminal(project, ["compare", "tag", failed_id, "--name", "stable"])
+    assert code == 0, tag
+    code, result = terminal(project, [*args, "--json", "--require-baseline"])
+    assert code == 1 and json.loads(result)["comparison"]["delta"]["baseline_run_id"] == failed_id, result
 
 
 if __name__ == "__main__":
