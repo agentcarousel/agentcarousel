@@ -33,6 +33,9 @@ pub struct ReviewArgs {
     /// Accept a pending proposal by review ID (repeatable).
     #[arg(long, conflicts_with = "reject")]
     accept: Vec<String>,
+    /// Confirm that one accepted proposal deliberately tests invalid input.
+    #[arg(long, requires = "accept")]
+    negative_input: bool,
     /// Reject a pending proposal by review ID (repeatable).
     #[arg(long)]
     reject: Vec<String>,
@@ -89,9 +92,31 @@ pub(super) struct Draft {
     pub candidate: Candidate,
 }
 impl Draft {
-    fn ensure_resolved(&self) -> Result<(), String> {
+    pub(super) fn rule_conflicts(&self) -> Result<Vec<String>, String> {
+        self.check_rules(false)
+    }
+    fn check_rules(&self, negative_input: bool) -> Result<Vec<String>, String> {
+        let Some(rules) = self.analysis.as_ref().and_then(|a| a.get("rules")) else {
+            return Ok(vec![]);
+        };
+        let rules: super::requirements::Rules = serde_json::from_value(rules.clone())
+            .map_err(|_| "Invalid discovery rules. Run agc discover again")?;
+        Ok(rules.check(
+            self.candidate
+                .messages
+                .iter()
+                .filter(|m| !negative_input && m.role == "user")
+                .map(|m| m.content.as_str()),
+            &self.candidate.required,
+        ))
+    }
+    fn ensure_resolved(&self, negative_input: bool) -> Result<(), String> {
         if let Some(issue) = &self.issue {
             return Err(format!("Conflicting instructions. Run agc review --resolve {issue} --choice exact or choose custom with --value"));
+        }
+        let conflicts = self.check_rules(negative_input)?;
+        if !conflicts.is_empty() {
+            return Err(format!("Source conflict {conflicts:?}. Edit the input or required tools in agc review before acceptance."));
         }
         if self.candidate.basis == "unresolved" {
             return Err("resolve this rule via Edit before accepting".into());
@@ -221,8 +246,8 @@ pub(super) fn save(drafts: &mut [Draft], conflict: bool) -> Result<String, Strin
     Ok(id)
 }
 
-fn accept(draft: &Draft, id: &str) -> Result<(), String> {
-    draft.ensure_resolved()?;
+fn accept(draft: &Draft, id: &str, negative_input: bool) -> Result<(), String> {
+    draft.ensure_resolved(negative_input)?;
     let fixture = draft.fixture()?;
     let fixtures = Path::new(".agc/fixtures");
     let mocks = Path::new(".agc/mocks");
@@ -461,10 +486,15 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             "{}",
             json!(pending
                 .iter()
-                .map(|(id, _, draft)| json!({"id":id,"draft":draft}))
-                .collect::<Vec<_>>())
+                .map(|(id, _, draft)| Ok(
+                    json!({"id":id,"draft":draft,"rule_conflicts":draft.rule_conflicts()?})
+                ))
+                .collect::<Result<Vec<_>, String>>()?)
         );
         return Ok(());
+    }
+    if args.negative_input && args.accept.len() != 1 {
+        return Err("Use --negative-input with exactly one --accept ID".into());
     }
     for key in args.accept.iter().chain(&args.reject) {
         if !pending.iter().any(|p| p.0 == *key) {
@@ -473,12 +503,13 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     }
     for (id, _, draft) in &pending {
         if args.accept.contains(id) {
-            draft.ensure_resolved()?
+            draft.ensure_resolved(args.negative_input)?
         }
     }
     let mut changes = vec![];
     let total = pending.len();
     for (index, (id, path, mut draft)) in pending.into_iter().enumerate() {
+        let mut negative_input = args.negative_input;
         let decision = if interactive {
             loop {
                 let c = &draft.candidate;
@@ -498,6 +529,12 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 );
                 if let Some(issue) = &draft.issue {
                     eprintln!("Unresolved  {}", safe(issue))
+                }
+                for conflict in draft.rule_conflicts()? {
+                    eprintln!(
+                        "Source conflict  {}. Edit before accepting.",
+                        safe(&conflict)
+                    )
                 }
                 for m in &c.messages {
                     eprintln!("Given  {}", safe(&m.content));
@@ -557,7 +594,24 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 {
                     "v" => eprintln!("{:#}", json!(draft)),
                     "e" => edit(&mut draft, &path)?,
-                    "a" => break Some("accepted"),
+                    "a" => {
+                        if !draft.rule_conflicts()?.is_empty()
+                            && draft.check_rules(true)?.is_empty()
+                        {
+                            negative_input = matches!(
+                                ask(
+                                    "Keep this invalid input as a deliberate negative test? [y/N]"
+                                )?
+                                .to_lowercase()
+                                .as_str(),
+                                "y" | "yes"
+                            );
+                            if !negative_input {
+                                continue;
+                            }
+                        }
+                        break Some("accepted");
+                    }
                     "r" => break Some("rejected"),
                     "s" => break None,
                     "q" => return Ok(()),
@@ -578,7 +632,15 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 return Err("review record already exists".into());
             }
             if action == "accepted" {
-                accept(&draft, &id)?;
+                if negative_input {
+                    draft.ensure_resolved(true)?;
+                    if draft.rule_conflicts()?.is_empty() {
+                        return Err("No input schema conflict. Omit --negative-input".into());
+                    }
+                    draft.analysis.as_mut().unwrap()["reviewed_negative_input"] = json!(true);
+                    persist(&path, &draft, true)?;
+                }
+                accept(&draft, &id, negative_input)?;
             }
             fs::rename(path, archive).map_err(|e| e.to_string())?;
             changes.push(json!({"id":id,"decision":action}));

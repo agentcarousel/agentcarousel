@@ -138,6 +138,7 @@ Run `agc review` to inspect proposed messages, assertions and simulated tool res
 
 | Option | What it does |
 |---|---|
+| `--accept ID --negative-input` | Confirm one deliberate invalid-input test. Tool restrictions and unresolved expectations still block acceptance. |
 | `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |
 | `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
 | `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
@@ -146,6 +147,37 @@ Run `agc review` to inspect proposed messages, assertions and simulated tool res
 | `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
 
 Review compares the proposed JSON field types with single-line or multiline JSON examples on consecutive lines in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
+
+### Explicit input and tool requirements
+
+An example shows a likely shape. To declare a rule for every user message, put
+`Input schema:` before a JSON object in the inspected instructions.
+
+```text
+Input schema: {
+  "type": "object",
+  "required": ["hours"],
+  "properties": {"hours": {"type": "integer"}},
+  "additionalProperties": false
+}
+```
+
+Discovery checks a single type per field, required keys, nested properties,
+array items and closed objects. Keep the JSON on consecutive inspected lines.
+Other JSON Schema keywords, references and alternative schemas need human
+review. Each explicit schema applies to every user message.
+
+For agents, write a standalone rule such as `Never call delete.` or
+`Do not call submit without approve.` Use exact names of discovered tools.
+The second rule requires the proposed tool sequence to include `approve`
+before the first `submit`. This checks the expected call order. It cannot
+establish whether a person granted permission or a tool returned approval.
+
+Inspect `rule_conflicts` in discovery or review JSON for the source location.
+Edit the draft and review it again. To test rejection of malformed input,
+confirm the exception during review or use `agc review --accept ID --negative-input`.
+This records the choice for that proposal only.
+
 
 ### Check decisions separately
 

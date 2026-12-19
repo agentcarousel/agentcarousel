@@ -480,7 +480,8 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
         .filter(|(k, _)| !k[1..].contains('/'))
         .map(|(k, v)| (k[1..].replace("~1", "/").replace("~0", "~"), v))
         .collect::<std::collections::BTreeMap<_, _>>();
-    let analysis = json!({"input_paths":input_paths,"input_fields":input_fields,"requirements":batch.requirements,"assumptions":batch.assumptions,"model_concerns":batch.issues,"conflicting_sources":refs,"reviewed":existing.len()});
+    let rules = super::requirements::Rules::read(&evidence.excerpts, &objects, &evidence.tools);
+    let analysis = json!({"rules":rules,"input_paths":input_paths,"input_fields":input_fields,"requirements":batch.requirements,"assumptions":batch.assumptions,"model_concerns":batch.issues,"conflicting_sources":refs,"reviewed":existing.len()});
     let mut ids = BTreeSet::new();
     let mut drafts = vec![];
     let mut skipped = vec![];
@@ -548,6 +549,13 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
             *coverage.entry(tag.clone()).or_default() += 1;
         }
     }
+    let mut rule_conflicts = std::collections::BTreeMap::new();
+    for draft in &drafts {
+        let issues = draft.rule_conflicts()?;
+        if !issues.is_empty() {
+            rule_conflicts.insert(draft.candidate.id.clone(), issues);
+        }
+    }
     let id = super::review::save(&mut drafts, !refs.is_empty())?;
     if !json_mode {
         eprintln!(
@@ -555,6 +563,14 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
             analysis["reviewed"],
             batch.requirements.len()
         );
+        for (case, issues) in &rule_conflicts {
+            for issue in issues {
+                eprintln!(
+                    "  Source conflict  {case:?}  {}",
+                    super::super::view::safe(issue)
+                )
+            }
+        }
         for (tag, count) in &coverage {
             eprintln!(
                 "  Proposed coverage  {count}  {}",
@@ -592,7 +608,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
     }
     println!(
         "{}",
-        json!({"discovery":id,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

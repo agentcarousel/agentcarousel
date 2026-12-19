@@ -50,7 +50,7 @@ pub(super) fn objects(lines: &[String]) -> Vec<(&str, bool, Value)> {
     result
 }
 
-fn escape(key: &str) -> String {
+pub(super) fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 

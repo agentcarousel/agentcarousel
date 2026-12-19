@@ -495,3 +495,64 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     }
     ok(&dir, &["review", "--accept", id]);
 }
+
+#[test]
+fn schema_conflicts_are_rechecked_after_nested_correction() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        r#"Input schema: {
+ "properties":{"parcel":{"required":["hours"],
+ "properties":{"hours":{"type":"integer"}},"additionalProperties":false}}
+}
+Return the routing code."#,
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let cases=[("rename",json!({"delay":5})),("negative",json!({"hours":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
+    let _request = server
+        .mock("POST", "/api/generate")
+        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    assert_eq!(
+        result["rule_conflicts"]["rename"].as_array().unwrap().len(),
+        2
+    );
+    let drafts = ok(&dir, &["review", "--list"]);
+    let first = drafts[0]["id"].as_str().unwrap();
+    agc(&dir)
+        .args(["review", "--accept", first])
+        .assert()
+        .failure();
+    ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            result["discovery"].as_str().unwrap(),
+            "--rename-field",
+            "/parcel/delay=hours",
+        ],
+    );
+    let updated = ok(&dir, &["review", "--list"]);
+    assert_eq!(updated[0]["rule_conflicts"], json!([]));
+    ok(&dir, &["review", "--accept", first]);
+    let second = drafts[1]["id"].as_str().unwrap();
+    agc(&dir)
+        .args(["review", "--accept", second])
+        .assert()
+        .failure();
+    ok(&dir, &["review", "--accept", second, "--negative-input"]);
+}

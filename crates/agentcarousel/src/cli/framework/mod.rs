@@ -3,6 +3,7 @@ pub mod discover;
 mod init;
 mod init_view;
 mod inputs;
+mod requirements;
 pub mod review;
 mod scan;
 pub mod trust;

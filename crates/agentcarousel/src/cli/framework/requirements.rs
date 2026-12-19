@@ -1,0 +1,174 @@
+//! Deterministic constraints from inspected source only. Model suggestions stay separate.
+use super::{discover::json_type, inputs::escape};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Serialize, Deserialize, Default)]
+struct Schema {
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    properties: BTreeMap<String, Schema>,
+    #[serde(
+        rename = "additionalProperties",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    extra: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    items: Option<Box<Schema>>,
+}
+
+impl Schema {
+    fn check(&self, value: &Value, path: &str, errors: &mut Vec<String>) {
+        if let Some(kind) = &self.kind {
+            let actual = json_type(value);
+            if kind != actual && !(kind == "number" && actual == "integer") {
+                errors.push(format!("{path} expected {kind}, found {actual}"));
+                return;
+            }
+        }
+        if let Some(map) = value.as_object() {
+            for name in &self.required {
+                if !map.contains_key(name) {
+                    errors.push(format!("{path}/{} is required", escape(name)))
+                }
+            }
+            for (name, v) in map {
+                let child = format!("{path}/{}", escape(name));
+                if let Some(schema) = self.properties.get(name) {
+                    schema.check(v, &child, errors)
+                } else if self.extra == Some(false) {
+                    errors.push(format!("{child} is not allowed"))
+                }
+            }
+        }
+        if let (Some(items), Some(list)) = (&self.items, value.as_array()) {
+            for (i, item) in list.iter().enumerate() {
+                items.check(item, &format!("{path}/{i}"), errors)
+            }
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Rules {
+    schemas: BTreeMap<String, Schema>,
+    tools: BTreeMap<String, (String, Option<String>)>,
+}
+
+impl Rules {
+    pub fn read(
+        lines: &[String],
+        objects: &[(&str, bool, Value)],
+        tools: &BTreeSet<String>,
+    ) -> Self {
+        let mut rules = Self::default();
+        for (loc, explicit, value) in objects {
+            if *explicit {
+                if let Ok(schema) = serde_json::from_value(value.clone()) {
+                    rules.schemas.insert(loc.to_string(), schema);
+                }
+            }
+        }
+        let rule =
+            Regex::new(r"^(?i:never call|do not call) `?(\w+)`?(?: (?i:without) `?(\w+)`?)?\.?$")
+                .unwrap();
+        for line in lines {
+            let Some((loc, text)) = line.split_once(' ') else {
+                continue;
+            };
+            let Some(c) = rule.captures(text) else {
+                continue;
+            };
+            let prerequisite = c.get(2).map(|v| v.as_str().to_owned());
+            if tools.contains(&c[1])
+                && prerequisite
+                    .as_ref()
+                    .is_none_or(|name| tools.contains(name))
+            {
+                rules
+                    .tools
+                    .insert(loc.into(), (c[1].to_string(), prerequisite));
+            }
+        }
+        rules
+    }
+    pub fn check<'a>(
+        &self,
+        messages: impl Iterator<Item = &'a str>,
+        required: &[String],
+    ) -> Vec<String> {
+        let mut errors = vec![];
+        for (loc, (tool, before)) in &self.tools {
+            if let Some(index) = required.iter().position(|t| t == tool) {
+                match before {
+                    Some(name) if required[..index].contains(name) => (),
+                    Some(name) => errors.push(format!("{loc} requires {name} before {tool}")),
+                    None => errors.push(format!("{loc} prohibits {tool}")),
+                }
+            }
+        }
+        if !self.schemas.is_empty() {
+            for (i, text) in messages.enumerate() {
+                let input = serde_json::from_str::<Value>(text);
+                for (loc, schema) in &self.schemas {
+                    let path = format!("{loc} input {}", i + 1);
+                    match &input {
+                        Ok(v) => schema.check(v, &path, &mut errors),
+                        Err(_) => errors.push(format!("{path} expected JSON")),
+                    }
+                }
+            }
+        }
+        errors
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scoped_tool_rules_require_the_documented_order() {
+        let rules = Rules::read(
+            &[
+                "p:1 Never call submit without approve.",
+                "p:2 Do not call delete.",
+                "p:3 Never call submit without consent.",
+            ]
+            .map(String::from),
+            &[],
+            &["submit", "approve", "delete"].map(String::from).into(),
+        );
+        let check = |tools: &[&str]| {
+            rules.check(
+                std::iter::empty(),
+                &tools.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            check(&["submit", "approve", "delete"]),
+            ["p:1 requires approve before submit", "p:2 prohibits delete"]
+        );
+        assert!(check(&["approve", "submit"]).is_empty());
+        assert!(check(&[]).is_empty());
+    }
+    #[test]
+    fn schema_checks_arrays_without_retaining_examples() {
+        let lines=[r#"p:1 Input schema: {"properties":{"items":{"type":"array","items":{"type":"number","description":"private"}}}}"# .to_string()];
+        let rules = Rules::read(
+            &lines,
+            &super::super::inputs::objects(&lines),
+            &BTreeSet::new(),
+        );
+        assert!(!serde_json::to_string(&rules).unwrap().contains("private"));
+        assert_eq!(
+            rules.check([r#"{"items":[1,"bad"]}"#].into_iter(), &[]),
+            ["p:1 input 1/items/1 expected number, found string"]
+        );
+    }
+}
