@@ -240,7 +240,14 @@ fn counts(run: &Run) -> Value {
             .iter()
             .filter(|a| a.status == CaseStatus::Passed)
             .count();
-        result[&c.case_id.0] = json!({"status":c.status,"passed":passes,"attempts":attempts.len(),"representative":c.trace.final_output,"observations":attempts,"error":c.error});
+        let observations = attempts.iter().map(|a| json!(a)).collect::<Vec<_>>();
+        let variation = super::view::variation(&observations);
+        result[&c.case_id.0] = json!({
+            "status": c.status, "passed": passes,
+            "attempts": attempts.iter().filter(|a| a.status != CaseStatus::Skipped).count(),
+            "representative": c.trace.final_output, "observations": observations,
+            "variation": variation, "error": c.error
+        });
     }
     result
 }
@@ -430,7 +437,8 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             &Default::default(),
         )?;
         let report = verify::check_archive(&out)?;
-        comparison = json!({"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&counts(&before)),"baseline_cases":counts(&before)});
+        let baseline = counts(&before);
+        comparison = json!({"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
     }
     let passed = code == 0
         && run.cases.len() == rec.cases.len()
@@ -456,8 +464,9 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             .and_then(|mut f| f.write_all(rec.id.as_bytes()))
             .map_err(io)?;
     }
+    let cases = counts(&run);
     Ok(
-        json!({"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&counts(&run)),"cases":counts(&run),"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
+        json!({"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
     )
 }
 pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
@@ -506,8 +515,13 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 super::view::summary(&v["diagnostics"], &v["comparison"]["diagnostics"]);
                 let summary = &v["summary"];
                 let counts = format!(
-                    "{} cases · {} passed · {} failed · {} inconsistent",
+                    "{} {} · {} passed · {} failed · {} inconsistent",
                     summary["total"],
+                    if summary["total"] == 1 {
+                        "case"
+                    } else {
+                        "cases"
+                    },
                     summary["passed"],
                     summary["failed"],
                     summary["flaky"].as_u64().unwrap_or(0)

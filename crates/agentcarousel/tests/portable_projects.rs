@@ -383,6 +383,20 @@ fn reviewed_decision_is_independent_and_capture_is_private() {
         let out = cmd.assert().code(1);
         let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
         assert_eq!(v["diagnostics"]["Correct decisions"]["passed"], 2);
+        assert_eq!(
+            v["diagnostics"]["response_variation"],
+            json!({"varying":0,"total":1})
+        );
+        let variation = &v["cases"]["demo/check"]["variation"];
+        assert_eq!(
+            variation["evaluation_variation"],
+            json!({"passed":0,"distinct":1,"total":2})
+        );
+        assert_eq!(
+            variation["decision_variation"],
+            json!({"distinct":1,"total":2})
+        );
+        assert!(variation["tool_variation"].is_null());
         assert_eq!(v["diagnostics"]["failures"]["output_format"], 2);
         assert_eq!(v["verification"]["evaluation"], "fail");
         let id = v["run_id"].as_str().unwrap();

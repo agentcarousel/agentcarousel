@@ -201,6 +201,12 @@ The decision check recognizes complete, case-sensitive labels. Whitespace and `!
 
 The default history keeps a representative reply for each case, per-attempt checks and variation identifiers. Variant numbers are local to one case in one run. Compare distinct counts across runs. Older runs may lack diagnostics.
 
+Each attempt records its number, status, check results, observed calls and simulated result count. Required and forbidden tool checks report a pass only when the runner can observe tool use. Under `metrics.rotations_v1`, the first entry of `variant_counts` counts variant 1, the second counts variant 2, and so on. The runner compares exact reply text before redaction, including spaces and newlines. A missing reply adds no variant.
+
+The carousel counts all attempted executions in the pass and completion rates. Errors and timeouts count against both rates. Skipped cases count against neither. Decision accuracy and output compliance each use only attempts where that check ran. An unrecognized decision fails its check and adds no recognized label.
+
+Each case in carousel JSON has a `variation` object. It counts distinct pass or fail outcomes, replies, recognized labels and ordered tool sequences against their respective observation counts. An observed empty sequence counts. An unobserved sequence does not. For example, `TRACE!` and `TRACE!!` can yield two failed exact checks, two distinct replies and one recognized decision. The run summary shows how many cases varied among cases with at least two observations for that measure. Unavailable measures appear as `Unavailable` in the summary and as null or absent fields in JSON.
+
 Use `agc carousel --capture-responses` to retain extra replies in local history. Inspect them with `agc report show RUN_ID --verbose`. Scrubbing may miss sensitive text. Ordinary run exports omit these extra replies. Use `agc export RUN_ID --include-responses --out reviewed.tar.gz` only after reviewing what you plan to share. Combining existing archives preserves their contents.
 
 ## agc trust
