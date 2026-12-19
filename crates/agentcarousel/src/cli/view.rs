@@ -303,6 +303,98 @@ pub fn summary(current: &Value, previous: &Value) {
         )
     }
 }
+fn check(value: &Value) -> &'static str {
+    match value.as_bool() {
+        Some(true) => "pass",
+        Some(false) => "fail",
+        None => "—",
+    }
+}
+
+fn attempt_line(a: &Value, index: usize, width: usize) -> String {
+    let d = &a["diagnostics"];
+    let number = a["number"].as_u64().unwrap_or(index as u64 + 1);
+    let status = safe(a["status"].as_str().unwrap_or("unknown"));
+    let decision = safe(d["decision"].as_str().unwrap_or("—"));
+    let variant = d["variant"]
+        .as_u64()
+        .map_or_else(|| "—".into(), |n| n.to_string());
+    let mut line = format!(
+        "    Attempt {number}  {status}  Decision {decision} ({})  Output {}  Variant {variant}",
+        check(&d["decision_passed"]),
+        check(&d["output_passed"])
+    );
+    if let Some(assertions) = d["assertions"].as_array().filter(|v| v.len() > 1) {
+        line += &format!(
+            "  Checks {}",
+            assertions.iter().map(check).collect::<Vec<_>>().join(", ")
+        );
+    }
+    for (key, label) in [
+        ("required_tools_passed", "Required sequence"),
+        ("forbidden_tools_passed", "No forbidden calls"),
+    ] {
+        if d[key].is_boolean() {
+            line += &format!("  {label} {}", check(&d[key]));
+        }
+    }
+    if let Some(failures) = d["failures"].as_array().filter(|f| !f.is_empty()) {
+        let names = failures
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| safe(&s.replace('_', " ")))
+            .collect::<Vec<_>>();
+        line += &format!("  · {}", names.join(", "));
+    }
+    if let Some(calls) = a["observed_calls"].as_array().filter(|v| !v.is_empty()) {
+        line += &format!("  Calls {}", safe(&json!(calls).to_string()));
+    }
+    wrap(&line, width)
+}
+
+// Compare the escaped strings so tabs and newlines occupy their displayed columns.
+fn difference(expected: &str, actual: &str) -> String {
+    let start = expected
+        .chars()
+        .zip(actual.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let left = expected.chars().skip(start).collect::<Vec<_>>();
+    let right = actual.chars().skip(start).collect::<Vec<_>>();
+    let suffix = left
+        .iter()
+        .rev()
+        .zip(right.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let prefix = actual.chars().take(start).collect::<String>();
+    let changed = right[..right.len() - suffix].iter().collect::<String>();
+    format!(
+        "{}{}",
+        " ".repeat(measure_text_width(&prefix)),
+        "^".repeat(measure_text_width(&changed).max(1))
+    )
+}
+
+fn failed_reply<'a>(
+    rows: &'a [Value],
+    index: usize,
+    representative: Option<&'a str>,
+    verbose: bool,
+) -> Option<&'a str> {
+    if verbose {
+        if let Some(reply) = rows[index]["diagnostics"]["response"].as_str() {
+            return Some(reply);
+        }
+    }
+    // Match aggregate_case_results. A mixed case usually retains a passing reply.
+    let retained = rows
+        .iter()
+        .position(|a| a["status"] == "passed")
+        .unwrap_or(0);
+    (retained == index).then_some(representative).flatten()
+}
+
 pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
     let Some(rows) = attempts.as_array() else {
         return;
@@ -310,7 +402,13 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
     let width = Term::stdout().size().1 as usize;
     let mut variants = BTreeMap::new();
     let metrics = variation(rows);
-    let mut counts = [(0, 0); 2];
+    let mut counts = [(0, 0); 4];
+    let checks = [
+        ("decision_passed", "Correct decisions"),
+        ("output_passed", "Output compliant"),
+        ("required_tools_passed", "Required tool sequence"),
+        ("forbidden_tools_passed", "No forbidden tools"),
+    ];
     for (i, a) in rows.iter().enumerate() {
         let d = &a["diagnostics"];
         if !attempted(a) {
@@ -323,32 +421,20 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
         if let Some(v) = d["variant"].as_u64() {
             *variants.entry(v).or_insert(0) += 1
         }
-        for (j, k) in ["decision_passed", "output_passed"].iter().enumerate() {
+        for (j, (k, _)) in checks.iter().enumerate() {
             if let Some(ok) = d[k].as_bool() {
                 counts[j].0 += usize::from(ok);
                 counts[j].1 += 1
             }
         }
         if verbose {
-            println!(
-                "    Attempt {}  {}  decision {}  output {}  variant {}  checks {}  failures {}",
-                i + 1,
-                a["status"],
-                d["decision"],
-                d["output_passed"],
-                d["variant"],
-                d["assertions"],
-                d["failures"]
-            );
+            println!("{}", attempt_line(a, i, width));
             if let Some(s) = d["response"].as_str() {
                 println!("      Reply  {s:?}")
             }
         }
     }
-    for (label, (p, n)) in ["Correct decisions", "Output compliant"]
-        .into_iter()
-        .zip(counts)
-    {
+    for ((_, label), (p, n)) in checks.into_iter().zip(counts) {
         if n > 0 {
             println!("    {label}  {p}/{n}")
         }
@@ -376,40 +462,49 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
             }
         }
     }
-    if let Some(d) = rows
-        .iter()
-        .map(|a| &a["diagnostics"])
-        .find(|d| d["decision_passed"] == false)
-    {
-        let observed = d["decision"]
-            .as_str()
-            .map(safe)
-            .unwrap_or_else(|| "No single recognized label".into());
+    if let Some((index, a)) = rows.iter().enumerate().find(|(_, a)| {
+        let d = &a["diagnostics"];
+        (d["decision_passed"] == false || d["output_passed"] == false)
+            && (d["expected_decision"].is_string() || d["expected_output"].is_string())
+    }) {
+        let d = &a["diagnostics"];
         println!(
-            "{}",
-            pair(
-                &format!("    Expected decision  {}", d["expected_decision"]),
-                &format!("Observed  {observed}"),
-                width
-            )
+            "    Example from attempt {}",
+            a["number"].as_u64().unwrap_or(index as u64 + 1)
         );
-        println!(
-            "{}",
-            wrap("    Check the decision rule against this input.", width)
-        );
-    }
-    if let Some(d) = rows
-        .iter()
-        .map(|a| &a["diagnostics"])
-        .find(|d| d["output_passed"] == false)
-    {
-        if let Some(expected) = d["expected_output"].as_str() {
-            println!("    Expected  {expected:?}");
-            if let Some(s) = reply {
+        if let Some(expected) = d["expected_decision"].as_str() {
+            let observed = d["decision"]
+                .as_str()
+                .unwrap_or("No single recognized label");
+            println!("    Expected decision  {}", safe(expected));
+            println!("    Observed decision  {}", safe(observed));
+            if d["decision_passed"] == false {
                 println!(
                     "{}",
-                    pair("    Representative reply", &format!("{s:?}"), width)
-                )
+                    wrap("    Check the decision rule against this input.", width)
+                );
+            }
+        }
+        if let Some(expected) = d["expected_output"].as_str() {
+            let expected = format!("{expected:?}");
+            println!("    Expected  {expected}");
+            if let Some(actual) = failed_reply(rows, index, reply, verbose) {
+                let actual = format!("{actual:?}");
+                println!("    Received  {actual}");
+                if actual != expected && measure_text_width(&actual) + 14 < width {
+                    println!(
+                        "              {}",
+                        style(difference(&expected, &actual)).red()
+                    );
+                }
+            } else {
+                println!(
+                    "{}",
+                    wrap(
+                        "    Reply unavailable for this attempt in this report.",
+                        width
+                    )
+                );
             }
         }
         if d["failures"]
@@ -530,4 +625,37 @@ fn format_diagnosis_is_scoped_to_confirmed_attempts() {
         diagnosis(&json!({"failures":{"output_format":1,"output_mismatch":3}})).unwrap(),
         "1 reply had the right decision but failed the exact output check."
     );
+}
+
+#[test]
+fn escaped_differences_and_mixed_attempts() {
+    for (actual, mark) in [
+        ("A!!!", "  ^^^"),
+        ("A\n", "  ^^"),
+        ("a", " ^"),
+        (" A", " ^"),
+        ("", " ^"),
+    ] {
+        assert_eq!(difference(r#""A""#, &format!("{actual:?}")), mark);
+    }
+    let rows = [
+        json!({"status":"passed"}),
+        json!({"status":"failed","number":2,
+        "observed_calls":["lookup"],"diagnostics":{"variant":2,"response":"private","output_passed":false}}),
+    ];
+    assert_eq!(failed_reply(&rows, 1, Some("good"), false), None);
+    assert_eq!(failed_reply(&rows, 1, Some("good"), true), Some("private"));
+    let line = attempt_line(&rows[1], 1, 110);
+    assert!(
+        line.contains("Output fail")
+            && line.contains("Variant 2")
+            && line.contains("lookup")
+            && !line.contains("private")
+    );
+    assert!(attempt_line(
+        &json!({"status":"timed_out","diagnostics":{"failures":["timeout"]}}),
+        0,
+        44
+    )
+    .contains("timeout"));
 }

@@ -300,7 +300,14 @@ fn print_case_details(case: &CaseResult) {
         println!();
     }
 
-    if let Some(out) = case.trace.final_output.as_ref() {
+    let output_example = case.metrics.rotations_v1.as_ref().is_some_and(|r| {
+        r.attempts.iter().any(|a| {
+            a.diagnostics
+                .as_ref()
+                .is_some_and(|d| d.output_passed == Some(false) && d.expected_output.is_some())
+        })
+    });
+    if let Some(out) = case.trace.final_output.as_ref().filter(|_| !output_example) {
         let out = out.trim();
         if !out.is_empty() {
             print_section_header_cyan("AGENT REPLIED");
@@ -316,7 +323,16 @@ fn print_case_details(case: &CaseResult) {
     }
 
     if let Some(err) = case.error.as_ref() {
-        if !err.is_empty() {
+        let repeated = case.eval_scores.as_ref().is_some_and(|scores| {
+            scores.evaluator == "rules"
+                && scores.rubric_scores.iter().any(|rs| {
+                    rs.rubric_id == "rules"
+                        && rs.rationale.as_deref()
+                            == err.strip_prefix("deterministic checks failed: ")
+                        && rs.rationale.is_some()
+                })
+        });
+        if !err.is_empty() && !repeated {
             let human = humanize_error_line(err);
             if !human.is_empty() {
                 println!("        {}", style(safe(&human)).bold().red());
@@ -416,11 +432,14 @@ pub fn print_terminal(run: &Run, verbose: bool) {
             print_case_details(case);
         }
 
+        if let Some(severity) = case.severity {
+            println!("    Severity  {severity:?}");
+        }
         if case.metrics.rotations_v1.is_none() {
             println!("    Diagnostics  Not recorded by this run")
         }
         if let Some(r) = &case.metrics.rotations_v1 {
-            print_attempts(r, verbose);
+            print_attempts(r);
             crate::cli::view::case(
                 &serde_json::json!(r.attempts),
                 case.trace.final_output.as_deref(),
@@ -674,7 +693,7 @@ fn print_rotation_summary(run: &Run) {
     }
 }
 
-fn print_attempts(r: &crate::core::Rotations, verbose: bool) {
+fn print_attempts(r: &crate::core::Rotations) {
     let n = r.attempts.len();
     let p = r.count(CaseStatus::Passed);
     let mut summary = vec![format!("{p}/{n} passed")];
@@ -695,19 +714,11 @@ fn print_attempts(r: &crate::core::Rotations, verbose: bool) {
     println!("    {}", summary.join(" · "));
     let mut observed = std::collections::BTreeMap::new();
     let mut simulated = 0;
-    for (index, attempt) in r.attempts.iter().enumerate() {
+    for attempt in &r.attempts {
         for name in &attempt.observed_calls {
             *observed.entry(name).or_insert(0usize) += 1;
         }
         simulated += attempt.simulated_results;
-        if verbose {
-            println!(
-                "    Attempt {} · {:?} · observed calls {:?}",
-                index + 1,
-                attempt.status,
-                attempt.observed_calls
-            );
-        }
     }
     if !observed.is_empty() || !r.required.is_empty() || !r.forbidden.is_empty() || simulated > 0 {
         println!("    Required {:?} · forbidden {:?} · observed calls {observed:?} · {simulated} simulated results", r.required, r.forbidden);

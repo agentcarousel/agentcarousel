@@ -115,6 +115,13 @@ def check(root):
             for line in text.splitlines():
                 assert len(line) <= 44 or line.startswith(".agc/evidence/"), line
             assert "Next\nagc report show " in text, text
+            run_id = text.split("agc report show ")[1].split()[0]
+            code, report = terminal(project, ["report", "show", run_id, "--verbose", "--no-color"])
+            assert code == 0 and report.count("Attempt 1 ") == 5, report
+            assert "Expected decision  TRACE" in report and "Observed decision  TRACE" in report
+            assert 'Received  "TRACE!!!"' in report and "^^^" in report
+            assert "Variant 1" in report and "No individual replies" in report
+            assert "deterministic checks failed:" not in report, report
 
 
 if __name__ == "__main__":
