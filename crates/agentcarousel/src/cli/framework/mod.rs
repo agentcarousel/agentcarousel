@@ -2,6 +2,7 @@
 pub mod discover;
 mod init;
 mod init_view;
+mod inputs;
 pub mod review;
 mod scan;
 pub mod trust;

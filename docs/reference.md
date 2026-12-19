@@ -138,14 +138,14 @@ Run `agc review` to inspect proposed messages, assertions and simulated tool res
 
 | Option | What it does |
 |---|---|
-| `--discovery ID --rename-field OLD=NEW` | Rename a top-level field in pending JSON user messages from this discovery. Existing destination keys block the change. |
+| `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |
 | `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
 | `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
 | `--list` | Print pending proposals as JSON without making decisions. |
 | `--accept ID` | Accept a proposal by its review ID. Repeat for multiple proposals. |
 | `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
 
-Review compares the proposed JSON field types with single-line JSON examples in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
+Review compares the proposed JSON field types with single-line or multiline JSON examples on consecutive lines in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
 
 ### Check decisions separately
 

@@ -21,10 +21,10 @@ pub struct ReviewArgs {
     /// Exact custom output. Use {label} wherever the decision should appear.
     #[arg(long, requires = "choice")]
     value: Option<String>,
-    /// Rename a top-level JSON user input field across one pending discovery.
+    /// Rename a JSON user input field across one pending discovery.
     #[arg(long, requires="rename_field",conflicts_with_all=["resolve","list","accept","reject"])]
     discovery: Option<String>,
-    /// Correct an inferred field name with OLD=NEW.
+    /// Use OLD=NEW or /nested/field=NEW (JSON pointer to the old key).
     #[arg(long, requires = "discovery")]
     rename_field: Option<String>,
     /// List pending proposals as JSON without accepting any.
@@ -380,18 +380,13 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 if message.role != "user" {
                     continue;
                 }
-                let Ok(Value::Object(mut fields)) = serde_json::from_str(&message.content) else {
+                let Ok(mut input) = serde_json::from_str::<Value>(&message.content) else {
                     continue;
                 };
-                let Some(value) = fields.remove(old) else {
+                if !super::inputs::rename(&mut input, old, new).map_err(|e| format!("{id}: {e}"))? {
                     continue;
-                };
-                if fields.insert(new.into(), value).is_some() {
-                    return Err(format!(
-                        "Field {new:?} already exists in {id}. No drafts changed."
-                    ));
                 }
-                message.content = Value::Object(fields).to_string();
+                message.content = input.to_string();
                 edited = true;
             }
             if edited {
@@ -506,12 +501,20 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 }
                 for m in &c.messages {
                     eprintln!("Given  {}", safe(&m.content));
-                    if let Ok(Value::Object(fields)) = serde_json::from_str(&m.content) {
+                    if let Ok(input @ (Value::Object(_) | Value::Array(_))) =
+                        serde_json::from_str(&m.content)
+                    {
+                        let mut fields = std::collections::BTreeMap::new();
+                        super::inputs::fields(&input, "", &mut fields);
                         eprintln!("Confirm input fields and types. To rename a field across this group, quit and run agc review --discovery {} --rename-field OLD=NEW",safe(path.parent().and_then(Path::file_name).and_then(|v|v.to_str()).unwrap_or_default()));
                         for (k, v) in fields {
-                            let kind = super::discover::json_type(&v);
-                            let hints = &draft.analysis.as_ref().unwrap_or(&Value::Null)
-                                ["input_fields"][&k];
+                            let kind = super::discover::json_type(v);
+                            let analysis = draft.analysis.as_ref().unwrap_or(&Value::Null);
+                            let hints = if let Some(paths) = analysis.get("input_paths") {
+                                &paths[&k]
+                            } else {
+                                &analysis["input_fields"][&k[1..]]
+                            };
                             let note = match hints.as_array() {
                                 None => "inferred field".into(),
                                 Some(types) if types.iter().any(|t| t == kind) => {
@@ -519,7 +522,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                                 }
                                 Some(_) => format!("different from example {hints}"),
                             };
-                            eprintln!("  {}  {v}  ({kind}, {note})", safe(&k))
+                            eprintln!("  {}  ({kind}, {note})", safe(&k))
                         }
                     }
                 }

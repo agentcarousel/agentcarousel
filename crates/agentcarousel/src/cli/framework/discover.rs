@@ -473,8 +473,14 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
         return Err("unexpected case count".into());
     }
     let refs = output_conflict(&evidence.excerpts);
-    let input_fields = input_examples(&evidence.excerpts);
-    let analysis = json!({"input_fields":input_fields,"requirements":batch.requirements,"assumptions":batch.assumptions,"model_concerns":batch.issues,"conflicting_sources":refs,"reviewed":existing.len()});
+    let objects = super::inputs::objects(&evidence.excerpts);
+    let input_paths = super::inputs::examples(&objects);
+    let input_fields = input_paths
+        .iter()
+        .filter(|(k, _)| !k[1..].contains('/'))
+        .map(|(k, v)| (k[1..].replace("~1", "/").replace("~0", "~"), v))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let analysis = json!({"input_paths":input_paths,"input_fields":input_fields,"requirements":batch.requirements,"assumptions":batch.assumptions,"model_concerns":batch.issues,"conflicting_sources":refs,"reviewed":existing.len()});
     let mut ids = BTreeSet::new();
     let mut drafts = vec![];
     let mut skipped = vec![];
@@ -555,7 +561,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool) -> Result<(), String> {
                 super::super::view::safe(tag)
             );
         }
-        for (key, types) in &input_fields {
+        for (key, types) in &input_paths {
             eprintln!(
                 "  Input example  {}  {types:?}",
                 super::super::view::safe(key)
@@ -603,37 +609,6 @@ pub(super) fn json_type(value: &Value) -> &'static str {
         Value::Array(_) => "array",
         Value::Null => "null",
     }
-}
-
-fn input_examples(lines: &[String]) -> std::collections::BTreeMap<String, BTreeSet<&'static str>> {
-    let mut fields = std::collections::BTreeMap::<String, BTreeSet<_>>::new();
-    for line in lines {
-        let Some((_, text)) = line.split_once(' ') else {
-            continue;
-        };
-        let text = text
-            .strip_prefix("Input:")
-            .or_else(|| text.strip_prefix("Example input:"))
-            .unwrap_or(text)
-            .trim();
-        let Ok(Value::Object(example)) = serde_json::from_str(text) else {
-            continue;
-        };
-        for (key, value) in example {
-            fields.entry(key).or_default().insert(json_type(&value));
-        }
-    }
-    fields
-}
-
-#[test]
-fn input_examples_keep_types_without_values() {
-    let fields =
-        input_examples(&[r#"prompt.md:4 Input: {"hours":48,"open":true,"note":"example"}"#.into()]);
-    assert_eq!(
-        json!(fields),
-        json!({"hours":["integer"],"open":["boolean"],"note":["string"]})
-    );
 }
 
 fn conflicting_checks(previous: &Value, proposed: &Value) -> Vec<&'static str> {
