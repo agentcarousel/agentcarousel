@@ -110,7 +110,7 @@ agc init --framework langgraph --entry agent:graph --dry-run
 
 ## agc discover
 
-Ask a model to propose tests for an initialized agent, skill or prompt. Run from the project root. Proposals stay inactive in `.agc/drafts/` until [review](#agc-review).
+Run from the initialized project root. Discovery makes two requests to your configured model. The reader first saves a requirements register in `.agc/drafts/`. Inspect its interpretation and questions, then continue or stop. The designer uses that reading to propose checks. Proposals stay inactive until [review](#agc-review).
 
 ```sh
 agc discover --model ollama/qwen2.5:7b --limit 4 --preview
@@ -125,19 +125,32 @@ agc discover --model ollama/qwen2.5:7b --limit 4
 | `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the selected instructions or Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
 | `--exclude PATH` | Skip a project-relative file or directory. Repeat as needed. |
 | `--limit N` | Request up to N tests, from 1 to 50. Defaults to 3. |
-| `--preview` | Print the exact request, destination and SHA-256 digest without contacting the model. |
+| `--read-only` | Save the reading and stop before design. |
+| `--resume ID` | Design from a saved register. Repeat the reading if the source, reviewed suite or configuration has changed. |
+| `--preview` | Inspect the reader request, destination and digest. Add `--resume ID` to inspect the designer request instead. |
 | `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive discovery outside loopback, including LAN servers. |
 
-Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Preview again if you change the request.
+Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Each remote request needs its own approval. The second digest depends on the first response. For automation, inspect both previews before supplying their respective digests. Replace the uppercase placeholders with values from your own project.
+
+```sh
+agc discover --preview --json
+agc discover --approve-sha256 READER_DIGEST --json
+agc discover --resume REGISTER_ID --preview --json
+agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
+```
+
+The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. Compare `uncovered` with the reviewed suite before deciding whether to add tests.
 
 Discovery lists proposed requirements, assumptions and concerns when the model supplies them. Check source references against the actual instructions. A matching line number alone cannot establish the meaning of a rule. Identical inputs with different exact answers, decisions or contradictory tool permissions are flagged. Existing fixtures stay unchanged.
 
 ## agc review
 
-Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Resolve uncertain rules in the editor before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
+Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Acceptance confirms the displayed interpretations and their checks. Check each link and its justification. Resolve uncertainties before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
 
 | Option | What it does |
 |---|---|
+| `--accept ID --confirm R01` | Explicitly confirm a linked inference. Repeat `--confirm` for other inferences from the same register. |
+| `--clarify REGISTER_ID.R04 --decision TEXT --reason TEXT` | Record a developer decision in pending drafts for this register. Review the affected checks again before accepting. |
 | `--accept ID --negative-input` | Confirm one deliberate invalid-input test. Tool restrictions and unresolved expectations still block acceptance. |
 | `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |
 | `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
