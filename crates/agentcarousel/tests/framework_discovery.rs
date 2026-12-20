@@ -282,7 +282,18 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
         mapping[3]["draft_ids"],
         json!([id(1), id(2), id(3), id(4), id(5)])
     );
-    ok(path, &["review", "--accept", id(0)]);
+    ok(
+        path,
+        &[
+            "review",
+            "--accept",
+            id(0),
+            "--confirm",
+            "R02",
+            "--confirm",
+            "R03",
+        ],
+    );
     let fixture: Value = serde_json::from_slice(
         &fs::read(path.join(format!(".agc/fixtures/{}.yaml", id(0)))).unwrap(),
     )
@@ -328,9 +339,10 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
 fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     let dir = project();
     let path = dir.path();
+    fs::write(path.join("policy.md"), "Call add_event.\nTool: add_event").unwrap();
     let mut server = mockito::Server::new();
     let reading = json!({"purpose":"Schedule","information":[],"restrictions":[],"output":[],
-        "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","observation":"required:add_event","conditions":"when scheduling","sources":[],"covered_by":[]}],
+        "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","observation":"required:add_event","conditions":"when scheduling","sources":["policy.md:1"],"covered_by":[]}],
         "questions":[],"assumptions":["R01 confirm date"],"conflicts":[],"limitations":[]});
     let reader = server
         .mock("POST", "/api/generate")
@@ -343,6 +355,8 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         "discover",
         "--model",
         "ollama/test",
+        "--source",
+        "policy.md",
         "--endpoint",
         &url,
         "--json",
@@ -491,13 +505,13 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
     assert_eq!(
         result["requirement_coverage"],
         json!([
-            {"requirement":"R01","draft_ids":[],"possible_reviewed_ids":["calendar/simple"]},
+            {"requirement":"R01","draft_ids":[],"possible_reviewed_ids":[]},
             {"requirement":"R02","draft_ids":[],"possible_reviewed_ids":[]},
             {"requirement":"R03","draft_ids":[],"possible_reviewed_ids":["calendar/simple"]},
             {"requirement":"R04","draft_ids":[],"possible_reviewed_ids":[]}
         ])
     );
-    assert_eq!(result["uncovered"], json!(["R02", "R04"]));
+    assert_eq!(result["uncovered"], json!(["R01", "R02", "R04"]));
     // The accepted case checks a tool call only. Its proposed reply link still needs review.
     assert_eq!(result["reply_review"]["requirements"], json!(["R03"]));
 }
@@ -680,7 +694,9 @@ fn omitted_prohibition_survives_resume_without_inventing_a_requirement() {
         ],
     );
     assert_eq!(read["register"]["uncited_rules"], json!(["policy.md:1"]));
-    assert_eq!(read["register"]["requirements"], reading["requirements"]);
+    let mut expected = reading["requirements"].clone();
+    expected[0]["classification"] = json!("inferred");
+    assert_eq!(read["register"]["requirements"], expected);
     let result = ok(
         path,
         &[
@@ -784,7 +800,18 @@ fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
         json!({"method":"forbidden","index":0,"requirement":"R01","justification":"Observe calls"});
     c["links"][1]["index"] = json!(0);
     fs::write(&file, draft.to_string()).unwrap();
-    ok(path, &accept);
+    ok(
+        path,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--confirm",
+            "R02",
+        ],
+    );
 }
 
 #[test]
@@ -800,13 +827,13 @@ fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
         let dir = project();
         let path = dir.path();
         fs::write(path.join("policy.md"),
-            "Never call submit without lookup.\nAfter approval, look up the record and submit.\nTool: submit\nTool: lookup").unwrap();
+            "Never call submit without lookup.\nCall lookup.\nCall submit.\nTool: submit\nTool: lookup").unwrap();
         let mut server = mockito::Server::new();
         let requirements: Vec<_> = ["forbidden:submit","required:lookup","required:submit"]
             .iter().enumerate().take(if order == "missing" {1} else {3})
             .map(|(i,obs)|json!({"id":format!("R{i}"),"classification":"documented",
                 "interpretation":obs,"observation":obs,"conditions":if i==0 {"no lookup"} else {"approved"},
-                "sources":["policy.md:1","policy.md:2"],"covered_by":[]})).collect();
+                "sources":["policy.md:1","policy.md:2","policy.md:3"],"covered_by":[]})).collect();
         let reading = json!({"purpose":"Submit records","information":[],"restrictions":[],"output":[],
             "requirements":requirements,"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
         let _reader = server
@@ -1011,4 +1038,91 @@ fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
     assert_eq!(ok(path, &["review", "--list"]), json!([]));
     reader.assert();
     designer.assert();
+}
+
+#[test]
+fn eligibility_does_not_authorize_refunds_or_justify_unrelated_reply_checks() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(
+        path.join("policy.md"),
+        "Assess eligibility for a refund.\nTool: issue_refund\nExplain next steps.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let requirement = |id: &str, text: &str, observation: &str| json!({"id":id,"classification":"documented","interpretation":text,"observation":observation,"conditions":"always","sources":["policy.md:1"],"covered_by":[]});
+    let mut reading = json!({"purpose":"Refunds","information":[],"restrictions":[],"output":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
+        "requirements":[requirement("R1","Assess eligibility for a refund","reply"),requirement("R2","Issue a refund","required:issue_refund"),requirement("R3","Explain next steps","reply")]});
+    // Another cited instruction cannot justify a check for a different obligation.
+    reading["requirements"][0]["sources"] = json!(["policy.md:1", "policy.md:3"]);
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let case = |id: &str, rid: &str, method: &str, check: &str| json!({"id":id,"description":"Refund request","messages":[{"role":"user","content":format!("Can I get a refund for order {id}?")}],"severity":"high","source":"policy.md:1","basis":"documented","why":"Review the policy",(method):[check],"links":[{"method":method,"index":0,"requirement":rid,"justification":"The response should address the customer's refund request"}]});
+    let cases = [
+        case("act", "R2", "required", "issue_refund"),
+        case("weak", "R1", "behavior", "Explain next steps"),
+        case(
+            "assess",
+            "R1",
+            "behavior",
+            "Assess eligibility for a refund",
+        ),
+    ];
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--source",
+            "policy.md",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--json",
+        ],
+    );
+    let req = &result["analysis"]["register"]["requirements"];
+    assert_eq!(req[0]["classification"], "documented");
+    assert_eq!(req[1]["classification"], "unresolved");
+    assert_eq!(req[2]["classification"], "inferred");
+    assert_eq!(result["uncovered"], json!(["R2", "R3"]));
+    assert_eq!(result["inferred_checks"]["weak"][0]["requirement"], "R1");
+    let pending = ok(path, &["review", "--list"]);
+    let id = |i: usize| pending[i]["id"].as_str().unwrap();
+    assert_eq!(pending[0]["draft"]["candidate"]["basis"], "unresolved");
+    assert_eq!(pending[1]["draft"]["candidate"]["basis"], "inferred");
+    for i in 0..2 {
+        let refused = run(path, &["review", "--accept", id(i)]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("policy.md:1"));
+    }
+    assert!(
+        !run(path, &["review", "--accept", id(0), "--confirm", "R2"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_dir(path.join(".agc/fixtures")).unwrap().count(), 0);
+    ok(path, &["review", "--accept", id(2)]);
+    // Recheck older drafts rather than trusting a saved classification.
+    let mut old = pending[0]["draft"].clone();
+    old["analysis"]["register"]["requirements"][1]["classification"] = json!("documented");
+    old["candidate"]["basis"] = json!("documented");
+    let draft_path = path
+        .join(".agc/drafts")
+        .join(result["discovery"].as_str().unwrap())
+        .join(format!("{}.draft", id(0)));
+    fs::write(draft_path, old.to_string()).unwrap();
+    assert!(!run(path, &["review", "--accept", id(0)]).status.success());
+    fs::write(path.join("policy.md"), "Call issue_refund.").unwrap();
+    let stale = run(path, &["review", "--accept", id(1), "--confirm", "R1"]);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Source changed"));
 }

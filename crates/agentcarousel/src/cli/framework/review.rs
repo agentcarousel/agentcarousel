@@ -14,7 +14,7 @@ use std::{
 
 #[derive(Debug, clap::Args)]
 pub struct ReviewArgs {
-    /// Confirm a displayed inferred requirement ID (repeatable).
+    /// Confirm the interpretation and inferred checks for a requirement ID (repeatable).
     #[arg(long, requires = "accept")]
     confirm: Vec<String>,
     /// Resolve REGISTER.REQUIREMENT across all pending scenarios.
@@ -295,7 +295,7 @@ pub(super) struct Draft {
 }
 // Name presence is necessary for a source-backed proposal. The reviewer
 // still checks whether the name belongs to the output and has the right type.
-fn field_mentioned(field: &str, excerpts: &[String]) -> bool {
+fn field_mentioned(field: &str, excerpts: &[&str]) -> bool {
     let pointer = field.starts_with('/');
     let parts: Vec<_> = if pointer {
         field[1..].split('/').collect()
@@ -311,20 +311,21 @@ fn field_mentioned(field: &str, excerpts: &[String]) -> bool {
             return false;
         }
         let word = |c: char| c.is_alphanumeric() || c == '_';
-        excerpts
-            .iter()
-            .filter_map(|s| s.split_once(' '))
-            .any(|(_, text)| {
-                text.match_indices(&name).any(|(i, _)| {
-                    !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word)
-                })
+        excerpts.iter().any(|text| {
+            text.match_indices(&name).any(|(i, _)| {
+                !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word)
             })
+        })
     })
 }
 
 #[test]
 fn proposed_fields_need_source_names_even_inside_arrays() {
-    let lines = vec!["prompt.md:1 Return JSON with items and status_code".to_owned()];
+    let excerpts = [
+        "prompt.md:1 Return JSON with items and status_code".into(),
+        "prompt.md:2 Include missing".into(),
+    ];
+    let lines = super::requirements::cited(&json!({"sources":["prompt.md:1"]}), &excerpts);
     assert!(field_mentioned("/items/0/status_code", &lines));
     for invented in [
         "status",
@@ -337,6 +338,75 @@ fn proposed_fields_need_source_names_even_inside_arrays() {
 }
 
 impl Draft {
+    // A documented requirement does not automatically document every check
+    // linked to it. Keep these inferences local to the individual proposal.
+    pub(super) fn assess_links(&mut self, lines: &[String]) {
+        use super::requirements::same_instruction;
+        let Some(reg) = self.analysis.as_mut().and_then(|a| a.get_mut("register")) else {
+            return;
+        };
+        super::requirements::check_support(reg, lines);
+        let c = &self.candidate;
+        let mut inferred = Vec::new();
+        let mut unresolved = false;
+        for r in self.linked() {
+            if r["classification"] == "developer-defined" {
+                continue;
+            }
+            if matches!(
+                r["classification"].as_str(),
+                Some("unresolved" | "conflicting")
+            ) {
+                unresolved = true;
+                continue;
+            }
+            let interpretation = r["interpretation"].as_str().unwrap_or_default();
+            for l in c.links.iter().filter(|l| l.requirement == r["id"]) {
+                let direct = match l.method.as_str() {
+                    "behavior" => c
+                        .behavior
+                        .get(l.index)
+                        .is_some_and(|v| same_instruction(interpretation, v)),
+                    "required" => self.observes(l, r),
+                    "forbidden" => c.forbidden.get(l.index).is_some_and(|tool| {
+                        same_instruction(interpretation, &format!("Never call {tool}"))
+                            || same_instruction(interpretation, &format!("Do not call {tool}"))
+                    }),
+                    // Choosing a specific value for an input requires judgment,
+                    // even when the value appears in the list of allowed labels.
+                    _ => false,
+                };
+                if !direct || r["classification"] == "inferred" {
+                    inferred.push(json!({"requirement":l.requirement,"method":l.method,"index":l.index,"sources":r["sources"]}));
+                }
+            }
+        }
+        if unresolved {
+            self.candidate.basis = "unresolved".into();
+        } else if !inferred.is_empty() && c.basis == "documented" {
+            self.candidate.basis = "inferred".into();
+        }
+        self.analysis.as_mut().unwrap()["inferred_checks"] = json!(inferred);
+    }
+
+    fn needs_confirmation(&self, r: &Value) -> bool {
+        r["classification"] == "inferred"
+            || (r["classification"] == "documented"
+                && self.analysis.as_ref().is_some_and(|a| {
+                    a["inferred_checks"]
+                        .as_array()
+                        .is_some_and(|links| links.iter().any(|l| l["requirement"] == r["id"]))
+                }))
+    }
+
+    fn refresh_support(&mut self) {
+        if let Some(reg) = self.register() {
+            if let Ok(lines) = super::discover::review_evidence(reg, None) {
+                self.assess_links(&lines);
+            }
+        }
+    }
+
     fn register(&self) -> Option<&Value> {
         self.analysis.as_ref()?.get("register")
     }
@@ -366,6 +436,13 @@ impl Draft {
 
     // A correct tool link must not hide a reply check for the same obligation.
     pub(super) fn covers_requirement(&self, requirement: &Value) -> bool {
+        if requirement["classification"] == "unresolved"
+            && requirement["observation"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("required:"))
+        {
+            return false;
+        }
         let mut found = false;
         for link in &self.candidate.links {
             if link.requirement == requirement["id"] {
@@ -477,17 +554,9 @@ impl Draft {
             if !checks.remove(&(l.method.as_str(), l.index)) || l.justification.trim().is_empty() {
                 return Err("Duplicate or invalid check mapping".into());
             }
-            let r = self
-                .linked()
+            self.linked()
                 .find(|r| r["id"] == l.requirement)
                 .ok_or("Unknown requirement reference")?;
-            if accepting {
-                match r["classification"].as_str(){
-                    Some("documented"|"developer-defined")=>(),
-                    Some("inferred") if reg["confirmed"].as_array().is_some_and(|a|a.contains(&r["id"]))=>(),
-                    _=>return Err(format!("Resolve {} with agc review --clarify {}.{} --decision TEXT --reason TEXT or confirm an inference with --confirm {}",l.requirement,reg["id"].as_str().unwrap_or_default(),l.requirement,l.requirement))
-                }
-            }
         }
         if !checks.is_empty() {
             return Err(format!("Missing check mappings {checks:?}"));
@@ -495,6 +564,22 @@ impl Draft {
         if accepting {
             if let Some(error) = self.observation_errors().into_iter().next() {
                 return Err(error);
+            }
+            for r in self.linked() {
+                let id = r["id"].as_str().unwrap_or_default();
+                if self.needs_confirmation(r) {
+                    if !reg["confirmed"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&r["id"]))
+                    {
+                        return Err(format!("Check the interpretation and proposed checks for {id} against {}. Confirm the inference with --confirm {id} or edit the proposal.",r["sources"]));
+                    }
+                } else if !matches!(
+                    r["classification"].as_str(),
+                    Some("documented" | "developer-defined")
+                ) {
+                    return Err(format!("Resolve {id} at {} with agc review --clarify {}.{id} --decision TEXT --reason TEXT",r["sources"],reg["id"].as_str().unwrap_or_default()));
+                }
             }
         }
         let data = json!([c.messages, c.mocks]).to_string().to_lowercase();
@@ -520,6 +605,11 @@ impl Draft {
     }
     fn check_rules(&self, negative_input: bool) -> Result<Vec<String>, String> {
         let Some(rules) = self.analysis.as_ref().and_then(|a| a.get("rules")) else {
+            if self.register().is_some() {
+                return Ok(vec![
+                    "Missing discovery rules. Run agc discover again".into()
+                ]);
+            }
             return Ok(vec![]);
         };
         let rules: super::requirements::Rules = serde_json::from_value(rules.clone())
@@ -558,7 +648,9 @@ impl Draft {
             for link in &c.links {
                 let reason = link.justification.trim();
                 let citation = reason.rsplit_once(':').is_some_and(|(file, line)| {
-                    line.parse::<usize>().is_ok() && reg["sources"].get(file).is_some()
+                    line.parse::<usize>().is_ok()
+                        && (reg["sources"].get(file).is_some()
+                            || (!file.contains(char::is_whitespace) && file.contains('.')))
                 });
                 if citation || reason == c.source || reason == link.requirement {
                     conflicts.push(format!(
@@ -567,7 +659,7 @@ impl Draft {
                     ));
                 }
             }
-            if !c.fields.is_empty() || self.original.is_some() {
+            {
                 let fixture = self.fixture()?;
                 let edited = self
                     .original
@@ -576,17 +668,36 @@ impl Draft {
                 match super::discover::review_evidence(reg, edited) {
                     Err(error) => conflicts.push(error),
                     Ok(lines) => {
+                        for line in &lines {
+                            if let Some((loc, text)) = line.split_once(' ') {
+                                if let Some(tool) = super::requirements::mandatory_call(text) {
+                                    if text.starts_with("Always call ")
+                                        && c.forbidden.iter().any(|name| name == tool)
+                                    {
+                                        conflicts.push(format!(
+                                            "{loc} requires {tool} but this test forbids it"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                         for (i, field) in c.fields.iter().enumerate() {
-                            let explicit = c.links.iter().any(|l| {
-                                l.method == "fields"
-                                    && l.index == i
-                                    && self.linked().any(|r| {
-                                        r["id"] == l.requirement
-                                            && r["classification"] == "developer-defined"
-                                    })
+                            let requirement = c
+                                .links
+                                .iter()
+                                .find(|l| l.method == "fields" && l.index == i)
+                                .and_then(|link| {
+                                    self.linked().find(|r| r["id"] == link.requirement)
+                                });
+                            let supported = requirement.is_some_and(|r| {
+                                r["classification"] == "developer-defined"
+                                    || field_mentioned(
+                                        &field.field,
+                                        &super::requirements::cited(r, &lines),
+                                    )
                             });
-                            if !explicit && !field_mentioned(&field.field, &lines) {
-                                conflicts.push(format!("Output field {:?} has no supporting source name. Edit it or clarify its requirement",field.field));
+                            if !supported {
+                                conflicts.push(format!("Output field {:?} has no supporting source name in the linked instructions. Edit it or clarify its requirement",field.field));
                             }
                         }
                     }
@@ -597,7 +708,7 @@ impl Draft {
     }
     fn ensure_resolved(&self, negative_input: bool) -> Result<(), String> {
         if let Some(issue) = &self.issue {
-            return Err(format!("Conflicting instructions. Run agc review --resolve {issue} --choice exact or choose custom with --value"));
+            return Err(format!("Unresolved output format. Run agc review --resolve {issue} --choice exact or choose custom with --value"));
         }
         let conflicts = self.check_rules(negative_input)?;
         if !conflicts.is_empty() {
@@ -759,7 +870,59 @@ pub(super) fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Resu
 }
 
 const DRAFTS: &str = ".agc/drafts";
+// Compare formatting only within a single linked requirement. Different
+// labels alone are expected. Whether variation is allowed needs review.
+fn flag_format_differences(id: &str, drafts: &mut [Draft]) {
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (index, draft) in drafts.iter().enumerate() {
+        let c = &draft.candidate;
+        let Some(reply) = &c.equals else { continue };
+        let Some(link) = c.links.iter().find(|l| l.method == "equals") else {
+            continue;
+        };
+        let Some(label) = c.decision.as_ref().map(|d| d.value.as_str()).or_else(|| {
+            let first = reply
+                .split(|ch: char| !ch.is_ascii_uppercase() && ch != '_')
+                .next()?;
+            (!first.is_empty()
+                && reply
+                    .replace(first, "")
+                    .chars()
+                    .all(|ch| ch.is_whitespace() || "!.,?".contains(ch)))
+            .then_some(first)
+        }) else {
+            continue;
+        };
+        if !label.is_empty() && reply.contains(label) {
+            groups
+                .entry(link.requirement.clone())
+                .or_default()
+                .push((index, reply.replace(label, "{label}")));
+        }
+    }
+    for (rid, cases) in groups {
+        if cases.iter().all(|(_, shape)| shape == &cases[0].1) {
+            continue;
+        }
+        for (index, _) in cases {
+            let draft = &mut drafts[index];
+            draft.issue = Some(format!("{id}-{rid}-output"));
+            let sources = draft
+                .linked()
+                .find(|r| r["id"] == rid)
+                .map(|r| r["sources"].clone())
+                .unwrap_or_default();
+            if let Some(a) = &mut draft.analysis {
+                a["conflicting_sources"] = sources;
+            }
+        }
+    }
+}
+
 pub(super) fn save(id: &str, drafts: &mut [Draft], conflict: bool) -> Result<Vec<String>, String> {
+    if !conflict {
+        flag_format_differences(id, drafts);
+    }
     let mut saved = Vec::with_capacity(drafts.len());
     let dir = Path::new(DRAFTS).join(id);
     checked(&dir)?;
@@ -928,7 +1091,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         {
             return Err("invalid draft file".into());
         }
-        let draft: Draft = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        let mut draft: Draft = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         if let Some(name) = &skill {
             if &draft.agent != name || !draft.tools.is_empty() {
@@ -941,6 +1104,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             return Err("draft belongs to an unknown agent".into());
         }
         draft.fixture()?;
+        draft.refresh_support();
         pending.push((id, path.to_owned(), draft));
     }
     if let Some(key) = args.clarify {
@@ -972,11 +1136,11 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 && d.linked().all(|r| {
                     matches!(
                         r["classification"].as_str(),
-                        Some("documented" | "developer-defined")
+                        Some("documented" | "developer-defined" | "inferred")
                     )
                 })
             {
-                d.candidate.basis = "documented".into()
+                d.candidate.basis = "inferred".into()
             }
             d.validate_links(false)?;
             d.fixture()?;
@@ -1071,7 +1235,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 .filter(|p| p.2.issue.as_ref() == Some(&issue))
                 .collect::<Vec<_>>();
             heading("Clarify requirements");
-            eprintln!("{} scenarios have conflicting output instructions at {}. Choose the reviewed format.",group.len(),string_list(&group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]));
+            eprintln!("{} scenarios need review for possible output format conflicts at {}. Choose the reviewed format.",group.len(),string_list(&group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]));
             let choice = ask("1  Exact label  2  Custom format  S  Skip  Q  Quit")?;
             let value = match choice.to_lowercase().as_str() {
                 "q" => return Ok(()),
@@ -1131,7 +1295,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         for id in &args.confirm {
             if !selected.iter().any(|d| {
                 d.linked()
-                    .any(|r| r["classification"] == "inferred" && r["id"] == *id)
+                    .any(|r| d.needs_confirmation(r) && r["id"] == *id)
             }) {
                 return Err(format!(
                     "No linked inference {id:?} in the selected proposals"
@@ -1145,8 +1309,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 let confirmed: Vec<_> = draft
                     .linked()
                     .filter(|r| {
-                        r["classification"] == "inferred"
-                            && args.confirm.iter().any(|id| r["id"] == *id)
+                        draft.needs_confirmation(r) && args.confirm.iter().any(|id| r["id"] == *id)
                     })
                     .map(|r| r["id"].clone())
                     .collect();
@@ -1198,6 +1361,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         if let Some(text) = r[key].as_str().filter(|s| !s.is_empty()) {
                             eprintln!("  {label}  {}", safe(text));
                         }
+                    }
+                    if draft.needs_confirmation(r) {
+                        eprintln!("  Confirm that the cited instructions support these checks.");
                     }
                     let refs = string_list(&r["sources"]);
                     if !refs.is_empty() {
@@ -1318,13 +1484,13 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         }
                         let inferred = draft
                             .linked()
-                            .filter(|r| r["classification"] == "inferred")
+                            .filter(|r| draft.needs_confirmation(r))
                             .map(|r| r["id"].clone())
                             .collect::<Vec<_>>();
                         if !inferred.is_empty() {
                             if !matches!(
                                 ask(&format!(
-                                    "Confirm inferred requirements {}? [y/N]",
+                                    "Confirm inferred requirements and checks for {}? [y/N]",
                                     json!(inferred)
                                 ))?
                                 .to_lowercase()
@@ -1636,6 +1802,7 @@ fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
         }
         next.validate_links(false)?;
     }
+    next.refresh_support();
     next.fixture()?;
     persist(path, &next, true)?;
     *draft = next;

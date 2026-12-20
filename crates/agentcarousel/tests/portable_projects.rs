@@ -373,6 +373,8 @@ fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
         "review",
         "--accept",
         id,
+        "--confirm",
+        "R01",
         "--literal-reason",
         "The client expects a literal acknowledgement",
     ]);
@@ -534,6 +536,8 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
             "review",
             "--accept",
             id,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ])
@@ -583,6 +587,8 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
             "review",
             "--accept",
             id,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ],
@@ -632,6 +638,8 @@ Return the routing code."#,
             "review",
             "--accept",
             first,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ])
@@ -655,6 +663,8 @@ Return the routing code."#,
             "review",
             "--accept",
             first,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ],
@@ -665,6 +675,8 @@ Return the routing code."#,
             "review",
             "--accept",
             second,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ])
@@ -677,6 +689,8 @@ Return the routing code."#,
             "--accept",
             second,
             "--negative-input",
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ],
@@ -736,12 +750,41 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
         assert!(pending[n]["draft"]["candidate"].get("decision").is_none());
     }
     let id = pending[4]["id"].as_str().unwrap();
+    let issue = pending[4]["draft"]["issue"].as_str().unwrap();
+    assert_eq!(pending[0]["draft"]["issue"], issue);
+    assert!(pending[5]["draft"]["issue"].is_null());
+    agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "Exact code",
+        ])
+        .assert()
+        .failure();
+    ok(
+        &dir,
+        &[
+            "review",
+            "--resolve",
+            issue,
+            "--choice",
+            "custom",
+            "--value",
+            "{label}\n\n{label}!",
+        ],
+    );
     ok(
         &dir,
         &[
             "review",
             "--accept",
             id,
+            "--confirm",
+            "R01",
             "--literal-reason",
             "The router compares the full code",
         ],
@@ -928,7 +971,10 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     let b = pending[1]["id"].as_str().unwrap();
     assert_eq!(pending[0]["requires_literal_reason"], false);
     assert!(pending[0]["methods"].to_string().contains("human review"));
-    ok(&dir, &["review", "--accept", a, "--accept", b]);
+    ok(
+        &dir,
+        &["review", "--accept", a, "--accept", b, "--confirm", "R01"],
+    );
     let fixture: Value =
         serde_json::from_slice(&fs::read(dir.join(format!(".agc/fixtures/{a}.yaml"))).unwrap())
             .unwrap();
@@ -998,7 +1044,13 @@ fn five_different_explanations_pass_the_same_field_checks() {
     let pending = ok(&dir, &["review", "--list"]);
     ok(
         &dir,
-        &["review", "--accept", pending[0]["id"].as_str().unwrap()],
+        &[
+            "review",
+            "--accept",
+            pending[0]["id"].as_str().unwrap(),
+            "--confirm",
+            "R01",
+        ],
     );
     let route = format!(
         "demo/{}",

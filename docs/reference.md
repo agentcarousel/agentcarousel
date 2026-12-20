@@ -167,7 +167,15 @@ For example, “I didn’t open another investigation” only tells you what the
 
 Run `agc review --list` to see `observation_errors`. A mismatched draft stays editable. Review blocks acceptance until every link matches. Rerun discovery for pending register-based drafts created before observations were recorded. Existing approved fixtures stay unchanged.
 
-Discovery lists proposed requirements, assumptions and concerns when the model supplies them. Check source references against the actual instructions. A matching line number alone cannot establish the meaning of a rule. Identical inputs with different exact answers, decisions or contradictory tool permissions are flagged. Existing fixtures stay unchanged.
+### Check what the instructions support
+
+An instruction to assess refund eligibility does not authorize issuing a refund. If the reader cites that instruction for a required `issue_refund` call, discovery marks the requirement unresolved and leaves it uncovered. Declaring the tool or listing a prerequisite does not change that result. Correct the test or record a decision and reason with `--clarify`. A confirmation alone cannot resolve missing authority.
+
+Discovery treats a complete matching instruction with no added conditions as textual support. Paraphrases and additional conditions need confirmation. Automatic recognition of mandatory calls is deliberately narrow. It recognizes standalone instructions such as `Call lookup.`, `Always call lookup.` and `You must call lookup.` Review other wording, including conditional instructions, manually.
+
+Even a documented requirement can have an inferred check. For example, a requirement to assess eligibility does not establish that the reply must explain the next steps. Inspect `inferred_checks` in designer JSON or `draft.analysis.inferred_checks` in review. Compare each proposed check with its own cited instructions. Specific decisions, field values and literal replies require confirmation for the scenario.
+
+For identical inputs, `conflicts` reports incompatible exact answers, decisions or tool permissions. Existing fixtures stay unchanged. The reader’s `register.conflicts` contains model suggestions. The designer’s `output_reviews` flags possible output conflicts, including differences in punctuation or repetition across exact decision replies linked to the same requirement. Review the cited lines and resolve affected groups before acceptance.
 
 ## agc review
 
@@ -181,7 +189,7 @@ Required calls use [subsequence matching](fixture-format.md#tool_sequence). Revi
 
 | Option | What it does |
 |---|---|
-| `--accept ID --confirm R01` | Explicitly confirm a linked inference. Repeat `--confirm` for other inferences from the same register. |
+| `--accept ID --confirm R01` | Confirm the interpretation and inferred checks for this requirement in the selected proposals. Repeat `--confirm` for other inferences from the same register. |
 | `--clarify REGISTER_ID.R04 --decision TEXT --reason TEXT` | Record a developer decision in pending drafts for this register. Review the affected checks again before accepting. |
 | `--accept ID --negative-input` | Confirm one deliberate invalid-input test. Tool restrictions and unresolved expectations still block acceptance. |
 | `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |

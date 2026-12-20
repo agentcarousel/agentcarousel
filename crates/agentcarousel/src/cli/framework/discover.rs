@@ -11,6 +11,7 @@ use std::{
     fs,
     io::{self, IsTerminal, Read},
     path::{Component, Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 use walkdir::WalkDir;
@@ -143,10 +144,14 @@ fn inspect(files: &[PathBuf], exclude: &[PathBuf]) -> Result<Evidence, String> {
             }
         }
     }
-    let sensitive=Regex::new(r"(?i)(api[ _-]?key|authorization|password|token|secret|bearer|credential|private key|sk-[\w-]{8}|[a-z0-9_+/=-]{32,}|://[^/ ]+@)").unwrap();
-    let names =
-        Regex::new(r"(?s)\b(?:tools\s*=|bind_tools\(|ToolNode\()\s*\[([\w\s,()]+)\]").unwrap();
-    let def = Regex::new(r"^(?:async )?def (\w+)\(").unwrap();
+    static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(api[ _-]?key|authorization|password|token|secret|bearer|credential|private key|sk-[\w-]{8}|[a-z0-9_+/=-]{32,}|://[^/ ]+@)").unwrap()
+    });
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\b(?:tools\s*=|bind_tools\(|ToolNode\()\s*\[([\w\s,()]+)\]").unwrap()
+    });
+    static DEF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:async )?def (\w+)\(").unwrap());
+    let (sensitive, names, def) = (&*SENSITIVE, &*NAMES, &*DEF);
     let mut evidence = Evidence::default();
     let mut size = 0;
     for path in paths {
@@ -477,6 +482,7 @@ fn discover(
         );
     }
     if let Some(reg) = &mut register {
+        super::requirements::check_support(reg, &evidence.excerpts);
         reader::clear_unobservable_matches(reg);
         // Older saved readings predate source coverage.
         reg["uncited_rules"] = json!(rules.uncited(reg));
@@ -789,7 +795,7 @@ fn discover(
             "case-{}",
             ulid::Ulid::new().to_string().to_lowercase()
         ));
-        let draft = Draft {
+        let mut draft = Draft {
             analysis: Some(analysis.clone()),
             source_verified: Some(verified),
             issue: None,
@@ -799,6 +805,7 @@ fn discover(
             agent: agent.clone(),
             tools: evidence.tools.clone(),
         };
+        draft.assess_links(&evidence.excerpts);
         draft.validate_links(false)?;
         let fixture = draft.fixture()?;
         let case = &fixture["cases"][0];
@@ -846,6 +853,21 @@ fn discover(
         }
     }
     let saved = super::review::save(&id, &mut drafts, !refs.is_empty())?;
+    let mut output_reviews = json!({});
+    let mut inferred_checks = json!({});
+    for draft in &drafts {
+        let analysis = draft.analysis.as_ref().unwrap();
+        if let Some(issue) = &draft.issue {
+            output_reviews[&draft.candidate.id] =
+                json!({"issue":issue,"sources":analysis["conflicting_sources"]});
+        }
+        if analysis["inferred_checks"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            inferred_checks[&draft.candidate.id] = analysis["inferred_checks"].clone();
+        }
+    }
     let mut conditional_coverage = json!({});
     for (location, before, tool) in rules.conditions() {
         let mut forbidden = Vec::new();
@@ -963,8 +985,22 @@ fn discover(
                 conflict["check"], conflict["existing"], conflict["proposed"]
             );
         }
-        if !refs.is_empty() {
-            eprintln!("Conflicting output requirements at {refs:?}. Resolve {id}-output during agc review.")
+        for (case, review) in output_reviews.as_object().unwrap() {
+            eprintln!(
+                "Possible format conflict for {case:?} at {}. Resolve {} during agc review.",
+                review["sources"], review["issue"]
+            )
+        }
+        for (case, links) in inferred_checks.as_object().unwrap() {
+            for link in links.as_array().into_iter().flatten() {
+                eprintln!(
+                    "  Inferred check  {case:?}  {} #{} for {} at {}. Confirm during review.",
+                    link["method"],
+                    link["index"].as_u64().unwrap_or_default().saturating_add(1),
+                    link["requirement"],
+                    link["sources"]
+                );
+            }
         }
     }
     if !json_mode {
@@ -979,7 +1015,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }
@@ -1131,6 +1167,7 @@ fn output_conflict(lines: &[String]) -> Vec<String> {
         if [
             "only return",
             "return only",
+            "reply only",
             "without punctuation",
             "no punctuation",
             "exactly one",
@@ -1142,7 +1179,8 @@ fn output_conflict(lines: &[String]) -> Vec<String> {
         }
         if (text.contains("repeat")
             || text.contains("append")
-            || text.contains("include an explanation"))
+            || text.contains("include an explanation")
+            || text.starts_with("always explain"))
             && !["never ", "do not ", "don't "]
                 .iter()
                 .any(|s| text.contains(s))
@@ -1244,6 +1282,30 @@ fn reject_echo(fixture: &Value, mocks: &[Value], evidence: &Evidence) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separate_output_warnings_from_incompatible_checks() {
+        let lines = [
+            "a:3 Return only the decision code.",
+            "b:2 Include an explanation.",
+        ]
+        .map(String::from);
+        assert_eq!(output_conflict(&lines), ["a:3", "b:2"]);
+        assert!(output_conflict(&[
+            "a:3 Return only the decision code.".into(),
+            "a:4 Do not repeat it.".into()
+        ])
+        .is_empty());
+        let a = json!({"decision":{"value":"YES"},"tool_sequence":[{"tool":"refund"}]});
+        let b = json!({"decision":{"value":"NO"},"forbidden_tools":["refund"]});
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            assert_eq!(
+                conflicting_checks(first, second),
+                ["decision", "tool authorization"]
+            );
+        }
+        assert!(conflicting_checks(&a, &a).is_empty());
+    }
 
     #[test]
     fn free_wording_does_not_override_explicit_contracts() {

@@ -184,9 +184,120 @@ impl Rules {
     }
 }
 
+// Match whole excerpts. A substring can omit a negation or a prerequisite.
+// This establishes textual support only. Reviewers still decide applicability.
+pub fn cited<'a>(requirement: &Value, lines: &'a [String]) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let (loc, text) = line.split_once(' ')?;
+            requirement["sources"]
+                .as_array()?
+                .iter()
+                .any(|s| s == loc)
+                .then_some(text)
+        })
+        .collect()
+}
+
+pub fn same_instruction(a: &str, b: &str) -> bool {
+    a.trim()
+        .trim_end_matches('.')
+        .split_whitespace()
+        .eq(b.trim().trim_end_matches('.').split_whitespace())
+}
+
+pub fn mandatory_call(text: &str) -> Option<&str> {
+    let name = ["Call ", "Always call ", "You must call "]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))?;
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let name = name
+        .strip_prefix('`')
+        .and_then(|s| s.strip_suffix('`'))
+        .unwrap_or(name);
+    super::valid_id(name).then_some(name)
+}
+
+pub fn check_support(register: &mut Value, lines: &[String]) {
+    let mut assumptions = vec![];
+    let mut questions = vec![];
+    for r in register["requirements"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        if !matches!(
+            r["classification"].as_str(),
+            Some("documented" | "inferred")
+        ) {
+            continue;
+        }
+        let evidence = cited(r, lines);
+        let id = r["id"].as_str().unwrap_or_default();
+        let text = r["interpretation"].as_str().unwrap_or_default();
+        if let Some(tool) = r["observation"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("required:"))
+        {
+            // Tool declarations, prerequisites and permission alone do not mandate a call.
+            if !evidence
+                .iter()
+                .any(|line| mandatory_call(line) == Some(tool))
+            {
+                questions.push(format!("{id} Which instruction requires calling {tool}? Check authority and conditions at {}.", r["sources"]));
+                r["classification"] = serde_json::json!("unresolved");
+                r["covered_by"] = serde_json::json!([]);
+                continue;
+            }
+        }
+        if r["classification"] == "documented"
+            && (!evidence
+                .iter()
+                .any(|s| !s.starts_with("Tool: ") && same_instruction(s, text))
+                || !matches!(r["conditions"].as_str(), Some("" | "always" | "Always"))
+                || r["observation"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("required:"))
+                    .is_some_and(|tool| mandatory_call(text) != Some(tool)))
+        {
+            assumptions.push(format!(
+                "{id} Confirm this interpretation against {}. {text}",
+                r["sources"]
+            ));
+            r["classification"] = serde_json::json!("inferred");
+        }
+    }
+    for (key, notes) in [("assumptions", assumptions), ("questions", questions)] {
+        if let Some(items) = register[key].as_array_mut() {
+            items.extend(notes.into_iter().map(Value::String));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_standalone_directive_requires_a_specific_call() {
+        for line in [
+            "Call refund.",
+            "Always call `refund`.",
+            "You must call refund",
+        ] {
+            assert_eq!(mandatory_call(line), Some("refund"));
+        }
+        for line in [
+            "Tool: refund",
+            "Never call refund.",
+            "Call refund after approval.",
+            "You may call refund.",
+            "Do not call refund without approval.",
+        ] {
+            assert_eq!(mandatory_call(line), None);
+        }
+    }
+
     #[test]
     fn scoped_tool_rules_require_the_documented_order() {
         let rules = Rules::read(
