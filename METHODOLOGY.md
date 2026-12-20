@@ -4,6 +4,8 @@ An AI agent can answer the same task differently each time. AgentCarousel runs a
 
 ## From instructions to evidence
 
+Follow [one requirement from instruction to result](docs/assurance.md) or [find the checks in the code](docs/assurance-code-map.md).
+
 Start with the behavior you want to test. For example, a policy might forbid opening a second investigation while one is active. An observed tool call can show a violation. A reassuring reply alone cannot establish whether the call happened. If the policy only mentions delays after 48 hours, ask what happens at exactly 48 hours and who can authorize an investigation.
 
 [Discovery](docs/reference.md#agc-discover) reads selected sources before proposing tests. The reader can make mistakes even when every citation points to a real line. Review assumptions, conflicting instructions and missing information. Approving a scenario freezes the checks and their requirement links. A proposed test counts as executed only when there is a run.

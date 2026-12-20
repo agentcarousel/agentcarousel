@@ -89,6 +89,8 @@ To install your build: `cargo install --path crates/agentcarousel --locked` puts
 
 ## Where things live
 
+For changes to discovery, review, evaluation or evidence, use the [assurance code map](docs/assurance-code-map.md) to find the relevant checks and regression tests.
+
 Everything is in one crate, `crates/agentcarousel/src/`.
 
 | Directory | What is there |
