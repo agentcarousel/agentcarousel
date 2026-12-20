@@ -489,3 +489,79 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
     );
     assert_eq!(result["uncovered"], json!(["R02"]));
 }
+
+#[test]
+fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
+    let project = project();
+    let path = project.path();
+    let mut server = mockito::Server::new();
+    // Exercise the remote approval path while keeping every request on loopback.
+    let url = server.url().replace("127.0.0.1", "[::ffff:127.0.0.1]");
+    let reading = json!({"purpose":"Schedule","requirements":[],"information":[],"output":[],
+        "restrictions":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .expect(1)
+        .create();
+    let designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
+        .expect(1)
+        .create();
+    let refuse = |args: &[&str], reason: &str| {
+        let result = run(path, args);
+        assert!(
+            !result.status.success() && String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+    };
+    let args = [
+        "discover",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &url,
+        "--json",
+    ];
+    let preview = ok(path, &[&args[..], &["--preview"]].concat());
+    let first = preview["sha256"].as_str().unwrap();
+    refuse(&args, "--approve-sha256");
+    let register = ok(path, &[&args[..], &["--approve-sha256", first]].concat());
+    assert_eq!(register["stage"], "reader");
+    let id = register["discovery"].as_str().unwrap();
+    assert_eq!(
+        register["next"],
+        format!("agc discover --resume {id} --preview")
+    );
+    let design = ok(path, &["discover", "--resume", id, "--preview"]);
+    let second = design["sha256"].as_str().unwrap();
+    assert_ne!(first, second);
+    refuse(&["discover", "--resume", id, "--json"], "--approve-sha256");
+    refuse(
+        &[
+            "discover",
+            "--resume",
+            id,
+            "--json",
+            "--approve-sha256",
+            first,
+        ],
+        "Stale approval",
+    );
+    let approved = [
+        "discover",
+        "--resume",
+        id,
+        "--json",
+        "--approve-sha256",
+        second,
+    ];
+    assert_eq!(ok(path, &approved)["stage"], "designer");
+    fs::write(path.join("agent.py"), "instruction = 'Always confirm.'").unwrap();
+    refuse(&approved, "Stale register");
+    reader.assert();
+    designer.assert();
+}
