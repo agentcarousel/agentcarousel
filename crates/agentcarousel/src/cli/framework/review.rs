@@ -861,6 +861,30 @@ fn external(draft: &mut Draft, path: &Path) -> Result<(), String> {
     persist(path, draft, true)
 }
 
+enum ReviewAction {
+    Accept,
+    Edit,
+    Reject,
+    Skip,
+    Quit,
+}
+
+fn review_action(draft: &Draft) -> Result<ReviewAction, String> {
+    loop {
+        let choice = ask("[A]ccept [E]dit [R]eject [S]kip [V]iew JSON [Q]uit")?;
+        match choice.to_ascii_lowercase().as_str() {
+            "a" => return Ok(ReviewAction::Accept),
+            "e" => return Ok(ReviewAction::Edit),
+            "r" => return Ok(ReviewAction::Reject),
+            "s" => return Ok(ReviewAction::Skip),
+            "q" => return Ok(ReviewAction::Quit),
+            "v" => eprintln!("{:#}", json!(draft)),
+            "" => continue,
+            _ => eprintln!("Choose one of the letters in brackets."),
+        }
+    }
+}
+
 pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     let skill = super::skill_name()?;
     let project = if skill.is_none() {
@@ -1265,13 +1289,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 for m in &c.mocks {
                     show_mock(m);
                 }
-                match ask("[A]ccept [E]dit [R]eject [S]kip [V]iew JSON [Q]uit")?
-                    .to_lowercase()
-                    .as_str()
-                {
-                    "v" => eprintln!("{:#}", json!(draft)),
-                    "e" => edit(&mut draft, &path)?,
-                    "a" => {
+                match review_action(&draft)? {
+                    ReviewAction::Edit => edit(&mut draft, &path)?,
+                    ReviewAction::Accept => {
                         if !draft.rule_conflicts()?.is_empty()
                             && draft.check_rules(true)?.is_empty()
                         {
@@ -1322,10 +1342,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         }
                         break Some("accepted");
                     }
-                    "r" => break Some("rejected"),
-                    "s" => break None,
-                    "q" => break 'scenarios,
-                    _ => continue,
+                    ReviewAction::Reject => break Some("rejected"),
+                    ReviewAction::Skip => break None,
+                    ReviewAction::Quit => break 'scenarios,
                 }
             }
         } else if args.accept.contains(&id) {

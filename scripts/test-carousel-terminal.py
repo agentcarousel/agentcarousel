@@ -242,7 +242,46 @@ def check_setup(root):
     assert not (app / "executed").exists() and not (workspace / ".agc").exists()
 
 
+def check_review_navigation(root):
+    project = root / "navigation"
+    shutil.copytree(EXAMPLE / "original", project)
+    code, screen = terminal(project, ["init", "prompt.md"], "y\n")
+    assert code == 0, screen
+    drafts = project / ".agc/drafts"
+    for name in ("first", "second", "third"):
+        path = drafts / name / f"{name}-0.draft"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"agent": "navigation", "tools": [], "candidate": {
+            "id": name, "description": f"Review parcel {name}", "basis": "documented",
+            "messages": [{"role": "user", "content": name}], "behavior": ["Explain the decision"],
+            "source": "prompt.md:1", "why": "Routing", "severity": "high",
+        }}))
+
+    def snapshot():
+        return {p: p.read_bytes() for p in drafts.rglob("*.draft")}
+
+    args = ["review", "--no-color"]
+    before = snapshot()
+    for keys in ("\nq\n", "invalid\nV\n?\nQ\n"):
+        code, screen = terminal(project, args, keys)
+        assert code == 0 and snapshot() == before and len(before) == 3, screen
+        assert screen.count("Review  1 of 3") == 1 and "Review  2 of 3" not in screen, screen
+        assert screen.count("[A]ccept") == keys.count("\n"), screen
+        assert ('"candidate"' in screen) == ("V" in keys), screen
+    code, screen = terminal(project, args, "s\n\ne\n7\nlow\na\nr\n")
+    assert code == 0 and "1 accepted · 1 rejected · 1 pending" in screen, screen
+    # Only the edit refreshes the second scenario.
+    assert screen.count("Review  2 of 3") == 2 and "Priority  low" in screen, screen
+    assert (drafts / "second/second-0.accepted").exists()
+    assert (drafts / "third/third-0.rejected").exists()
+    assert snapshot() == {p: data for p, data in before.items() if p.parent.name == "first"}
+    code, screen = terminal(project, args, "r\n")
+    assert code == 0 and "Review  1 of 1" in screen and "Review parcel first" in screen, screen
+    assert not snapshot() and "0 accepted · 1 rejected · 0 pending" in screen, screen
+
+
 def check(root):
+    check_review_navigation(root)
     check_config(root / "profiles")
     check_setup(root)
     project = root / "parcel-review"
