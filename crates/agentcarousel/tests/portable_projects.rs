@@ -926,6 +926,11 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     setup(tmp.path());
     let dir = tmp.path().join("demo");
     let mut server = mockito::Server::new();
+    fs::write(
+        dir.join("SKILL.md"),
+        "Allowed decision codes: TRACE or WAIT. Explain the deadline.",
+    )
+    .unwrap();
     let proposal = |id: &str| {
         json!({"id":id,"description":"Respond","messages":[{"role":"user","content":id}],
         "why":"test the policy","source":"SKILL.md:1","severity":"medium","basis":"inferred"})
@@ -1244,6 +1249,7 @@ fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
         .is_valid(&batch["cases"][0]));
     // Providers can ignore the requested schema. Promotion checks must still apply.
     let designed = ok(&dir, &["discover", "--resume", register]);
+    assert_eq!(designed["uncovered"], json!(["R01"]));
     assert!(designed["rule_conflicts"]["next"]
         .to_string()
         .contains("no supporting source name"));

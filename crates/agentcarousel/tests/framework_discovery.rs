@@ -1246,3 +1246,84 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
         }
     }
 }
+
+#[test]
+fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(
+        path.join("policy.md"),
+        "Never call submit.\nExplain the status from the JSON input.\nTool: submit",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Explain status","information":[],"restrictions":[],"output":[],
+        "requirements":[
+            {"id":"R1","classification":"documented","interpretation":"Never call submit","observation":"forbidden:submit","conditions":"always","sources":["policy.md:1"],"covered_by":[]},
+            {"id":"R2","classification":"documented","interpretation":"Explain the status","observation":"reply","conditions":"always","sources":["policy.md:2"],"covered_by":[]}
+        ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let mut case = json!({"id":"status","description":"Request status","basis":"documented","source":"policy.md:2","severity":"high","why":"Explain without submitting",
+        "messages":[{"role":"user","content":"Where is my request?"}],
+        "forbidden":[{"expectation":"submit","requirement":"R1","justification":"Inspect the tool trace"}],
+        "fields":[{"expectation":{"field":"status","value":"pending"},"requirement":"R2","justification":"Check the reported status"}]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--json",
+        ],
+    );
+    let preview = ok(
+        path,
+        &[
+            "discover",
+            "--resume",
+            result["discovery"].as_str().unwrap(),
+            "--preview",
+        ],
+    );
+    let schema = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
+    let validator = jsonschema::validator_for(schema).unwrap();
+    assert!(!validator.is_valid(&case));
+    case["fields"][0]["expectation"]["field"] = json!("forbidden:submit");
+    assert!(!validator.is_valid(&case));
+    case.as_object_mut().unwrap().remove("fields");
+    case["behavior"] = json!([{"expectation":"Explains the status","requirement":"R2","justification":"Read the explanation"}]);
+    assert!(validator.is_valid(&case));
+    assert_eq!(result["uncovered"], json!(["R2"]));
+    assert_eq!(result["reply_review"]["requirements"], json!([]));
+    assert!(result["rule_conflicts"]["status"]
+        .to_string()
+        .contains("no supporting source name"));
+    let pending = ok(path, &["review", "--list"]);
+    let rejected = run(
+        path,
+        &[
+            "review",
+            "--accept",
+            pending[0]["id"].as_str().unwrap(),
+            "--confirm",
+            "R2",
+        ],
+    );
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("no supporting source name"),
+        "{rejected:?}"
+    );
+}

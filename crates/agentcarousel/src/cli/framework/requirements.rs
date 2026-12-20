@@ -200,6 +200,29 @@ pub fn cited<'a>(requirement: &Value, lines: &'a [String]) -> Vec<&'a str> {
         .collect()
 }
 
+// Look for a reply declaration in the cited instruction. Input schemas,
+// tool names and the reader's interpretation do not define reply fields.
+pub fn output_declarations<'a>(r: &Value, lines: &'a [String]) -> Vec<&'a str> {
+    static OUTPUT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"(?ix)
+            (?:^|["']|[:,]\s*|\b(?:must|always)\s+)
+            (?:
+                (?:return|output|emit|provide|respond|reply|produce)\s+(?:(?:only|with|in|as|a|an|valid|single|the)\s+)*(?:json\b|\{)
+                | (?:json\s+)?(?:output|response|reply)\s+(?:json|fields?|keys?|schema)\b
+                | (?:output|response|reply)\s*:\s*(?:json\b|\{)
+                | (?:return|emit|output)\s+(?:the\s+)?(?:fields?|keys?)\b
+            )"#).unwrap()
+    });
+    cited(r, lines)
+        .into_iter()
+        .flat_map(|line| line.split(['.', '!', '?', ';']))
+        .filter_map(|sentence| {
+            let text = sentence.trim_start_matches([' ', '-', '*']);
+            OUTPUT.find(text).map(|m| &text[m.start()..])
+        })
+        .collect()
+}
+
 pub fn same_instruction(a: &str, b: &str) -> bool {
     a.trim()
         .trim_end_matches('.')

@@ -296,6 +296,9 @@ pub(super) struct Draft {
 // Name presence is necessary for a source-backed proposal. The reviewer
 // still checks whether the name belongs to the output and has the right type.
 fn field_mentioned(field: &str, excerpts: &[&str]) -> bool {
+    if excerpts.is_empty() {
+        return false;
+    }
     let pointer = field.starts_with('/');
     let parts: Vec<_> = if pointer {
         field[1..].split('/').collect()
@@ -437,8 +440,18 @@ impl Draft {
         })
     }
 
+    fn supports_field(&self, index: usize, r: &Value, lines: &[String]) -> bool {
+        r["classification"] == "developer-defined"
+            || self.candidate.fields.get(index).is_some_and(|field| {
+                field_mentioned(
+                    &field.field,
+                    &super::requirements::output_declarations(r, lines),
+                )
+            })
+    }
+
     // A correct tool link must not hide a reply check for the same obligation.
-    pub(super) fn covers_requirement(&self, requirement: &Value) -> bool {
+    pub(super) fn covers_requirement(&self, requirement: &Value, lines: &[String]) -> bool {
         if super::requirements::pending_action(requirement) {
             return false;
         }
@@ -452,7 +465,10 @@ impl Draft {
         let mut found = false;
         for link in &self.candidate.links {
             if link.requirement == requirement["id"] {
-                if !self.observes(link, requirement) {
+                if !self.observes(link, requirement)
+                    || (link.method == "fields"
+                        && !self.supports_field(link.index, requirement, lines))
+                {
                     return false;
                 }
                 found = true;
@@ -468,6 +484,7 @@ impl Draft {
         location: &str,
         before: &str,
         tool: &str,
+        lines: &[String],
     ) -> (bool, bool) {
         let c = &self.candidate;
         let mapped = |method: &str, index: usize| {
@@ -478,7 +495,7 @@ impl Draft {
             let r = self.register()?["requirements"]
                 .as_array()?
                 .iter()
-                .find(|r| r["id"] == link.requirement && self.covers_requirement(r))?;
+                .find(|r| r["id"] == link.requirement && self.covers_requirement(r, lines))?;
             Some(r["sources"].as_array()?.iter().any(|s| s == location))
         };
         let forbidden = !c.required.iter().any(|name| name == before)
@@ -702,15 +719,10 @@ impl Draft {
                                 .and_then(|link| {
                                     self.linked().find(|r| r["id"] == link.requirement)
                                 });
-                            let supported = requirement.is_some_and(|r| {
-                                r["classification"] == "developer-defined"
-                                    || field_mentioned(
-                                        &field.field,
-                                        &super::requirements::cited(r, &lines),
-                                    )
-                            });
+                            let supported =
+                                requirement.is_some_and(|r| self.supports_field(i, r, &lines));
                             if !supported {
-                                conflicts.push(format!("Output field {:?} has no supporting source name in the linked instructions. Edit it or clarify its requirement",field.field));
+                                conflicts.push(format!("Output field {:?} has no supporting source name in a linked output declaration. Edit it or clarify its requirement",field.field));
                             }
                         }
                     }
