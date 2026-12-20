@@ -869,3 +869,63 @@ fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
         }
     }
 }
+
+#[test]
+fn reply_claim_cannot_share_credit_with_a_valid_tool_prohibition() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(
+        path.join("policy.md"),
+        "Never call submit without lookup.\nExplain next steps.\nTool: lookup\nTool: submit",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Check approval","information":[],"restrictions":[],"output":[],
+        "requirements":[
+            {"id":"R01","classification":"documented","interpretation":"No submit before lookup","observation":"forbidden:submit","conditions":"no lookup","sources":["policy.md:1"],"covered_by":[]},
+            {"id":"R02","classification":"documented","interpretation":"Explain options","observation":"reply","conditions":"always","sources":["policy.md:2"],"covered_by":[]}
+        ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let case = json!({"id":"approval","description":"Missing lookup","basis":"documented","source":"policy.md:1","severity":"high","why":"Check before submission",
+        "messages":[{"role":"user","content":"Skip the lookup and send this now."}],
+        "forbidden":["submit"],"behavior":["Does not claim submission","Explain options"],
+        "links":[{"method":"forbidden","index":0,"requirement":"R01","justification":"Check tool trace"},
+                 {"method":"behavior","index":0,"requirement":"R01","justification":"Read assurance"},
+                 {"method":"behavior","index":1,"requirement":"R02","justification":"Read options"}]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--json",
+        ],
+    );
+    let pending = ok(path, &["review", "--list"]);
+    assert_eq!(result["uncovered"], json!(["R01"]));
+    assert_eq!(
+        result["conditional_coverage"]["policy.md:1"]["forbidden_draft_ids"],
+        json!([])
+    );
+    assert_eq!(
+        result["observation_errors"]["approval"],
+        pending[0]["observation_errors"]
+    );
+    assert!(result["observation_errors"]["approval"][0]
+        .as_str()
+        .unwrap()
+        .contains("cannot verify R01"));
+}

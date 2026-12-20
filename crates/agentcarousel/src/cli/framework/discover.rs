@@ -832,8 +832,13 @@ fn discover(
             *coverage.entry(tag.clone()).or_default() += 1;
         }
     }
+    let mut observation_errors = std::collections::BTreeMap::new();
     let mut rule_conflicts = std::collections::BTreeMap::new();
     for draft in &drafts {
+        let errors = draft.observation_errors();
+        if !errors.is_empty() {
+            observation_errors.insert(draft.candidate.id.clone(), errors);
+        }
         let issues = draft.rule_conflicts()?;
         if !issues.is_empty() {
             rule_conflicts.insert(draft.candidate.id.clone(), issues);
@@ -878,13 +883,7 @@ fn discover(
         let proposed: Vec<_> = drafts
             .iter()
             .zip(&saved)
-            .filter(|(draft, _)| {
-                draft
-                    .candidate
-                    .links
-                    .iter()
-                    .any(|link| link.requirement == *key && draft.observes(link, requirement))
-            })
+            .filter(|(draft, _)| draft.covers_requirement(requirement))
             .map(|(_, draft_id)| draft_id)
             .collect();
         let reviewed: BTreeSet<_> = requirement["covered_by"]
@@ -916,6 +915,14 @@ fn discover(
             analysis["reviewed"],
             register["requirements"].as_array().unwrap().len()
         );
+        for (case, errors) in &observation_errors {
+            for error in errors {
+                eprintln!(
+                    "  Check mismatch  {case:?}  {}",
+                    super::super::view::safe(error)
+                );
+            }
+        }
         for (case, issues) in &rule_conflicts {
             for issue in issues {
                 eprintln!(
@@ -958,7 +965,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

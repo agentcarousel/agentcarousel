@@ -276,6 +276,20 @@ impl Draft {
         })
     }
 
+    // A correct tool link must not hide a reply check for the same obligation.
+    pub(super) fn covers_requirement(&self, requirement: &Value) -> bool {
+        let mut found = false;
+        for link in &self.candidate.links {
+            if link.requirement == requirement["id"] {
+                if !self.observes(link, requirement) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
     // Each credited check needs a matching observation. At least one of
     // the two sequence links must trace back to this particular rule.
     pub(super) fn conditional_checks(
@@ -293,7 +307,7 @@ impl Draft {
             let r = self.register()?["requirements"]
                 .as_array()?
                 .iter()
-                .find(|r| r["id"] == link.requirement && self.observes(link, r))?;
+                .find(|r| r["id"] == link.requirement && self.covers_requirement(r))?;
             Some(r["sources"].as_array()?.iter().any(|s| s == location))
         };
         let forbidden = !c.required.iter().any(|name| name == before)
@@ -318,7 +332,7 @@ impl Draft {
         (forbidden, ordered)
     }
 
-    fn observation_errors(&self) -> Vec<String> {
+    pub(super) fn observation_errors(&self) -> Vec<String> {
         let mut errors = Vec::new();
         for r in self.linked() {
             for link in self
