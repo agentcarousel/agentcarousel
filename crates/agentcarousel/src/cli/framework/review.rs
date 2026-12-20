@@ -109,7 +109,95 @@ pub(super) struct Candidate {
     pub(super) basis: String,
 }
 
+fn names(items: &[String], separator: &str) -> String {
+    items
+        .iter()
+        .map(|s| safe(s))
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+fn string_list(value: &Value) -> String {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(safe)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn display_value(value: &Value) -> String {
+    match value {
+        Value::String(text) => format!("{text:?}"),
+        Value::Object(map) if map.len() == 1 => "1 field".into(),
+        Value::Array(items) if items.len() == 1 => "1 item".into(),
+        Value::Object(map) => format!("{} fields", map.len()),
+        Value::Array(items) => format!("{} items", items.len()),
+        _ => value.to_string(),
+    }
+}
+
+fn show_mock(mock: &Value) {
+    let (kind, value) = match mock.get("response") {
+        Some(response) => ("result", response),
+        None => ("error", &mock["error"]),
+    };
+    eprintln!(
+        "Simulated {kind} for {}  {}",
+        safe(mock["tool"].as_str().unwrap_or_default()),
+        display_value(value)
+    );
+    let mut fields = std::collections::BTreeMap::new();
+    super::inputs::fields(value, "", &mut fields);
+    for (path, field) in fields {
+        eprintln!("  {}  {}", safe(&path), display_value(field));
+    }
+}
+
 impl Candidate {
+    fn show_reply_examples(&self) {
+        if let Some(d) = &self.decision {
+            eprintln!(
+                "Decision  {:?}  ·  Allowed labels  {}",
+                d.value,
+                names(&d.allowed, ", ")
+            );
+            if let Some(other) = d
+                .allowed
+                .iter()
+                .find(|v| d.classify(v).1 == Some("decision_mismatch"))
+            {
+                eprintln!("  Wrong decision  {other:?}");
+            }
+        }
+        if let Some(reply) = &self.equals {
+            eprintln!("Exact response  {reply:?}");
+            if self
+                .decision
+                .as_ref()
+                .is_some_and(|d| d.classify(reply).1.is_some())
+            {
+                eprintln!("  This response fails the decision check. Edit before accepting.");
+                return;
+            }
+            let repeated = format!("{reply} {reply}");
+            let extra_space = format!("{reply} ");
+            for (example, change) in [
+                (repeated, "repeated reply"),
+                (extra_space, "trailing space"),
+            ] {
+                let reason = match &self.decision {
+                    Some(d) if d.classify(&example).1.is_some() => continue,
+                    Some(_) => "Correct decision, wrong format",
+                    None => "Fails exact match",
+                };
+                eprintln!("  {reason}  {example:?}  ({change})");
+            }
+        }
+    }
+
     fn checks(&self) -> BTreeSet<(&'static str, usize)> {
         let c = self;
         let mut checks = BTreeSet::new();
@@ -959,7 +1047,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 .filter(|p| p.2.issue.as_ref() == Some(&issue))
                 .collect::<Vec<_>>();
             heading("Clarify requirements");
-            eprintln!("{} scenarios have conflicting output instructions at {}. Choose the reviewed format.",group.len(),group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]);
+            eprintln!("{} scenarios have conflicting output instructions at {}. Choose the reviewed format.",group.len(),string_list(&group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]));
             let choice = ask("1  Exact label  2  Custom format  S  Skip  Q  Quit")?;
             let value = match choice.to_lowercase().as_str() {
                 "q" => return Ok(()),
@@ -1049,7 +1137,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     }
     let mut changes = vec![];
     let total = pending.len();
-    for (index, (id, path, mut draft)) in pending.into_iter().enumerate() {
+    'scenarios: for (index, (id, path, mut draft)) in pending.into_iter().enumerate() {
         let mut negative_input = args.negative_input;
         let mut reason = args.literal_reason.clone();
         let decision = if interactive {
@@ -1057,10 +1145,10 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 let c = &draft.candidate;
                 heading(&format!("Review  {} of {total}", index + 1));
                 eprintln!(
-                    "{}  [{} · {}]\nSource  {} {}\nWhy  {}",
+                    "{}\nPriority  {}\nBasis  {}\nSource  {} {}\nWhy this matters  {}",
                     safe(&c.description),
                     safe(&c.severity),
-                    c.basis,
+                    safe(&c.basis),
                     safe(&c.source),
                     match draft.source_verified {
                         Some(true) => "(location found, verify the interpretation)",
@@ -1073,15 +1161,24 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 }
                 for r in draft.linked() {
                     eprintln!(
-                        "{} {} {} {} {} {} · observation {}",
-                        r["id"],
-                        r["classification"],
-                        r["interpretation"],
-                        r["conditions"],
-                        r["sources"],
-                        r["rationale"],
-                        r["observation"]
-                    )
+                        "Requirement  {}  {}",
+                        safe(r["id"].as_str().unwrap_or_default()),
+                        safe(r["interpretation"].as_str().unwrap_or_default())
+                    );
+                    for (key, label) in [
+                        ("classification", "Basis"),
+                        ("conditions", "When"),
+                        ("rationale", "Reason"),
+                        ("observation", "Observe"),
+                    ] {
+                        if let Some(text) = r[key].as_str().filter(|s| !s.is_empty()) {
+                            eprintln!("  {label}  {}", safe(text));
+                        }
+                    }
+                    let refs = string_list(&r["sources"]);
+                    if !refs.is_empty() {
+                        eprintln!("  Sources  {refs}");
+                    }
                 }
                 for l in &c.links {
                     eprintln!(
@@ -1105,10 +1202,15 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     )
                 }
                 for m in &c.messages {
-                    eprintln!("Given  {}", safe(&m.content));
+                    eprintln!("Given  {}", safe(&m.role));
                     if let Ok(input @ (Value::Object(_) | Value::Array(_))) =
                         serde_json::from_str(&m.content)
                     {
+                        eprintln!(
+                            "  {}  {}",
+                            super::discover::json_type(&input),
+                            display_value(&input)
+                        );
                         let mut fields = std::collections::BTreeMap::new();
                         super::inputs::fields(&input, "", &mut fields);
                         eprintln!("Confirm input fields and types. To rename a field across this group, quit and run agc review --discovery {} --rename-field OLD=NEW",safe(path.parent().and_then(Path::file_name).and_then(|v|v.to_str()).unwrap_or_default()));
@@ -1125,10 +1227,14 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                                 Some(types) if types.iter().any(|t| t == kind) => {
                                     "matches example type".into()
                                 }
-                                Some(_) => format!("different from example {hints}"),
+                                Some(_) => {
+                                    format!("different from example type {}", string_list(hints))
+                                }
                             };
-                            eprintln!("  {}  ({kind}, {note})", safe(&k))
+                            eprintln!("  {}  {}  ({kind}, {note})", safe(&k), display_value(v))
                         }
+                    } else {
+                        eprintln!("  {}", safe(&m.content));
                     }
                 }
                 for method in c.methods() {
@@ -1143,30 +1249,21 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 for criterion in &c.behavior {
                     eprintln!("Behavior  {}", safe(criterion));
                 }
-                if let Some(d) = &c.decision {
-                    eprintln!("Decision  {:?} from {:?}", d.value, d.allowed)
-                }
-                if let Some(v) = &c.equals {
-                    eprintln!("Exact response  {v:?}");
-                }
+                c.show_reply_examples();
                 for v in &c.contains {
                     eprintln!("Must contain  {v:?}")
                 }
                 if !c.required.is_empty() {
-                    eprintln!("Required subsequence  {:?}", c.required)
+                    eprintln!("Required calls in order  {}", names(&c.required, " → "))
                 }
                 if !draft.tools.is_empty() {
                     eprintln!("{}", super::super::view::TOOL_SCOPE)
                 }
                 if !c.forbidden.is_empty() {
-                    eprintln!("Forbidden  {:?}", c.forbidden)
+                    eprintln!("Forbidden calls  {}", names(&c.forbidden, ", "))
                 }
                 for m in &c.mocks {
-                    eprintln!(
-                        "Simulate {}  {}",
-                        m["tool"],
-                        m.get("response").unwrap_or(&m["error"])
-                    )
+                    show_mock(m);
                 }
                 match ask("[A]ccept [E]dit [R]eject [S]kip [V]iew JSON [Q]uit")?
                     .to_lowercase()
@@ -1227,7 +1324,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     }
                     "r" => break Some("rejected"),
                     "s" => break None,
-                    "q" => return Ok(()),
+                    "q" => break 'scenarios,
                     _ => continue,
                 }
             }
@@ -1278,6 +1375,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         }
     }
     if interactive {
+        heading("Review summary");
         let accepted = changes
             .iter()
             .filter(|c| c["decision"] == "accepted")
@@ -1287,10 +1385,14 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             changes.len() - accepted,
             total - changes.len()
         );
-        if changes.iter().any(|c| c["decision"] == "accepted") {
+        if total > changes.len() {
+            eprintln!("Resume pending scenarios with agc review.");
+        }
+        if accepted > 0 {
             let runs = super::super::profile::resolve("generator", None, None)?.runs;
-            eprintln!("Review saved. {accepted} new scenarios × {runs} rotations = {} new attempts. Next  agc carousel",accepted*runs as usize);
-        } else {
+            let attempts = accepted * runs as usize;
+            eprintln!("Review saved. New scenarios × rotations  {accepted} × {runs} = {attempts} attempts. Next  agc carousel");
+        } else if total == changes.len() {
             eprintln!("No new tests accepted. Run agc discover to propose more or agc carousel to run existing tests.");
         }
     } else {

@@ -117,7 +117,42 @@ def reading(project):
             code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "c\n")
             assert code == 0 and "No draft forbids submit" in screen, screen
             assert "No draft checks lookup before submit" in screen, screen
+            check_agent_review(agent)
         server.shutdown()
+
+
+def check_agent_review(project):
+    # The same decision can fail the exact output contract. Show only real alternatives.
+    agent = {"agent": "records", "candidate": {
+        "id": "cutoff", "description": "At the cutoff", "basis": "inferred",
+        "messages": [{"role": "user", "content": '{"hours":48,"flags":[false]}'}],
+        "source": "policy.md:1", "why": "At 48 hours", "severity": "high",
+    }}
+    agent["tools"] = ["lookup", "open_case", "cancel"]
+    agent["analysis"] = {"input_paths": {"/hours": ["integer"], "/flags/0": ["string"]}}
+    candidate = agent["candidate"]
+    candidate.update(equals="WAIT 1", decision={"value": "WAIT 1", "allowed": ["WAIT 1", "TRACE"]},
+                     required=["lookup", "open_case"], forbidden=["cancel"],
+                     mocks=[{"tool": "lookup", "response": {"parcel": {"eligible": True}}},
+                            {"tool": "open_case", "error": "unavailable"}])
+    path = project / ".agc/drafts/trial/agent.draft"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(agent))
+    code, screen = terminal(project, ["review", "--no-color"], "q\n")
+    assert code == 0, screen
+    for label in ("Review  1 of 1", "Priority  high", "Basis  inferred", "Why this matters",
+                  "/hours  48  (integer, matches example type)", "/flags  1 item  (array, inferred field)",
+                  "/flags/0  false  (boolean, different from example type string)",
+                  'Decision  "WAIT 1"', 'Wrong decision  "TRACE"', 'Exact response  "WAIT 1"',
+                  'Correct decision, wrong format  "WAIT 1 WAIT 1"', "trailing space",
+                  "Required calls in order  lookup → open_case", "Forbidden calls  cancel",
+                  "Simulated result for lookup", "/parcel/eligible  true",
+                  'Simulated error for open_case  "unavailable"', "0 accepted · 0 rejected · 1 pending"):
+        assert label in screen, screen
+    assert '{"hours"' not in screen and '{"parcel"' not in screen and '"candidate"' not in screen, screen
+    code, screen = terminal(project, ["review", "--no-color"], "v\nq\n")
+    assert code == 0 and '"candidate"' in screen and json.loads(path.read_text()) == agent, screen
+    path.unlink()
 
 
 def check_config(project):
@@ -268,6 +303,8 @@ def check(root):
     code, screen = terminal(project, ["review", "--no-color"], "a\n\ne\n9\nExplain the next step\na\n")
     assert code == 0 and "Why must the wording match literally?" in screen, screen
     assert "Behavior criteria allow paraphrases" in screen and "human review" in screen, screen
+    assert "1 accepted · 0 rejected · 0 pending" in screen and "Next  agc carousel" in screen, screen
+    assert "1 × 5 = 5 attempts" in screen, screen
     reviewed = project / ".agc/fixtures/trial-0.yaml"
     expected = json.loads(reviewed.read_text())["cases"][0]["expected"]
     assert "output" not in expected and expected["rubric"][0]["description"] == "Explain the next step"

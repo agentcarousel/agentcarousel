@@ -173,6 +173,12 @@ Discovery lists proposed requirements, assumptions and concerns when the model s
 
 Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Acceptance confirms the displayed interpretations and their checks. Check each link and its justification. Resolve uncertainties before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
 
+Press **V** to inspect the full draft as JSON. The default view shows structured inputs and simulated results by field. For example, `/items/0/qty` is the quantity on the first item.
+
+Check the decision and the exact reply separately. Suppose the expected label is `WAIT 1` and the other allowed label is `TRACE`. Returning `TRACE` gives the wrong decision. Returning `WAIT 1 WAIT 1` can give the right decision and still fail an exact reply of `WAIT 1`. Review uses the proposed labels to illustrate these differences. The examples do not add tests to your suite.
+
+Required calls use [subsequence matching](fixture-format.md#tool_sequence). Review the complete trace for premature calls when an action is optional. The summary counts new attempts from scenarios accepted during this review and the configured rotation count.
+
 | Option | What it does |
 |---|---|
 | `--accept ID --confirm R01` | Explicitly confirm a linked inference. Repeat `--confirm` for other inferences from the same register. |
