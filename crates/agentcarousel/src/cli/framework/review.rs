@@ -399,9 +399,13 @@ impl Draft {
                     .flatten()
                     .filter_map(Value::as_str)
                 {
+                    let observation = r["observation"].as_str().unwrap_or_default();
+                    if let Some(reason) = rules.conditional_conflict(loc, observation) {
+                        conflicts.push(format!("{} {reason}", r["id"]));
+                    }
                     if let Some(tool) = rules.prohibition(loc) {
                         let expected = format!("forbidden:{tool}");
-                        if r["observation"] != "unavailable" && r["observation"] != expected {
+                        if observation != "unavailable" && observation != expected {
                             conflicts.push(format!("{loc} requires {expected} for {}. Run agc discover again with separate requirements.",r["id"]));
                         }
                     }

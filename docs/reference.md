@@ -230,8 +230,12 @@ on different tools, the observation stays `unavailable`. Split separate
 obligations and cite each one. Review checks saved rules again before acceptance.
 
 The conditional rule requires the proposed tool sequence to include `approve`
-before the first `submit`. This checks the expected call order. It cannot
-establish whether a person granted permission or a tool returned approval.
+before the first `submit`. When approval is missing, a separate scenario
+can forbid `submit`. A reply alone leaves the conditional rule unverified.
+If either tool is missing from discovery, check the tool declarations and
+run discovery again. The rule alone cannot decide which scenario applies.
+Checking call order cannot establish whether a person granted permission
+or a tool returned approval.
 
 Inspect `rule_conflicts` in discovery or review JSON for the source location.
 Edit the draft and review it again. To test rejection of malformed input,

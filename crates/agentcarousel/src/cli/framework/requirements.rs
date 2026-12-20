@@ -59,6 +59,8 @@ impl Schema {
 pub(super) struct Rules {
     schemas: BTreeMap<String, Schema>,
     tools: BTreeMap<String, (String, Option<String>)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    unavailable_conditions: BTreeSet<String>,
 }
 
 impl Rules {
@@ -95,6 +97,8 @@ impl Rules {
                 rules
                     .tools
                     .insert(loc.into(), (c[1].to_string(), prerequisite));
+            } else {
+                rules.unavailable_conditions.insert(loc.into());
             }
         }
         rules
@@ -106,6 +110,24 @@ impl Rules {
             Some((tool, None)) => Some(tool),
             _ => None,
         }
+    }
+
+    pub fn conditional_conflict(&self, location: &str, observation: &str) -> Option<String> {
+        if self.unavailable_conditions.contains(location) {
+            return (observation != "unavailable").then(|| format!(
+                "{location} references an undiscovered tool. Check the tool declarations before testing this condition."
+            ));
+        }
+        let (tool, prerequisite) = self.tools.get(location)?;
+        let before = prerequisite.as_deref()?;
+        let supported = match observation.split_once(':') {
+            Some(("required", name)) => name == tool || name == before,
+            Some(("forbidden", name)) => name == tool,
+            _ => observation == "unavailable",
+        };
+        (!supported).then(|| format!(
+            "{location} requires {before} before {tool}. Check the call order or forbid {tool} when the prerequisite is absent."
+        ))
     }
 
     pub fn check<'a>(
