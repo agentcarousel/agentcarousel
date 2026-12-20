@@ -242,6 +242,19 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
     );
     let pending = ok(path, &["review", "--list"]);
     let id = |i: usize| pending[i]["id"].as_str().unwrap();
+    assert_eq!(result["uncovered"], json!(["R01", "R05"]));
+    let mapping = &result["requirement_coverage"];
+    assert_eq!(mapping.as_array().unwrap().len(), 6);
+    assert_eq!(
+        mapping[0],
+        json!({"requirement":"R01","draft_ids":[],"possible_reviewed_ids":[]})
+    );
+    assert_eq!(mapping[1]["draft_ids"], json!([id(0)]));
+    assert_eq!(mapping[2]["draft_ids"], json!([id(0)]));
+    assert_eq!(
+        mapping[3]["draft_ids"],
+        json!([id(1), id(2), id(3), id(4), id(5)])
+    );
     ok(path, &["review", "--accept", id(0)]);
     let fixture: Value = serde_json::from_slice(
         &fs::read(path.join(format!(".agc/fixtures/{}.yaml", id(0)))).unwrap(),
@@ -395,4 +408,52 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     );
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("reference alone"));
+}
+
+#[test]
+fn empty_design_only_lists_known_reviewed_matches_once() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(path.join(".agc/drafts/one.draft"), candidate().to_string()).unwrap();
+    ok(path, &["review", "--accept", "one"]);
+    let mut server = mockito::Server::new();
+    let reading = json!({
+        "purpose":"Schedule meetings","information":[],"restrictions":[],"output":[],
+        "requirements":[
+            {"id":"R01","classification":"documented","interpretation":"Schedule after confirmation",
+             "conditions":"confirmed","sources":["agent.py:2"],
+             "covered_by":["calendar/simple","calendar/missing","calendar/simple"]},
+            {"id":"R02","classification":"documented","interpretation":"Wait for confirmation",
+             "conditions":"unconfirmed","sources":["agent.py:2"],"covered_by":["calendar/missing"]}
+        ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]
+    });
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--json",
+        ],
+    );
+    assert_eq!(
+        result["requirement_coverage"],
+        json!([
+            {"requirement":"R01","draft_ids":[],"possible_reviewed_ids":["calendar/simple"]},
+            {"requirement":"R02","draft_ids":[],"possible_reviewed_ids":[]}
+        ])
+    );
+    assert_eq!(result["uncovered"], json!(["R02"]));
 }

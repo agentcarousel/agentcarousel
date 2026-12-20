@@ -550,7 +550,8 @@ pub(super) fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Resu
 }
 
 const DRAFTS: &str = ".agc/drafts";
-pub(super) fn save(id: &str, drafts: &mut [Draft], conflict: bool) -> Result<(), String> {
+pub(super) fn save(id: &str, drafts: &mut [Draft], conflict: bool) -> Result<Vec<String>, String> {
+    let mut saved = Vec::with_capacity(drafts.len());
     let dir = Path::new(DRAFTS).join(id);
     checked(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -558,9 +559,11 @@ pub(super) fn save(id: &str, drafts: &mut [Draft], conflict: bool) -> Result<(),
         if conflict && (draft.candidate.literal() || draft.candidate.decision.is_some()) {
             draft.issue = Some(format!("{id}-output"));
         }
-        persist(&dir.join(format!("{id}-{n}.draft")), draft, false)?;
+        let draft_id = format!("{id}-{n}");
+        persist(&dir.join(format!("{draft_id}.draft")), draft, false)?;
+        saved.push(draft_id);
     }
-    Ok(())
+    Ok(saved)
 }
 
 fn accept(draft: &Draft, id: &str, negative_input: bool) -> Result<(), String> {

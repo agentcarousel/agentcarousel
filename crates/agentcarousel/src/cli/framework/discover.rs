@@ -828,22 +828,46 @@ fn discover(
             rule_conflicts.insert(draft.candidate.id.clone(), issues);
         }
     }
-    let uncovered = register["requirements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| {
-            !drafts
-                .iter()
-                .any(|d| d.candidate.links.iter().any(|l| l.requirement == r["id"]))
-                && r["covered_by"].as_array().is_none_or(Vec::is_empty)
-        })
-        .map(|r| &r["id"])
-        .collect::<Vec<_>>();
-    if !json_mode && !quiet && !uncovered.is_empty() {
-        eprintln!("No proposed or existing coverage for {}", json!(uncovered))
+    let saved = super::review::save(&id, &mut drafts, !refs.is_empty())?;
+    let mut requirement_coverage = Vec::new();
+    let mut uncovered = Vec::new();
+    for requirement in register["requirements"].as_array().unwrap() {
+        let key = &requirement["id"];
+        let proposed: Vec<_> = drafts
+            .iter()
+            .zip(&saved)
+            .filter(|(draft, _)| {
+                draft
+                    .candidate
+                    .links
+                    .iter()
+                    .any(|link| link.requirement == *key)
+            })
+            .map(|(_, draft_id)| draft_id)
+            .collect();
+        let reviewed: BTreeSet<_> = requirement["covered_by"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if proposed.is_empty() && reviewed.is_empty() {
+            uncovered.push(key);
+        }
+        if !json_mode && !quiet && (!proposed.is_empty() || !reviewed.is_empty()) {
+            eprintln!(
+                "  {}  Drafts {} · Possible reviewed matches {}",
+                super::super::view::safe(key.as_str().unwrap_or_default()),
+                proposed.len(),
+                reviewed.len()
+            );
+        }
+        requirement_coverage
+            .push(json!({"requirement":key,"draft_ids":proposed,"possible_reviewed_ids":reviewed}));
     }
-    super::review::save(&id, &mut drafts, !refs.is_empty())?;
+    if !json_mode && !quiet && !uncovered.is_empty() {
+        eprintln!("No draft or reviewed match for {}", json!(uncovered))
+    }
     if !json_mode && !quiet {
         eprintln!(
             "  {} reviewed scenarios · {} proposed requirements",
@@ -892,7 +916,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

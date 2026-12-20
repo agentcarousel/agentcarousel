@@ -139,7 +139,7 @@ agc discover --resume REGISTER_ID --preview --json
 agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
 ```
 
-The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. Compare `uncovered` with the reviewed suite before deciding whether to add tests.
+The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. The separate `coverage` field counts proposed scenarios by tag.
 
 Discovery lists proposed requirements, assumptions and concerns when the model supplies them. Check source references against the actual instructions. A matching line number alone cannot establish the meaning of a rule. Identical inputs with different exact answers, decisions or contradictory tool permissions are flagged. Existing fixtures stay unchanged.
 
