@@ -610,7 +610,7 @@ Return the routing code."#,
     )
     .unwrap();
     let mut server = mockito::Server::new();
-    let cases=[("rename",json!({"delay":5})),("negative",json!({"hours":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
+    let cases=[("rename",json!({"delay":5})),("negative",json!({"delay":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
@@ -645,7 +645,11 @@ Return the routing code."#,
         ])
         .assert()
         .failure();
-    ok(
+    assert!(result["input_assumptions"]["rename"][0]
+        .as_str()
+        .unwrap()
+        .contains("/parcel/delay"));
+    let renamed = ok(
         &dir,
         &[
             "review",
@@ -656,6 +660,16 @@ Return the routing code."#,
         ],
     );
     let updated = ok(&dir, &["review", "--list"]);
+    assert_eq!(renamed["updated"], 2);
+    assert!(updated
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|d| d["input_assumptions"] == json!([])));
+    assert!(updated[1]["rule_conflicts"][0]
+        .as_str()
+        .unwrap()
+        .contains("expected integer"));
     assert_eq!(updated[0]["rule_conflicts"], json!([]));
     ok(
         &dir,

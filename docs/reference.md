@@ -141,7 +141,7 @@ agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
 
 Discovery flags a coverage gap when no requirement cites a recognized source rule. Look for `register.uncited_rules` after `--read-only` and `uncited_rules` in designer JSON. Both list source locations, even when the reader finds no requirements or the designer proposes no tests. For example, if line 1 prohibits a tool call and the only requirement cites line 2 for a customer explanation, `uncited_rules` lists line 1 even when the explanation has a draft.
 
-This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
+This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` and `Required input fields:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
 
 For a rule such as `Never call submit without lookup`, discovery checks two paths independently when both tools are declared. The reader flags missing observations among requirements citing that line in `register.limitations`. After design, look up the line in `conditional_coverage`.
 
@@ -244,6 +244,26 @@ Discovery checks a single type per field, required keys, nested properties,
 array items and closed objects. Keep the JSON on consecutive inspected lines.
 Other JSON Schema keywords, references and alternative schemas need human
 review. Each explicit schema applies to every user message.
+
+For a short list of required fields, put the whole declaration on one line.
+
+```text
+Required input fields: parcel.hours: integer, sealed: boolean, returned: boolean
+```
+
+Each user message must contain a JSON object. A dot separates nested keys.
+Omit the type to require only the key. Use the full schema form for arrays,
+optional fields or keys that contain dots. If any part of the short declaration
+is unsupported, discovery skips the whole line.
+
+Check `input_assumptions` in discovery JSON or `agc review --list`. Examples
+provide hints about names and types. Without an explicit schema, phrases such
+as “If sealed or returned is true” can suggest two separate fields. Check
+these suggestions against your application. An omitted field may be deliberate.
+To fix a shared name across pending scenarios, run
+`agc review --discovery ID --rename-field /parcel/delay=hours`.
+Review the updated inputs before accepting. A rename preserves values and
+cannot split a combined flag or supply a missing value.
 
 For agents, write a standalone rule such as `Never call delete.` or
 `Do not call submit without approve.` Use exact names of discovered tools.

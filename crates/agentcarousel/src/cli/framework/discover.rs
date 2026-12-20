@@ -882,7 +882,7 @@ fn discover(
     if batch.cases.len() > limit as usize {
         return Err("unexpected case count".into());
     }
-    let analysis = json!({"rules":rules,"input_paths":input_paths,"input_fields":input_fields,"register":register,"model_overlap":batch.overlaps,"conflicting_sources":refs,"reviewed":existing.len()});
+    let analysis = json!({"rules":rules,"input_suggestions":super::inputs::suggestions(&evidence.excerpts),"input_paths":input_paths,"input_fields":input_fields,"register":register,"model_overlap":batch.overlaps,"conflicting_sources":refs,"reviewed":existing.len()});
     let mut ids = BTreeSet::new();
     let mut drafts = vec![];
     let mut skipped = vec![];
@@ -989,11 +989,16 @@ fn discover(
         }
     }
     let mut observation_errors = std::collections::BTreeMap::new();
+    let mut input_assumptions = std::collections::BTreeMap::new();
     let mut rule_conflicts = std::collections::BTreeMap::new();
     for draft in &drafts {
         let errors = draft.observation_errors();
         if !errors.is_empty() {
             observation_errors.insert(draft.candidate.id.clone(), errors);
+        }
+        let notes = draft.input_assumptions();
+        if !notes.is_empty() {
+            input_assumptions.insert(draft.candidate.id.clone(), notes);
         }
         let issues = draft.rule_conflicts()?;
         if !issues.is_empty() {
@@ -1108,6 +1113,14 @@ fn discover(
                 );
             }
         }
+        for (case, notes) in &input_assumptions {
+            for note in notes {
+                eprintln!(
+                    "  Input structure inferred  {case:?}  {}",
+                    super::super::view::safe(note)
+                );
+            }
+        }
         for (case, issues) in &rule_conflicts {
             for issue in issues {
                 eprintln!(
@@ -1164,7 +1177,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

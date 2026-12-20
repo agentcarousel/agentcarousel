@@ -630,6 +630,27 @@ impl Draft {
         Ok(())
     }
 
+    pub(super) fn input_assumptions(&self) -> Vec<String> {
+        let Some(analysis) = &self.analysis else {
+            return vec![];
+        };
+        self.candidate
+            .messages
+            .iter()
+            .filter(|m| m.role == "user")
+            .enumerate()
+            .flat_map(|(i, m)| {
+                let Ok(input) = serde_json::from_str(&m.content) else {
+                    return vec![];
+                };
+                super::inputs::assumptions(analysis, &input)
+                    .into_iter()
+                    .map(|note| format!("Input {}  {note}", i + 1))
+                    .collect()
+            })
+            .collect()
+    }
+
     pub(super) fn rule_conflicts(&self) -> Result<Vec<String>, String> {
         self.check_rules(false)
     }
@@ -1286,7 +1307,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             json!(pending
                 .iter()
                 .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"tool_check_scope":(!draft.tools.is_empty()).then_some(super::super::view::TOOL_SCOPE),"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
+                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"tool_check_scope":(!draft.tools.is_empty()).then_some(super::super::view::TOOL_SCOPE),"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"input_assumptions":draft.input_assumptions(),"rule_conflicts":draft.rule_conflicts()?})
                 ))
                 .collect::<Result<Vec<_>, String>>()?)
         );
@@ -1410,6 +1431,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 for error in draft.observation_errors() {
                     eprintln!("Unverified  {}", safe(&error));
                 }
+                for note in draft.input_assumptions() {
+                    eprintln!("Input structure inferred  {}", safe(&note));
+                }
                 for conflict in draft.rule_conflicts()? {
                     eprintln!(
                         "Source conflict  {}. Edit before accepting.",
@@ -1432,20 +1456,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         for (k, v) in fields {
                             let kind = super::discover::json_type(v);
                             let analysis = draft.analysis.as_ref().unwrap_or(&Value::Null);
-                            let hints = if let Some(paths) = analysis.get("input_paths") {
-                                &paths[&k]
-                            } else {
-                                &analysis["input_fields"][&k[1..]]
-                            };
-                            let note = match hints.as_array() {
-                                None => "inferred field".into(),
-                                Some(types) if types.iter().any(|t| t == kind) => {
-                                    "matches example type".into()
-                                }
-                                Some(_) => {
-                                    format!("different from example type {}", string_list(hints))
-                                }
-                            };
+                            let note = safe(&super::inputs::field_note(analysis, &k, kind).1);
                             eprintln!("  {}  {}  ({kind}, {note})", safe(&k), display_value(v))
                         }
                     } else {

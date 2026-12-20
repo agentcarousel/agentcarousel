@@ -124,6 +124,125 @@ pub(super) fn rename(value: &mut Value, old: &str, new: &str) -> Result<bool, St
     Ok(true)
 }
 
+// Prose suggests concepts, never mandatory JSON names. Keep locations and
+// proposed names only. In particular, alternatives are separate flags.
+pub(super) fn suggestions(lines: &[String]) -> BTreeMap<String, String> {
+    let flags =
+        regex::Regex::new(r"(?i)\bif (\w+) (?:or|and) (\w+) (?:is|are) (?:true|false)\b").unwrap();
+    let comparison =
+        regex::Regex::new(r"(?i)\bthe (\w+) (\w+) or (?:the )?(\w+) (\w+) differs?\b").unwrap();
+    let units = regex::Regex::new(r"(?i)\bamount in (cents|dollars|euros|pence)\b").unwrap();
+    let mut hints = BTreeMap::new();
+    for line in lines {
+        let Some((loc, text)) = line.split_once(' ') else {
+            continue;
+        };
+        for pair in flags.captures_iter(text) {
+            for i in [1, 2] {
+                hints.insert(
+                    pair[i].to_owned(),
+                    format!("{loc} describes separate boolean conditions"),
+                );
+            }
+        }
+        for pair in comparison.captures_iter(text) {
+            for i in [1, 3] {
+                hints.insert(
+                    format!("{}_{}", &pair[i], &pair[i + 1]).to_lowercase(),
+                    format!("{loc} compares {} {}", &pair[i], &pair[i + 1]),
+                );
+            }
+        }
+        for unit in units.captures_iter(text) {
+            hints.insert(
+                format!("amount_{}", unit[1].to_lowercase()),
+                format!("{loc} describes an amount in {}", &unit[1]),
+            );
+        }
+    }
+    hints
+}
+
+fn declaration<'a>(schema: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut node = schema;
+    for part in path.split('/').skip(1) {
+        let key = part.replace("~1", "/").replace("~0", "~");
+        if let Some(child) = node["properties"].get(&key) {
+            node = child;
+        } else if node["required"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == &key))
+        {
+            node = &Value::Null;
+        } else {
+            part.parse::<usize>().ok()?;
+            node = node.get("items")?;
+        }
+    }
+    Some(node)
+}
+
+pub(super) fn field_note(analysis: &Value, path: &str, kind: &str) -> (bool, String) {
+    if let Some(schemas) = analysis["rules"]["schemas"].as_object() {
+        for (loc, schema) in schemas {
+            if let Some(field) = declaration(schema, path) {
+                return (
+                    false,
+                    format!(
+                        "declared at {loc}, type {}",
+                        field["type"].as_str().unwrap_or("unspecified")
+                    ),
+                );
+            }
+        }
+    }
+    let hints = if let Some(paths) = analysis.get("input_paths") {
+        &paths[path]
+    } else {
+        &analysis["input_fields"][&path[1..]]
+    };
+    match hints.as_array() {
+        None => (
+            true,
+            "inferred field, no matching declaration or example".into(),
+        ),
+        Some(types) if types.iter().any(|t| t == kind) => (false, "matches example type".into()),
+        Some(_) => (true, format!("different from example type {hints}")),
+    }
+}
+
+pub(super) fn assumptions(analysis: &Value, input: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut paths = BTreeMap::new();
+    fields(input, "", &mut paths);
+    for (path, value) in paths {
+        let kind = super::discover::json_type(value);
+        let (uncertain, note) = field_note(analysis, &path, kind);
+        if uncertain {
+            notes.push(format!("{path} ({kind}) {note}"));
+        }
+    }
+    if input.is_object()
+        && analysis["rules"]["schemas"]
+            .as_object()
+            .is_none_or(|s| s.is_empty())
+    {
+        for (key, reason) in analysis["input_suggestions"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            if input.get(key).is_none() {
+                notes.push(format!(
+                    "{}. Proposed field /{key} is absent. Check the name or confirm the omission.",
+                    reason.as_str().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    notes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +275,48 @@ mod tests {
             input,
             json!({"items":[{"amount":1,"qty":3}],"enabled":false})
         );
+    }
+
+    #[test]
+    fn declared_paths_are_checked_and_examples_stay_advisory() {
+        let lines = [
+            "p:1 Required input fields: parcel.hours: integer, open: boolean",
+            "p:2 Required input fields: agent, region if overseas",
+        ]
+        .map(String::from);
+        let rules = super::super::requirements::Rules::read(&lines, &[], &BTreeSet::new());
+        let analysis = json!({"rules": rules, "input_paths":{"/zone":["integer"]}});
+        let input = json!({"parcel":{"hours":1},"open":false,"zone":"west"});
+        assert!(rules
+            .check([input.to_string().as_str()].into_iter(), &[])
+            .is_empty());
+        let notes = assumptions(&analysis, &input);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("/zone"));
+        assert_eq!(
+            rules.check([r#"{"parcel":{"hours":"1"}}"#].into_iter(), &[]),
+            [
+                "p:1 input 1/open is required",
+                "p:1 input 1/parcel/hours expected integer, found string"
+            ]
+        );
+    }
+
+    #[test]
+    fn prose_suggests_separate_inputs_without_imposing_names() {
+        let lines = [
+            "p:1 If sealed or returned is true, stop.",
+            "p:2 Check if the original depot or original weight differs.",
+        ]
+        .map(String::from);
+        let analysis = json!({"input_suggestions":suggestions(&lines)});
+        let notes = assumptions(&analysis, &json!({"sealed_or_returned":false}));
+        for key in ["sealed", "returned", "original_depot", "original_weight"] {
+            assert!(notes
+                .iter()
+                .any(|n| n.contains(&format!("/{key} is absent"))));
+        }
+        let notes = assumptions(&analysis, &json!({"sealed":false,"returned":true}));
+        assert!(!notes.iter().any(|n| n.contains("/sealed is absent")));
     }
 }

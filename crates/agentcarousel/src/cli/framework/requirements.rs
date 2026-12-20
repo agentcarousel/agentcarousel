@@ -63,6 +63,39 @@ pub(super) struct Rules {
     unavailable_conditions: BTreeSet<String>,
 }
 
+// Only a complete, explicit declaration can block acceptance. A partial
+// parse could turn an optional field or a condition into a requirement.
+fn required_fields(text: &str) -> Option<Schema> {
+    static FIELD: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(
+        r"^`?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,15})`?(?:\s*:\s*(string|integer|number|boolean|object|array|null))?$"
+    ).unwrap()
+    });
+    let list = text.strip_prefix("Required input fields:")?;
+    let mut schema = Schema::default();
+    for field in list.trim_end_matches('.').split(',') {
+        let parts = FIELD.captures(field.trim())?;
+        let mut node = &mut schema;
+        for name in parts[1].split('.') {
+            if node.kind.as_deref().is_some_and(|k| k != "object") {
+                return None;
+            }
+            node.kind = Some("object".into());
+            if !node.required.iter().any(|k| k == name) {
+                node.required.push(name.into());
+            }
+            node = node.properties.entry(name.into()).or_default();
+        }
+        if let Some(kind) = parts.get(2) {
+            if node.kind.as_deref().is_some_and(|k| k != kind.as_str()) {
+                return None;
+            }
+            node.kind = Some(kind.as_str().into());
+        }
+    }
+    Some(schema)
+}
+
 impl Rules {
     pub fn read(
         lines: &[String],
@@ -84,6 +117,9 @@ impl Rules {
             let Some((loc, text)) = line.split_once(' ') else {
                 continue;
             };
+            if let Some(schema) = required_fields(text) {
+                rules.schemas.insert(loc.into(), schema);
+            }
             let Some(c) = rule.captures(text) else {
                 continue;
             };
