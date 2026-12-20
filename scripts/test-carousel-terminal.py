@@ -280,7 +280,54 @@ def check_review_navigation(root):
     assert not snapshot() and "0 accepted · 1 rejected · 0 pending" in screen, screen
 
 
+def check_shared_output(root):
+    project = root / "routing"
+    shutil.copytree(EXAMPLE / "original", project)
+    code, screen = terminal(project, ["init", "prompt.md"], "y\n")
+    assert code == 0, screen
+    drafts = project / ".agc/drafts/group"
+    drafts.mkdir(parents=True)
+    labels = ["TRACE", "VERIFY"]
+    paths = [drafts / f"route-{i}.draft" for i in range(2)]
+    for path, label in zip(paths, labels):
+        path.write_text(json.dumps({
+            "agent": "routing", "tools": [], "issue": "group-output",
+            "analysis": {"conflicting_sources": ["prompt.md:1", "prompt.md:2"]},
+            "candidate": {
+                "id": path.stem, "description": "Route parcel", "basis": "inferred",
+                "messages": [{"role": "user", "content": path.stem}],
+                "equals": label + "!", "decision": {"value": label, "allowed": labels},
+                "source": "prompt.md:1", "why": "Routing", "severity": "high",
+            },
+        }))
+
+    args = ["review", "--no-color"]
+    for choice, template in [("1", "{label}"), ("2", "{label}\n\n{label}!!"), ("3", "{label}?")]:
+        before = [path.read_bytes() for path in paths]
+        answers = choice + "\n"
+        if choice != "1":
+            answers += json.dumps(template) + "\n"
+        for keys in ("\nwrong\nQ\n", "s\nq\n", answers + "n\nq\n", answers + "q\n"):
+            code, screen = terminal(project, args, keys)
+            assert code == 0 and before == [path.read_bytes() for path in paths], screen
+            assert ("Review  1 of 2" in screen) == keys.endswith(("s\nq\n", "n\nq\n")), screen
+        code, screen = terminal(project, args, answers + "y\nq\n")
+        assert code == 0 and "1 question affects 2" in screen and "prompt.md:2" in screen, screen
+        preview, review = screen.split("Apply these changes")
+        assert "Review  1 of 2" in review
+        for path, label, original in zip(paths, labels, before):
+            expected = template.replace("{label}", label)
+            assert json.dumps(expected) in preview and json.dumps(label + "!") in preview, screen
+            draft = json.loads(path.read_bytes())
+            assert draft["candidate"]["equals"] == expected
+            assert draft["resolution"]["reviewed_equals"] == expected
+            assert draft["original"]["equals"] == label + "!"
+            path.write_bytes(original)
+
+
+
 def check(root):
+    check_shared_output(root)
     check_review_navigation(root)
     check_config(root / "profiles")
     check_setup(root)
