@@ -264,6 +264,45 @@ impl Draft {
                     .any(|l| l.requirement == r["id"])
             })
     }
+    pub(super) fn observes(&self, link: &Link, requirement: &Value) -> bool {
+        let expected = requirement["observation"].as_str();
+        let tools = match link.method.as_str() {
+            "required" => &self.candidate.required,
+            "forbidden" => &self.candidate.forbidden,
+            _ => return expected == Some("reply"),
+        };
+        tools.get(link.index).is_some_and(|tool| {
+            expected.and_then(|s| s.split_once(':')) == Some((link.method.as_str(), tool.as_str()))
+        })
+    }
+
+    fn observation_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        for r in self.linked() {
+            for link in self
+                .candidate
+                .links
+                .iter()
+                .filter(|l| l.requirement == r["id"])
+            {
+                if !self.observes(link, r) {
+                    let reason = match r["observation"].as_str() {
+                        Some("unavailable") => "needs evidence unavailable to this test. Add instrumentation or leave the requirement unverified".to_string(),
+                        Some(kind) => format!("needs {kind}. Edit the check or link it to a separate requirement"),
+                        None => "has no recorded observation. Run agc discover again".to_string(),
+                    };
+                    errors.push(format!(
+                        "{} #{} cannot verify {}. This requirement {reason}",
+                        safe(&link.method),
+                        link.index + 1,
+                        safe(&link.requirement)
+                    ));
+                }
+            }
+        }
+        errors
+    }
+
     pub(super) fn validate_links(&self, accepting: bool) -> Result<(), String> {
         let Some(reg) = self.register() else {
             return Ok(());
@@ -308,6 +347,11 @@ impl Draft {
         }
         if !checks.is_empty() {
             return Err(format!("Missing check mappings {checks:?}"));
+        }
+        if accepting {
+            if let Some(error) = self.observation_errors().into_iter().next() {
+                return Err(error);
+            }
         }
         let data = json!([c.messages, c.mocks]).to_string().to_lowercase();
         if [
@@ -864,7 +908,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             json!(pending
                 .iter()
                 .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
+                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
                 ))
                 .collect::<Result<Vec<_>, String>>()?)
         );
@@ -952,13 +996,14 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 }
                 for r in draft.linked() {
                     eprintln!(
-                        "{} {} {} {} {} {}",
+                        "{} {} {} {} {} {} · observation {}",
                         r["id"],
                         r["classification"],
                         r["interpretation"],
                         r["conditions"],
                         r["sources"],
-                        r["rationale"]
+                        r["rationale"],
+                        r["observation"]
                     )
                 }
                 for l in &c.links {
@@ -972,6 +1017,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 }
                 if let Some(issue) = &draft.issue {
                     eprintln!("Unresolved  {}", safe(issue))
+                }
+                for error in draft.observation_errors() {
+                    eprintln!("Unverified  {}", safe(&error));
                 }
                 for conflict in draft.rule_conflicts()? {
                     eprintln!(
@@ -1410,4 +1458,31 @@ fn wording_requires_independent_confirmation_and_a_consistent_decision() {
     assert!(c.confirm_literal(Some("code required")).is_err());
     c.equals = None;
     assert!(c.confirm_literal(None).is_ok());
+}
+
+#[test]
+fn action_observations_bind_the_method_and_exact_indexed_tool() {
+    let draft: Draft = serde_json::from_value(json!({
+        "agent":"support","tools":["lookup","open"],
+        "candidate":{"id":"check","description":"Check","messages":[],"severity":"high",
+        "why":"policy","source":"policy.md:1","basis":"documented","forbidden":["lookup","open"]}
+    }))
+    .unwrap();
+    let link = Link {
+        method: "forbidden".into(),
+        index: 1,
+        requirement: "R01".into(),
+        justification: "Observe calls".into(),
+    };
+    assert!(draft.observes(&link, &json!({"observation":"forbidden:open"})));
+    for observation in ["required:open", "forbidden:lookup", "unavailable", "reply"] {
+        assert!(!draft.observes(&link, &json!({"observation":observation})));
+    }
+    let reply = Link {
+        method: "behavior".into(),
+        index: 0,
+        ..link
+    };
+    assert!(!draft.observes(&reply, &json!({"observation":"unavailable"})));
+    assert!(!draft.observes(&reply, &json!({})));
 }

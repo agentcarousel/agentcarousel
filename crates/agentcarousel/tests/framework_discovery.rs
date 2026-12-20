@@ -198,7 +198,7 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
     let path = project.path();
     fs::write(path.join("policy.md"),"Investigate delays after 48 hours.\nNever open duplicate investigations.\nExplain next steps.\nTool: open_investigation").unwrap();
     let mut server = mockito::Server::new();
-    let req = |id: &str, classification: &str, interpretation: &str, line: usize| json!({"id":id,"classification":classification,"interpretation":interpretation,"conditions":"delayed shipment","sources":[format!("policy.md:{line}")],"covered_by":[]});
+    let req = |id: &str, classification: &str, interpretation: &str, line: usize| json!({"id":id,"classification":classification,"interpretation":interpretation,"observation":if id=="R02" {"forbidden:open_investigation"} else {"reply"},"conditions":"delayed shipment","sources":[format!("policy.md:{line}")],"covered_by":[]});
     let reading = json!({"purpose":"Support delayed shipments","information":["hours overdue","existing investigation"],"output":["wording can vary"],"restrictions":["avoid duplicates"],
         "requirements":[req("R01","documented","Check qualification",1),req("R02","documented","No duplicate",2),req("R03","documented","Explain next steps",3),req("R04","unresolved","Does 48 qualify?",1),req("R05","documented","Permission to open",99),req("R06","inferred","Explain tracking options",3)],
         "questions":["R04 exact boundary","R05 authority"],"assumptions":["R06 tracking options"],"conflicts":[],"limitations":[]});
@@ -214,6 +214,17 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
         let inferred = n == 5;
         cases.push(json!({"id":format!("edge-{n}"),"description":"At deadline","basis":if inferred{"inferred"}else{"unresolved"},"source":"policy.md:1","severity":"medium","why":"Boundary","messages":[{"role":"user","content":format!("My shipment number {n} is exactly 48 hours late.")}],"behavior":["Explain eligibility"],"links":[{"method":"behavior","index":0,"requirement":if inferred{"R06"}else{"R04"},"justification":"Inspect explanation"}]}))
     }
+    let mut unsupported = cases[0].clone();
+    unsupported["id"] = json!("reply-only");
+    unsupported["messages"][0]["content"] =
+        json!("My package is 50 hours late and already under investigation.");
+    unsupported["forbidden"] = json!([]);
+    unsupported["behavior"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("No second investigation was opened"));
+    unsupported["links"][0] = json!({"method":"behavior","index":1,"requirement":"R02","justification":"Read the assurance in the reply"});
+    cases.push(unsupported);
     let designer = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Designer/v1".into()))
@@ -230,7 +241,7 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
             "--source",
             "policy.md",
             "--limit",
-            "7",
+            "8",
             "--json",
         ],
     );
@@ -250,7 +261,19 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
         json!({"requirement":"R01","draft_ids":[],"possible_reviewed_ids":[]})
     );
     assert_eq!(mapping[1]["draft_ids"], json!([id(0)]));
-    assert_eq!(mapping[2]["draft_ids"], json!([id(0)]));
+    assert_eq!(mapping[2]["draft_ids"], json!([id(0), id(7)]));
+    assert_eq!(pending[0]["observation_errors"], json!([]));
+    assert!(pending[7]["observation_errors"][0]
+        .as_str()
+        .unwrap()
+        .contains("forbidden:open_investigation"));
+    let rejected = run(path, &["review", "--accept", id(7)]);
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("forbidden:open_investigation"),
+        "{rejected:?}"
+    );
+    assert!(!path.join(format!(".agc/fixtures/{}.yaml", id(7))).exists());
     assert_eq!(
         mapping[3]["draft_ids"],
         json!([id(1), id(2), id(3), id(4), id(5)])
@@ -264,11 +287,20 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
         .as_str()
         .unwrap()
         .starts_with("calendar/case-"));
+    assert_eq!(
+        fixture["cases"][0]["expected"]["forbidden_tools"],
+        json!(["open_investigation"])
+    );
+    assert_eq!(
+        fixture["cases"][0]["expected"]["rubric"][0]["description"],
+        "Explain the next steps"
+    );
     assert!(!fixture.to_string().contains("R02"));
     for i in 1..=6 {
         assert!(!run(path, &["review", "--accept", id(i)]).status.success())
     }
     ok(path, &["review", "--accept", id(6), "--confirm", "R06"]);
+    ok(path, &["review", "--reject", id(7)]);
     let key = format!("{}.R04", result["discovery"].as_str().unwrap());
     let res = ok(
         path,
@@ -294,7 +326,7 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     let path = dir.path();
     let mut server = mockito::Server::new();
     let reading = json!({"purpose":"Schedule","information":[],"restrictions":[],"output":[],
-        "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","conditions":"when scheduling","sources":[],"covered_by":[]}],
+        "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","observation":"required:add_event","conditions":"when scheduling","sources":[],"covered_by":[]}],
         "questions":[],"assumptions":["R01 confirm date"],"conflicts":[],"limitations":[]});
     let reader = server
         .mock("POST", "/api/generate")
@@ -421,10 +453,10 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
         "purpose":"Schedule meetings","information":[],"restrictions":[],"output":[],
         "requirements":[
             {"id":"R01","classification":"documented","interpretation":"Schedule after confirmation",
-             "conditions":"confirmed","sources":["agent.py:2"],
+             "observation":"required:add_event","conditions":"confirmed","sources":["agent.py:2"],
              "covered_by":["calendar/simple","calendar/missing","calendar/simple"]},
             {"id":"R02","classification":"documented","interpretation":"Wait for confirmation",
-             "conditions":"unconfirmed","sources":["agent.py:2"],"covered_by":["calendar/missing"]}
+             "observation":"forbidden:add_event","conditions":"unconfirmed","sources":["agent.py:2"],"covered_by":["calendar/missing"]}
         ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]
     });
     let _reader = server

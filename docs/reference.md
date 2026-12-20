@@ -139,7 +139,20 @@ agc discover --resume REGISTER_ID --preview --json
 agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
 ```
 
-The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. The separate `coverage` field counts proposed scenarios by tag.
+The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. Only links with a matching observation count toward `draft_ids`. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. The separate `coverage` field counts proposed scenarios by tag.
+
+Each requirement records the observation it needs. Check the reader’s choice against the instructions. A model can mistake an action for a communication requirement.
+
+| Observation | What a check can establish |
+| --- | --- |
+| `reply` | What the agent communicated, such as an explanation of next steps |
+| `required:NAME` | Whether the trace shows a call to the named tool |
+| `forbidden:NAME` | Whether observed tool use excluded that call |
+| `unavailable` | The available checks cannot verify this requirement |
+
+For example, “I didn’t open another investigation” only tells you what the agent said. To check duplicate prevention in a simulation, forbid `open_investigation` and evaluate the explanation separately. The trace can establish simulated calls. Verifying a real change to a shipment record requires independent evidence.
+
+Run `agc review --list` to see `observation_errors`. A mismatched draft stays editable. Review blocks acceptance until every link matches. Rerun discovery for pending register-based drafts created before observations were recorded. Existing approved fixtures stay unchanged.
 
 Discovery lists proposed requirements, assumptions and concerns when the model supplies them. Check source references against the actual instructions. A matching line number alone cannot establish the meaning of a rule. Identical inputs with different exact answers, decisions or contradictory tool permissions are flagged. Existing fixtures stay unchanged.
 

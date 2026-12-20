@@ -1111,7 +1111,7 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
 }
 
 fn mock_reader(server: &mut mockito::Server, path: &str) -> mockito::Mock {
-    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Apply routing policy","conditions":"always","sources":["SKILL.md:1"],"covered_by":[]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Apply routing policy","observation":"reply","conditions":"always","sources":["SKILL.md:1"],"covered_by":[]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
     server
         .mock("POST", path)
         .match_body(mockito::Matcher::Regex("Reader/v1".into()))
