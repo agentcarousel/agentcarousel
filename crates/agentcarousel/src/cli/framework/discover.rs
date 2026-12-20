@@ -477,6 +477,7 @@ fn discover(
         );
     }
     if let Some(reg) = &mut register {
+        reader::clear_unobservable_matches(reg);
         // Older saved readings predate source coverage.
         reg["uncited_rules"] = json!(rules.uncited(reg));
         if !json_mode && !quiet {

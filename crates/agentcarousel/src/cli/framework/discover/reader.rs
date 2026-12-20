@@ -194,7 +194,22 @@ pub(super) fn validate(
         }
     }
     reading.limitations.push(format!("Static excerpts only. Runtime behavior, excluded paths, unsupported files and sensitive content unavailable. {} filtered lines.",e.filtered));
-    Ok(json!(reading))
+    let mut register = json!(reading);
+    clear_unobservable_matches(&mut register);
+    Ok(register)
+}
+
+// Apply the same rule to saved readings created before this check existed.
+pub(super) fn clear_unobservable_matches(register: &mut Value) {
+    for requirement in register["requirements"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        if requirement["observation"] == "unavailable" {
+            requirement["covered_by"] = json!([]);
+        }
+    }
 }
 
 pub(crate) fn hash(data: impl AsRef<[u8]>) -> String {

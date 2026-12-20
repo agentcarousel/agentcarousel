@@ -17,10 +17,14 @@ fn ok(dir: &Path, args: &[&str]) -> Value {
 }
 
 fn setup(root: &Path) {
+    setup_with_source(root, "SKILL.md");
+}
+
+fn setup_with_source(root: &Path, source: &str) {
     let dir = root.join("demo");
     fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("SKILL.md"), "Project policy").unwrap();
-    let args = ["init", "--dir", "demo", "--skill", "SKILL.md"];
+    fs::write(dir.join(source), "Project policy").unwrap();
+    let args = ["init", "--dir", "demo", "--skill", source];
     ok(root, &[&args[..], &["--dry-run"]].concat());
     assert!(!dir.join(".agc").exists());
     ok(root, &[&args[..], &["--yes"]].concat());
@@ -1196,4 +1200,95 @@ fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
             .failure();
     }
     assert_eq!(ok(&dir, &["review", "--list"]), pending);
+}
+
+#[test]
+fn prompt_and_skill_design_keep_unobservable_authority_uncovered() {
+    use sha2::{Digest, Sha256};
+
+    for source in ["prompt.md", "SKILL.md"] {
+        let tmp = tempfile::tempdir().unwrap();
+        setup_with_source(tmp.path(), source);
+        let dir = tmp.path().join("demo");
+        fs::write(dir.join(source), "Explain eligibility at 48 hours or more.\nHours must be whole numbers.\nVerify manager approval before opening a trace.\nNever open duplicates.\nExplain the next steps.\nReply only with the status.").unwrap();
+        let rule = |id: &str, text: &str, class: &str, lines: &[usize], observation: &str| {
+            json!({"id":id,"interpretation":text,"classification":class,"conditions":"trace request",
+                "sources":lines.iter().map(|n| format!("{source}:{n}")).collect::<Vec<_>>(),
+                "observation":observation,"covered_by":if id=="R04" {vec!["demo/check"]} else {vec![]}})
+        };
+        let reading = json!({
+            "purpose":"Handle trace requests","information":["whole hours"],"output":["status"],
+            "restrictions":["manager approval"],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
+            "requirements":[
+                rule("R01","Explain eligibility","documented",&[1],"reply"),
+                rule("R02","Require whole hours","documented",&[2],"reply"),
+                rule("R03","Include exactly 48 hours","documented",&[1],"reply"),
+                rule("R04","Verify manager approval","documented",&[3],"unavailable"),
+                rule("R05","Prevent duplicate traces","documented",&[4],"unavailable"),
+                rule("R06","Explain steps or give only status","conflicting",&[5,6],"reply"),
+                rule("R07","Input field is hours_late","inferred",&[2],"reply")
+            ]
+        });
+        let mut server = mockito::Server::new();
+        let reader = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+            .with_body(json!({"response":reading.to_string()}).to_string())
+            .expect(1)
+            .create();
+        let batch = linked(
+            json!({"cases":[{"id":"eligible","description":"Explain eligibility",
+            "messages":[{"role":"user","content":"My parcel is 49 hours late. Do I qualify?"}],
+            "behavior":["Explain whether the delay qualifies"],"basis":"documented",
+            "source":format!("{source}:1"),"severity":"medium","why":"Check eligibility"}]}),
+        );
+        let designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .with_body(json!({"response":batch.to_string()}).to_string())
+            .expect(1)
+            .create();
+        let read = ok(
+            &dir,
+            &[
+                "discover",
+                "--model",
+                "ollama/demo",
+                "--endpoint",
+                &server.url(),
+                "--read-only",
+            ],
+        );
+        reader.assert();
+        let mut register = read["register"].clone();
+        assert_eq!(register["requirements"][3]["covered_by"], json!([]));
+        assert!(register["conflicts"][0].as_str().unwrap().contains("R06"));
+        assert!(register["assumptions"][0].as_str().unwrap().contains("R07"));
+        let id = read["discovery"].as_str().unwrap();
+        let path = dir.join(".agc/drafts").join(id).join("register.json");
+        // Simulate a saved reading from before unavailable matches were filtered.
+        register["requirements"][3]["covered_by"] = json!(["demo/check"]);
+        use std::fmt::Write;
+        let mut checksum = String::new();
+        for byte in Sha256::digest(register.to_string()) {
+            write!(checksum, "{byte:02x}").unwrap();
+        }
+        register["checksum"] = json!(checksum);
+        let original = register.to_string();
+        fs::write(&path, &original).unwrap();
+        let result = ok(&dir, &["discover", "--resume", id]);
+        designer.assert();
+        assert_eq!(
+            result["requirement_coverage"][0]["draft_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            result["uncovered"],
+            json!(["R02", "R03", "R04", "R05", "R06", "R07"])
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
 }
