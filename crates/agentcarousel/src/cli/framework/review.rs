@@ -985,7 +985,7 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             json!(pending
                 .iter()
                 .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
+                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"tool_check_scope":(!draft.tools.is_empty()).then_some(super::super::view::TOOL_SCOPE),"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"rule_conflicts":draft.rule_conflicts()?})
                 ))
                 .collect::<Result<Vec<_>, String>>()?)
         );
@@ -1153,7 +1153,10 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     eprintln!("Must contain  {v:?}")
                 }
                 if !c.required.is_empty() {
-                    eprintln!("Required in order  {:?}", c.required)
+                    eprintln!("Required subsequence  {:?}", c.required)
+                }
+                if !draft.tools.is_empty() {
+                    eprintln!("{}", super::super::view::TOOL_SCOPE)
                 }
                 if !c.forbidden.is_empty() {
                     eprintln!("Forbidden  {:?}", c.forbidden)

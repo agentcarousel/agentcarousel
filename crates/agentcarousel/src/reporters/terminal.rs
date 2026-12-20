@@ -602,6 +602,20 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     }) {
         println!("  {}", crate::cli::view::OUTPUT_SCOPE);
     }
+    if run
+        .cases
+        .iter()
+        .flat_map(|case| &case.metrics.rotations_v1)
+        .flat_map(|r| &r.attempts)
+        .any(|a| {
+            !a.observed_calls.is_empty()
+                || a.diagnostics
+                    .as_ref()
+                    .is_some_and(|d| d.required_tools_passed.is_some())
+        })
+    {
+        println!("  {}", crate::cli::view::TOOL_SCOPE);
+    }
     let issues = failed + s.errored + s.timed_out + s.flaky + held;
     if issues == 0 && passed == total && total > 0 {
         println!("  {}", style("Evaluation passed").green());
@@ -749,6 +763,21 @@ fn print_attempts(r: &crate::core::Rotations) {
     }
     if !observed.is_empty() || !r.required.is_empty() || !r.forbidden.is_empty() || simulated > 0 {
         println!("    Required {:?} · forbidden {:?} · observed calls {observed:?} · {simulated} simulated results", r.required, r.forbidden);
+        // Counts alone hide a premature call followed by a valid pair.
+        let mut shown = std::collections::BTreeSet::new();
+        for attempt in &r.attempts {
+            let calls = &attempt.observed_calls;
+            if calls.len() < 2 || !shown.insert(calls) {
+                continue;
+            }
+            if shown.len() > 3 {
+                println!(
+                    "    More call orders recorded. See observed_calls for each attempt in JSON."
+                );
+                break;
+            }
+            println!("    Observed call order  {calls:?}");
+        }
     }
 }
 

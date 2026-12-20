@@ -74,7 +74,18 @@ Prefer tags in all new fixtures and examples.
 
 - `tool` (string): tool name.
 - `args_match` (object): partial JSON match for tool args.
-- `order` (string): `strict`, `subsequence`, or `unordered`.
+- `order` (string): `strict`, `subsequence` (default), or `unordered`.
+
+The default check looks for the required calls in order anywhere in the trace.
+For example, a required pair of `lookup` then `submit` passes on
+`submit → lookup → submit`. The later pair matches even though the first submission
+was premature. Setting both entries to `strict` requires exactly those two calls.
+Both checks fail on `lookup` alone, even if submission was optional.
+
+For an optional action, review each observed call against an earlier successful
+result for the same item that permits the action. If the action was skipped,
+the prerequisite was untested. Two requests show two calls. To establish two
+lasting changes, check independent service records such as committed transaction IDs.
 
 With a [local target](local-agents.md) or [custom adapter](agent-adapter.md), agc checks this sequence against calls it receives from the process or HTTP service. Other runs synthesize expected calls as `fixture_expectation` steps and look up replies in mocks. Evidence for synthesized tool traces carries the `tool_calls_not_observed` limitation.
 

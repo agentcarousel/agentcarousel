@@ -848,6 +848,14 @@ fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
             ],
         );
         let id = result["discovery"].as_str().unwrap();
+        if order == "ordered" {
+            let scope = result["tool_check_scope"].as_str().unwrap();
+            assert!(
+                scope.contains("earlier out-of-order call") && scope.contains("repeated effects")
+            );
+            let list = ok(path, &["review", "--list"]);
+            assert_eq!(list[1]["tool_check_scope"], scope);
+        }
         let row = &result["conditional_coverage"]["policy.md:1"];
         assert_eq!(
             row["forbidden_draft_ids"],

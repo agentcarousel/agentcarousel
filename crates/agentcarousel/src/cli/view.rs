@@ -157,6 +157,7 @@ pub(super) fn variation(rows: &[Value]) -> Value {
 const OUTPUT_KEY: &str = "Output compliant";
 pub(crate) const OUTPUT_SCOPE: &str =
     "Output checks cover configured assertions only. A matching identifier alone cannot establish that the reply is accurate.";
+pub(crate) const TOOL_SCOPE: &str = "A required subsequence rejects omission and can match despite an earlier out-of-order call. For optional actions, check every call against prior evidence. Repeated calls alone cannot prove repeated effects.";
 const OUTPUT_LABEL: &str = "Output checks passed";
 
 pub fn totals(cases: &Value) -> Value {
@@ -164,6 +165,7 @@ pub fn totals(cases: &Value) -> Value {
     let mut failures = BTreeMap::<&str, usize>::new();
     let mut failed = 0;
     let mut held = 0;
+    let mut tool_evidence = false;
     for (key, label) in [
         ("decision_passed", "Correct decisions"),
         ("output_passed", OUTPUT_KEY),
@@ -181,6 +183,14 @@ pub fn totals(cases: &Value) -> Value {
                 continue;
             }
             let d = &a["diagnostics"];
+            if key == "overall"
+                && (d["required_tools_passed"].is_boolean()
+                    || a["observed_calls"]
+                        .as_array()
+                        .is_some_and(|calls| !calls.is_empty()))
+            {
+                tool_evidence = true;
+            }
             let ok = match key {
                 "overall" => Some(a["status"] == "passed"),
                 "execution" => Some(!matches!(a["status"].as_str(), Some("timed_out" | "error"))),
@@ -229,6 +239,9 @@ pub fn totals(cases: &Value) -> Value {
             totals[key] = json!({"varying":varying,"total":measured});
         }
     }
+    if tool_evidence {
+        totals["tool_check_scope"] = json!(TOOL_SCOPE);
+    }
     if totals.get(OUTPUT_KEY).is_some() {
         totals["output_check_scope"] = json!(OUTPUT_SCOPE);
     }
@@ -255,6 +268,9 @@ fn diagnosis(t: &Value) -> Option<String> {
 
 pub fn summary(current: &Value, previous: &Value) {
     let width = Term::stdout().size().1 as usize;
+    if current["tool_check_scope"].is_string() {
+        println!("{}", wrap(TOOL_SCOPE, width));
+    }
     if current[OUTPUT_KEY].is_object() {
         println!("{}", wrap(OUTPUT_SCOPE, width));
     }
@@ -631,6 +647,20 @@ fn reliability_uses_only_applicable_observations() {
         ("tool_variation", 1),
     ] {
         assert_eq!(totals[key], json!({"varying":varying,"total":1}), "{key}");
+    }
+}
+
+#[test]
+fn tool_scope_covers_calls_and_required_checks_only() {
+    for row in [
+        json!({"observed_calls":["send","send"]}),
+        json!({"diagnostics":{"required_tools_passed":false}}),
+        json!({}),
+    ] {
+        let mut attempt = row.clone();
+        attempt["status"] = json!("passed");
+        let result = totals(&json!({"case":{"observations":[attempt]}}));
+        assert_eq!(result.get("tool_check_scope").is_some(), row != json!({}));
     }
 }
 
