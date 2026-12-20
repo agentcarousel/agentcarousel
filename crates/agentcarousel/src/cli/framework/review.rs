@@ -1,4 +1,5 @@
 //! Proposals use a deliberately narrower language than runnable fixtures.
+mod output;
 use super::super::view::{heading, safe};
 use super::{checked, discover::ask, valid_id};
 use crate::evaluators::diagnostics::Decision;
@@ -27,9 +28,12 @@ pub struct ReviewArgs {
     /// Resolve one discovery group before accepting its scenarios.
     #[arg(long,requires="choice",conflicts_with_all=["accept","reject","list"])]
     resolve: Option<String>,
-    #[arg(long,requires="resolve",value_parser=["exact","custom"])]
+    #[arg(long,requires="resolve",value_parser=["exact","repeated","custom"])]
     choice: Option<String>,
-    /// Exact custom output. Use {label} wherever the decision should appear.
+    /// Preview a shared resolution without updating any drafts.
+    #[arg(long, requires = "resolve")]
+    dry_run: bool,
+    /// Exact custom or repeated output. Use {label} wherever the decision should appear.
     #[arg(long, requires = "choice")]
     value: Option<String>,
     /// Rename a JSON user input field across one pending discovery.
@@ -254,6 +258,10 @@ impl Candidate {
         if !self.literal() && reason.is_some() {
             return Err("This proposal has no literal check. Omit --literal-reason.".into());
         }
+        self.check_decision()
+    }
+
+    fn check_decision(&self) -> Result<(), String> {
         if let (Some(rule), Some(reply)) = (&self.decision, &self.equals) {
             if rule.classify(reply).1.is_some() {
                 return Err("The exact reply contradicts the decision check. Edit the proposal before accepting.".into());
@@ -708,7 +716,7 @@ impl Draft {
             // A reviewer may explicitly resolve a shared format while retaining
             // one identifiable source decision. Never exempt arbitrary prose.
             let custom = self.resolution.as_ref().is_some_and(|r| {
-                r["choice"] == "custom"
+                matches!(r["choice"].as_str(), Some("custom" | "repeated"))
                     && r["template"].as_str().is_some_and(|template| {
                         Decision::recognize(allowed, reply)
                             .is_ok_and(|label| template.replace("{label}", label) == *reply)
@@ -1322,14 +1330,22 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         && io::stdout().is_terminal()
         && std::env::var_os("CI").is_none();
     if let Some(issue) = args.resolve.as_deref() {
-        let n = resolve(
-            &mut pending,
+        let plan = output::plan(
+            &pending,
             issue,
             args.choice.as_deref().unwrap(),
             args.value.as_deref(),
-            false,
         )?;
-        println!("{}", json!({"resolved":issue,"updated":n}));
+        if args.dry_run {
+            println!(
+                "{}",
+                json!({"issue":issue,"updated":0,"changes":output::preview(&pending,&plan)})
+            );
+        } else {
+            let n = plan.len();
+            output::apply(&mut pending, plan)?;
+            println!("{}", json!({"resolved":issue,"updated":n}));
+        }
         return Ok(());
     }
     if interactive && !args.list {
@@ -1338,29 +1354,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             .filter_map(|p| p.2.issue.clone())
             .collect::<BTreeSet<_>>();
         for issue in issues {
-            let group = pending
-                .iter()
-                .filter(|p| p.2.issue.as_ref() == Some(&issue))
-                .collect::<Vec<_>>();
-            heading("Clarify requirements");
-            eprintln!("{} scenarios need review for possible output format conflicts at {}. Choose the reviewed format.",group.len(),string_list(&group[0].2.analysis.as_ref().unwrap_or(&Value::Null)["conflicting_sources"]));
-            let choice = ask("1  Exact label  2  Custom format  S  Skip  Q  Quit")?;
-            let value = match choice.to_lowercase().as_str() {
-                "q" => return Ok(()),
-                "1" => None,
-                "2" => Some(ask(
-                    "Exact template with {label} placeholders (JSON string for newlines)",
-                )?),
-                _ => continue,
-            };
-            let value = value.map(|s| serde_json::from_str::<String>(&s).unwrap_or(s));
-            resolve(
-                &mut pending,
-                &issue,
-                if value.is_some() { "custom" } else { "exact" },
-                value.as_deref(),
-                true,
-            )?;
+            if output::clarify(&mut pending, &issue)? == output::Action::Quit {
+                return Ok(());
+            }
         }
     }
     if args.list || (!interactive && args.accept.is_empty() && args.reject.is_empty()) {
@@ -1685,112 +1681,6 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
 }
 
 type Pending = (String, PathBuf, Draft);
-fn resolve(
-    pending: &mut [Pending],
-    issue: &str,
-    choice: &str,
-    value: Option<&str>,
-    interactive: bool,
-) -> Result<usize, String> {
-    let template = match (choice, value) {
-        ("exact", None) => "{label}",
-        ("custom", Some(s)) if !s.trim().is_empty() => s,
-        _ => return Err("Use --choice exact or --choice custom --value '…'".into()),
-    };
-    let mut updates = vec![];
-    for (index, (_, _, draft)) in pending
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.2.issue.as_deref() == Some(issue))
-    {
-        let mut next: Draft = serde_json::from_value(json!(draft)).map_err(|e| e.to_string())?;
-        next.original.get_or_insert_with(|| json!(draft.candidate));
-        let c = &mut next.candidate;
-        let label = if let Some(d) = &c.decision {
-            d.value.clone()
-        } else if template.contains("{label}") {
-            let text = c
-                .equals
-                .as_deref()
-                .ok_or("Edit the proposal to specify its decision first")?;
-            let mut tokens = text
-                .split(|ch: char| ch.is_whitespace() || "!.,?;:".contains(ch))
-                .filter(|s| !s.is_empty());
-            let first = tokens.next().ok_or("Missing label")?;
-            if first
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c == '_' || c.is_ascii_digit())
-                && tokens.all(|s| s == first)
-            {
-                first.to_string()
-            } else if text.starts_with("WAIT ") && text[5..].parse::<u32>().is_ok() {
-                text.into()
-            } else {
-                return Err(
-                    "Set the expected decision in Edit before applying a shared format".into(),
-                );
-            }
-        } else {
-            String::new()
-        };
-        c.equals = Some(template.replace("{label}", &label));
-        c.contains.clear();
-        if next.register().is_some() {
-            let c = &mut next.candidate;
-            if !c.links.iter().any(|l| l.method == "equals") {
-                let ids: BTreeSet<_> = c
-                    .links
-                    .iter()
-                    .filter(|l| matches!(l.method.as_str(), "decision" | "contains"))
-                    .map(|l| l.requirement.clone())
-                    .collect();
-                if ids.len() != 1 {
-                    return Err(
-                        "Use the JSON editor to link the new exact response to one requirement"
-                            .into(),
-                    );
-                }
-                c.links.push(Link {
-                    method: "equals".into(),
-                    index: 0,
-                    requirement: ids.into_iter().next().unwrap(),
-                    justification: "Reviewer selected a shared output template".into(),
-                });
-            }
-            c.links.retain(|l| l.method != "contains");
-            next.validate_links(false)?;
-        }
-        next.issue = None;
-        next.resolution = Some(json!({"issue":issue,"choice":choice,"template":template}));
-        next.fixture()?;
-        if interactive {
-            eprintln!(
-                "{}  {:?} → {:?}",
-                safe(&draft.candidate.id),
-                draft.candidate.equals,
-                next.candidate.equals
-            )
-        }
-        updates.push((index, next));
-    }
-    if updates.is_empty() {
-        return Err("Unknown issue. Check agc review --list".into());
-    }
-    let count = updates.len();
-    if interactive
-        && !matches!(
-            ask("Apply these changes? [y/N]")?.to_lowercase().as_str(),
-            "yes" | "y"
-        )
-    {
-        return Ok(0);
-    }
-    for (i, draft) in updates {
-        persist(&pending[i].1, &draft, true)?;
-        pending[i].2 = draft;
-    }
-    Ok(count)
-}
 fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
     let mut next: Draft = serde_json::from_value(json!(draft)).map_err(|e| e.to_string())?;
     next.original.get_or_insert_with(|| json!(draft.candidate));

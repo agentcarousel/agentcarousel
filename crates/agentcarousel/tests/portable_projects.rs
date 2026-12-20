@@ -1615,3 +1615,67 @@ fn prefixed_record_keeps_its_conflict_after_field_rename() {
     agc(&dir).args(args).assert().failure();
     ok(&dir, &[&args[..], &["--negative-input"]].concat());
 }
+
+#[test]
+fn shared_output_preview_and_apply_preserve_each_decision() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let drafts = dir.join(".agc/drafts/batch");
+    fs::create_dir_all(&drafts).unwrap();
+    let path = |i| drafts.join(format!("case-{i:02}.draft"));
+    let label = |i| if i == 14 { "WAIT 1" } else { "TRACE" };
+    for i in 0..16 {
+        let draft = json!({
+            "agent":"demo","tools":[],"issue":if i==15 {"other"} else {"shared"},
+            "analysis":{"conflicting_sources":["SKILL.md:1","SKILL.md:2"]},
+            "candidate":{"id":format!("route-{i}"),"description":"Route","basis":"inferred",
+            "messages":[{"role":"user","content":format!("parcel {i}")}],
+            "source":"SKILL.md:1","why":"route","severity":"high","equals":format!("{}!",label(i)),
+            "required":[],"forbidden":[],"contains":[],"tags":[],"mocks":[],
+            "decision":{"value":label(i),"allowed":["TRACE","WAIT 1"]}}
+        });
+        fs::write(path(i), draft.to_string()).unwrap();
+    }
+    let snapshot = || {
+        (0..16)
+            .map(|i| fs::read(path(i)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
+    let args = ["review", "--resolve", "shared", "--choice"];
+    for invalid in [
+        vec!["repeated"],
+        vec!["repeated", "--value", "{label}!"],
+        vec!["custom", "--value", "TRACE"],
+    ] {
+        agc(&dir).args(args).args(invalid).assert().failure();
+        assert_eq!(snapshot(), before);
+    }
+    let template = "{label}\n\n{label}!! {label}?";
+    let command = [&args[..], &["repeated", "--value", template]].concat();
+    let preview = ok(&dir, &[&command[..], &["--dry-run"]].concat());
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 15);
+    assert_eq!(snapshot(), before);
+    assert_eq!(ok(&dir, &command)["updated"], 15);
+    for (i, change) in preview["changes"].as_array().unwrap().iter().enumerate() {
+        let original: Value = serde_json::from_slice(&before[i]).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(path(i)).unwrap()).unwrap();
+        assert_eq!(saved["analysis"], original["analysis"]);
+        assert_eq!(saved["original"], original["candidate"]);
+        assert_eq!(change["before"]["equals"], original["candidate"]["equals"]);
+        assert_eq!(
+            change["after"]["equals"],
+            template.replace("{label}", label(i))
+        );
+        assert_eq!(saved["candidate"]["equals"], change["after"]["equals"]);
+        assert_eq!(saved["resolution"]["choice"], "repeated");
+        assert_eq!(saved["resolution"]["template"], template);
+        assert!(saved["issue"].is_null());
+    }
+    assert_eq!(fs::read(path(15)).unwrap(), before[15]);
+    assert_eq!(
+        fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+        "Project policy"
+    );
+}

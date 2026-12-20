@@ -207,6 +207,10 @@ For identical inputs, `conflicts` reports incompatible exact answers, decisions 
 
 Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Acceptance confirms the displayed interpretations and their checks. Check each link and its justification. Resolve uncertainties before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
 
+When several drafts share an output conflict, review asks one question before showing individual scenarios. Choose the exact decision code, a repeated code or a custom reply. For the last two choices, enter a quoted JSON string. For example, `"{label}\n\n{label}!"` puts two newlines between the codes and one exclamation mark at the end. Each scenario keeps its own decision. Check every proposed change before approving. **S** leaves the question open and **Q** exits review.
+
+For scripts, add `--dry-run` to a resolution command to inspect each change and remaining source conflicts. Run the command again without `--dry-run` to update the current pending group. Inspect `draft.original` for the initial proposal and `draft.resolution` for the issue, choice, template and reviewed reply. The skill and accepted fixtures stay unchanged. Each draft still needs separate acceptance.
+
 Press **V** to inspect the full draft as JSON. The default view shows structured inputs and simulated results by field. For example, `/items/0/qty` is the quantity on the first item.
 
 Check the decision and the exact reply separately. Suppose the expected label is `WAIT 1` and the other allowed label is `TRACE`. Returning `TRACE` gives the wrong decision. Returning `WAIT 1 WAIT 1` can give the right decision and still fail an exact reply of `WAIT 1`. Review uses the proposed labels to illustrate these differences. The examples do not add tests to your suite.
@@ -220,6 +224,7 @@ Required calls use [subsequence matching](fixture-format.md#tool_sequence). Revi
 | `--accept ID --negative-input` | Confirm one deliberate invalid-input test. Tool restrictions and unresolved expectations still block acceptance. |
 | `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |
 | `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
+| `--resolve ISSUE --choice repeated --value TEMPLATE` | Supply the whole reply with at least two `{label}` placeholders. Pass literal newlines in the command argument. |
 | `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
 | `--list` | Print pending proposals as JSON without making decisions. |
 | `--accept ID` | Accept a proposal by its review ID. Repeat for proposals without literal checks. |
