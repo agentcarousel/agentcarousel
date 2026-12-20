@@ -111,7 +111,7 @@ Check tool calls and simulated results in review. Before the first run, inspect 
 
 Five rotations give every case five attempts. A case can consistently give the wrong answer or vary between attempts. Inspect the individual outcomes with `agc report show <run-id> --verbose`. The first complete passing run establishes a baseline. Future runs compare against it and save a verified archive under `.agc/evidence/`.
 
-[Try both parcel examples](docs/getting-started.md) · [Run in CI](docs/continuous-testing.md) · [Verify evidence](docs/carousel.md)
+[How AGC builds confidence in a result](docs/assurance.md) · [Try both parcel examples](docs/getting-started.md) · [Run in CI](docs/continuous-testing.md) · [Verify evidence](docs/carousel.md)
 
 ### Try it in two minutes
 
