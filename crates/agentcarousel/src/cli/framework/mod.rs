@@ -23,7 +23,7 @@ pub fn inventory(a: ScanArgs, json: bool, verbose: bool) -> Result<(), String> {
         )
     } else {
         super::view::heading("Workspace");
-        println!("{}", report.describe())
+        println!("{}", report.describe(Some(&a.path))?)
     }
     Ok(())
 }

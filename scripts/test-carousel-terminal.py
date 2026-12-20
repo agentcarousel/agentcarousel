@@ -102,7 +102,38 @@ def reading(project):
         server.shutdown()
 
 
+def check_setup(root):
+    workspace = root / "my workspace"
+    skill = workspace / "review"
+    skill.mkdir(parents=True)
+    skill.joinpath("SKILL.md").write_text("---\nname: parcel-review\n---\nReview a parcel.")
+    code, screen = terminal(root, ["scan", workspace.name, "--no-color"])
+    assert code == 0 and screen.count("AgentCarousel") == 1, screen
+    assert "Found 1 skill and 0 agents" in screen and "agc init 'my workspace/review'" in screen, screen
+    code, screen = terminal(skill, ["init", "--no-color"], "\n")
+    assert code and "Create these files? [y/N]" in screen and not (skill / ".agc").exists(), screen
+    code, screen = terminal(skill, ["init", "--no-color"], "y\n")
+    for label in ("Skill detected", "parcel-review", "SKILL.md", "Reviewed tests",
+                  "Proposed tests", "Simulated responses", "Project initialized", "agc discover"):
+        assert code == 0 and label in screen, screen
+    settings = skill / ".agc/project.toml"
+    settings.write_text(settings.read_text() + "\n# keep me\n")
+    code, screen = terminal(workspace, ["init", "review", "--no-color"])
+    assert code == 0 and "review is already initialized" in screen and "cd -- review" in screen, screen
+    assert "Create" not in screen and "# keep me" in settings.read_text(), screen
+
+    app = workspace / "desk"
+    app.mkdir()
+    app.joinpath("agent.py").write_text(
+        "open('executed','w').close()\nfrom agents import Agent\na = Agent()\nb = Agent()\n")
+    code, screen = terminal(root, ["scan", workspace.name, "--no-color"])
+    assert code == 0 and "Initialized projects" in screen and "Already initialized" in screen, screen
+    assert screen.count("Choose manually") == 2 and "--entry desk.agent:a" in screen, screen
+    assert not (app / "executed").exists() and not (workspace / ".agc").exists()
+
+
 def check(root):
+    check_setup(root)
     project = root / "parcel-review"
     shutil.copytree(EXAMPLE / "original", project)
     code, preview = terminal(project, ["init", "prompt.md", "--dry-run", "--no-color"], width=44)

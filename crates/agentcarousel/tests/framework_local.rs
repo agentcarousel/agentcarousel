@@ -298,3 +298,33 @@ fn scan_reports_hyphenated_project_without_importing_it_from_parent() {
         "agent:graph"
     );
 }
+
+#[test]
+fn scan_uses_the_requested_root_and_mixed_subjects_require_selection() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let app = root.join("desk");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("SKILL.md"), "---\nname: parcel\n---\nReview").unwrap();
+    fs::write(
+        app.join("agent.py"),
+        "open('executed', 'w').close()\nfrom agents import Agent\na = Agent()\n",
+    )
+    .unwrap();
+    reject(root, &["init", "desk", "--yes"], "Multiple subjects");
+    assert!(!app.join(".agc").exists());
+    ok(root, &["init", "desk", "--skill", "SKILL.md", "--yes"]);
+    let prompt = root.join("plain");
+    fs::create_dir(&prompt).unwrap();
+    fs::write(prompt.join("prompt.md"), "Instructions").unwrap();
+    ok(root, &["init", "plain", "--yes"]);
+    assert_eq!(
+        ok(root, &["scan"])["initialized"],
+        serde_json::json!(["desk", "plain"])
+    );
+    assert_eq!(
+        ok(root, &["scan", "desk"])["initialized"],
+        serde_json::json!(["."])
+    );
+    assert!(!app.join("executed").exists() && !root.join(".agc").exists());
+}
