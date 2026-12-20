@@ -95,6 +95,48 @@ pub(super) fn examples(
     hints
 }
 
+// A trailing object is available for review only. Rules always check the
+// complete message. Never search past another possible JSON container.
+pub(super) fn review_input<'a>(analysis: &Value, text: &'a str) -> Option<(&'a str, Value)> {
+    if let Ok(value) = serde_json::from_str(text) {
+        return Some(("", value));
+    }
+    if analysis["rules"]["single_record"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    let (prefix, object) = text.split_at(text.find('{')?);
+    if prefix.trim().is_empty() || prefix.contains(['}', '[', ']', '`', '"']) {
+        return None;
+    }
+    let value: Value = serde_json::from_str(object).ok()?;
+    // Deserializing repeated keys loses fields. Each member of a valid
+    // object has one colon outside strings, including nested members.
+    fn members(value: &Value) -> usize {
+        match value {
+            Value::Object(map) => map.len() + map.values().map(members).sum::<usize>(),
+            Value::Array(items) => items.iter().map(members).sum(),
+            _ => 0,
+        }
+    }
+    let mut quoted = false;
+    let mut bytes = object.bytes();
+    let mut count = 0;
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'\\' => {
+                bytes.next();
+            }
+            b':' if !quoted => count += 1,
+            _ => (),
+        }
+    }
+    (count == members(&value)).then_some((prefix, value))
+}
+
 pub(super) fn rename(value: &mut Value, old: &str, new: &str) -> Result<bool, String> {
     let (parent, key) = if old.starts_with('/') {
         let (prefix, last) = old.rsplit_once('/').unwrap();
@@ -261,6 +303,35 @@ pub(super) fn assumptions(analysis: &Value, input: &Value) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn prefixed_fields_require_an_explicit_contract_and_one_clear_object() {
+        let lines = ["p:1 Read a single JSON object."].map(String::from);
+        let rules = super::super::requirements::Rules::read(&lines, &[], &BTreeSet::new());
+        let analysis = json!({"rules":rules});
+        let text = r#"Check: {"items":[{"note":"a:b}"}]}"#;
+        assert!(review_input(&Value::Null, text).is_none());
+        assert_eq!(review_input(&analysis, text).unwrap().0, "Check: ");
+        for invalid in [
+            "No record",
+            "Check: {} {}",
+            "Check: [{}]",
+            "Check: {} later",
+            r#"Check: {"items":[{"a":1,"\u0061":2}]}"#,
+            "Check: {bad}",
+        ] {
+            assert!(review_input(&analysis, invalid).is_none(), "{invalid}");
+        }
+        assert!(rules.check([" {} "].into_iter(), &[]).is_empty());
+        assert_eq!(rules.check(["[]", "null", text].into_iter(), &[]).len(), 3);
+        let lines = [
+            "p:1 Do not read one JSON record.",
+            "p:2 Read one JSON record if available.",
+        ]
+        .map(String::from);
+        let optional = super::super::requirements::Rules::read(&lines, &[], &BTreeSet::new());
+        assert!(optional.check([text].into_iter(), &[]).is_empty());
+    }
+
     #[test]
     fn examples_preserve_nested_types_without_values_or_skipped_lines() {
         let lines = [

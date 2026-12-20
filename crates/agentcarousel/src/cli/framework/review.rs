@@ -640,11 +640,14 @@ impl Draft {
             .filter(|m| m.role == "user")
             .enumerate()
             .flat_map(|(i, m)| {
-                let Ok(input) = serde_json::from_str(&m.content) else {
+                let Some((prefix, input)) = super::inputs::review_input(analysis, &m.content) else {
                     return vec![];
                 };
-                super::inputs::assumptions(analysis, &input)
-                    .into_iter()
+                let mut notes = super::inputs::assumptions(analysis, &input);
+                if !prefix.is_empty() {
+                    notes.insert(0, "Text precedes the required JSON object. Edit the message or review it as a negative test.".into());
+                }
+                notes.into_iter()
                     .map(|note| format!("Input {}  {note}", i + 1))
                     .collect()
             })
@@ -1236,13 +1239,16 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 if message.role != "user" {
                     continue;
                 }
-                let Ok(mut input) = serde_json::from_str::<Value>(&message.content) else {
+                let Some((prefix, mut input)) = super::inputs::review_input(
+                    draft.analysis.as_ref().unwrap_or(&Value::Null),
+                    &message.content,
+                ) else {
                     continue;
                 };
                 if !super::inputs::rename(&mut input, old, new).map_err(|e| format!("{id}: {e}"))? {
                     continue;
                 }
-                message.content = input.to_string();
+                message.content = format!("{prefix}{input}");
                 edited = true;
             }
             if edited {

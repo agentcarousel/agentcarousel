@@ -1498,3 +1498,78 @@ fn repeat_summary_counts_reviewed_matches_once_and_filters_unknown_ids() {
         json!(["demo/check"])
     );
 }
+
+#[test]
+fn prefixed_record_keeps_its_conflict_after_field_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Read one JSON record. Return the routing code.",
+    )
+    .unwrap();
+    let text = "Route this parcel:\n{\"delay\": 4}";
+    let case = json!({
+        "id":"prefixed","description":"Route a parcel",
+        "messages":[{"role":"user","content":text}],
+        "equals":"WAIT","why":"Check routing","source":"SKILL.md:1",
+        "severity":"high","basis":"documented"
+    });
+    let mut server = mockito::Server::new();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":[case]})).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let conflicts = &result["rule_conflicts"]["prefixed"];
+    assert!(conflicts[0]
+        .as_str()
+        .unwrap()
+        .contains("SKILL.md:1 input 1 expected one JSON object"));
+    assert!(result["input_assumptions"]["prefixed"]
+        .to_string()
+        .contains("/delay"));
+    let renamed = ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            result["discovery"].as_str().unwrap(),
+            "--rename-field",
+            "delay=hours",
+        ],
+    );
+    assert_eq!(renamed["updated"], 1);
+    let list = ok(&dir, &["review", "--list"]);
+    let draft = &list[0];
+    assert_eq!(draft["draft"]["original"]["messages"][0]["content"], text);
+    assert_eq!(
+        draft["draft"]["candidate"]["messages"][0]["content"],
+        "Route this parcel:\n{\"hours\":4}"
+    );
+    assert!(draft["input_assumptions"].to_string().contains("/hours"));
+    assert_eq!(&draft["rule_conflicts"], conflicts);
+    let args = [
+        "review",
+        "--accept",
+        draft["id"].as_str().unwrap(),
+        "--confirm",
+        "R01",
+        "--literal-reason",
+        "The router compares the full code",
+    ];
+    agc(&dir).args(args).assert().failure();
+    ok(&dir, &[&args[..], &["--negative-input"]].concat());
+}
