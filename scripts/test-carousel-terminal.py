@@ -102,6 +102,63 @@ def reading(project):
         server.shutdown()
 
 
+def check_config(project):
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    from threading import Thread
+    project.mkdir()
+    requests = []
+
+    class Ollama(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"models":[{"name":"small"},{"name":"large"}]}')
+
+    with HTTPServer(("127.0.0.1", 0), Ollama) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        code, screen = terminal(project, ["config", "--no-color"], f"\n{url}\n2\n")
+        for label in ("Choose a model provider", "Connected to Ollama", "Available models",
+                      "1  small", "2  large", "Configuration saved", "User default", "agc init"):
+            assert code == 0 and label in screen, screen
+        code, screen = terminal(project, ["config", "--test", "--no-color"])
+        assert code == 0 and "ollama/large" in screen and "Connected. Model available." in screen, screen
+        remote = url.replace("127.0.0.1", "localhost.")
+        code, screen = terminal(project, ["config", "--local", "--no-color"], f"1\n{remote}\nsmall\n")
+        assert code == 0 and "Local project" in screen and remote in screen, screen
+        assert requests == ["/api/tags"] * 3, requests
+        server.shutdown()
+
+    local = project / "agentcarousel.local.toml"
+    saved = local.read_bytes()
+    code, screen = terminal(project, ["config", "--local"], f"1\n{url}\n")
+    assert code and "Cannot reach Ollama" in screen and local.read_bytes() == saved, screen
+    code, screen = terminal(project, ["config", "--local", "--no-color"], "2\ndemo\n")
+    assert code == 0 and "OpenAI" in screen and "demo" in screen, screen
+    assert "endpoint" not in local.read_text()
+    local.write_text('[generator]\nmodel="ollama/eval"\n')
+    (project / "agentcarousel.toml").write_text(
+        '[discovery]\nmodel="ollama/plan"\n[carousel]\nruns=7\n'
+        '[judge]\nmodel="openai/demo"\nendpoint="https://user:SECRET@example.org/SECRET?key=SECRET#SECRET"\n')
+    code, screen = terminal(project, ["config", "--show", "--no-color"])
+    for label in ("Discovery", "ollama/plan", "Project configuration", "Evaluation", "ollama/eval",
+                  "Local project configuration", "User configuration", "Carousel", "Rotations", "7"):
+        assert code == 0 and label in screen and "SECRET" not in screen, screen
+    args = ["config", "--show", "--json"]
+    code, data = terminal(project, args, AGC_MODEL="ollama/env")
+    assert code == 0 and "SECRET" not in data, data
+    settings = json.loads(data)
+    assert settings["judge"]["endpoint"] == "https://example.org"
+    assert settings["discovery"]["model_source"] == "environment"
+    assert settings["generator"]["model"] == "ollama/env"
+    code, data = terminal(project, args + ["--model", "ollama/flag"], AGC_MODEL="ollama/env")
+    assert code == 0 and json.loads(data)["discovery"]["model_source"] == "command line", data
+    assert json.loads(data)["generator"]["model"] == "ollama/flag"
+    code, screen = terminal(project, args, AGC_ENDPOINT="https://user:SECRET@example.org/")
+    assert code and "SECRET" not in screen, screen
+
+
 def check_setup(root):
     workspace = root / "my workspace"
     skill = workspace / "review"
@@ -133,6 +190,7 @@ def check_setup(root):
 
 
 def check(root):
+    check_config(root / "profiles")
     check_setup(root)
     project = root / "parcel-review"
     shutil.copytree(EXAMPLE / "original", project)

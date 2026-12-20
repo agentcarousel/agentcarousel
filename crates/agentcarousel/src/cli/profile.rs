@@ -1,5 +1,6 @@
 //! Model choices for scenario discovery and live carousels.
-use super::framework::discover::ask;
+use super::{framework::discover::ask, view::safe};
+use console::style;
 use serde_json::json;
 use std::{
     env, fs,
@@ -46,7 +47,9 @@ fn user_file() -> Result<PathBuf, String> {
 }
 fn read(p: &Path) -> Result<Table, String> {
     match fs::read_to_string(p) {
-        Ok(s) => s.parse().map_err(|e| format!("{}: {e}", p.display())),
+        Ok(s) => s
+            .parse()
+            .map_err(|_| format!("Invalid TOML in {}", safe(&p.display().to_string()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Table::new()),
         Err(e) => Err(e.to_string()),
     }
@@ -186,6 +189,63 @@ fn models(endpoint: &str) -> Result<Vec<String>, String> {
         .filter_map(|m| m["name"].as_str().map(String::from))
         .collect())
 }
+// Only a validated Ollama endpoint has a known, non-sensitive path.
+// Other roles can carry arbitrary provider URLs. Show only their origin.
+fn display_settings(mut model: Model) -> Model {
+    if !model
+        .model
+        .as_deref()
+        .is_some_and(|m| m.starts_with("ollama/"))
+    {
+        model.endpoint = model.endpoint.map(|raw| {
+            reqwest::Url::parse(&raw)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+                .map(|url| url.origin().ascii_serialization())
+                .unwrap_or_else(|| "[redacted]".into())
+        });
+    }
+    model
+}
+
+fn source_label(source: &str) -> &str {
+    match source {
+        "agentcarousel.local.toml" => "Local project configuration",
+        "agentcarousel.toml" => "Project configuration",
+        "environment" => "Environment",
+        "command line" => "Command line",
+        "default" => "Default",
+        "Ollama default" => "Ollama default",
+        "" => "Unset",
+        _ => "User configuration",
+    }
+}
+
+fn field(label: &str, value: &str) {
+    eprintln!(
+        "  {}  {}",
+        style(format!("{label:<14}")).cyan(),
+        safe(value)
+    );
+}
+
+fn show_role(label: &str, role: &Model) {
+    eprintln!("\n{}", style(label).bold().cyan());
+    field("Model", role.model.as_deref().unwrap_or("Unset"));
+    field("Model source", source_label(&role.model_source));
+    if let Some(url) = &role.endpoint {
+        field("Server", url);
+        field("Server source", source_label(&role.endpoint_source));
+    } else if role
+        .model
+        .as_deref()
+        .is_some_and(|m| m.starts_with("openai/"))
+    {
+        field("Server", "https://api.openai.com");
+        field("Server source", "OpenAI default");
+    }
+}
+
 pub fn configure(mut a: Args, json_mode: bool) -> Result<(), String> {
     let interactive = !a.show
         && !a.test
@@ -195,13 +255,18 @@ pub fn configure(mut a: Args, json_mode: bool) -> Result<(), String> {
         && !json_mode;
     if interactive {
         super::view::heading("Configure");
-        let provider = ask("1  Ollama\n2  OpenAI\nProvider [1]")?;
+        let provider = ask("Choose a model provider\n  1  Ollama\n  2  OpenAI\nProvider [1]")?;
         match provider.as_str() {
             "2" | "openai" => a.model = Some(format!("openai/{}", ask("OpenAI model name")?)),
             "" | "1" | "ollama" => {
                 let raw = ask("Ollama server [http://127.0.0.1:11434]")?;
                 let url = ollama((!raw.is_empty()).then_some(raw.as_str()))?;
                 let list = models(&url)?;
+                eprintln!("{}", style("✓ Connected to Ollama").green());
+                if list.is_empty() {
+                    return Err("No models installed. Install a model on this server and run agc config again.".into());
+                }
+                eprintln!("\n{}", style("Available models").bold().cyan());
                 for (i, m) in list.iter().enumerate() {
                     eprintln!("  {}  {}", i + 1, super::view::safe(m))
                 }
@@ -253,6 +318,11 @@ pub fn configure(mut a: Args, json_mode: bool) -> Result<(), String> {
             }
             shared.insert("endpoint".into(), ollama(Some(url))?.into());
         }
+        let saved = (
+            string(shared, "provider"),
+            string(shared, "name"),
+            string(shared, "endpoint"),
+        );
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -267,7 +337,34 @@ pub fn configure(mut a: Args, json_mode: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         tmp.persist(&path).map_err(|e| e.to_string())?;
         if !json_mode {
-            eprintln!("Saved {}. Next  agc init", path.display())
+            eprintln!("\n{}", style("✓ Configuration saved").green().bold());
+            let (provider, name, endpoint) = saved;
+            if let Some(provider) = provider.as_deref() {
+                field(
+                    "Provider",
+                    match provider {
+                        "ollama" => "Ollama",
+                        "openai" => "OpenAI",
+                        other => other,
+                    },
+                );
+            }
+            if let Some(name) = name {
+                field("Model", &name);
+            }
+            if let Some(url) = endpoint.as_deref().and_then(|raw| ollama(Some(raw)).ok()) {
+                field("Server", &url);
+            }
+            field(
+                "Scope",
+                if a.local {
+                    "Local project"
+                } else {
+                    "User default"
+                },
+            );
+            eprintln!("\nNext  agc init");
+            return Ok(());
         }
         a.model = None;
         a.endpoint = None;
@@ -286,46 +383,34 @@ pub fn configure(mut a: Args, json_mode: bool) -> Result<(), String> {
                 .any(|n| n == name || n == &format!("{name}:latest"))
             {
                 return Err(format!(
-                    "Model {name} missing. Installed: {}",
-                    available.join(", ")
+                    "Model {} missing. Installed: {}",
+                    safe(name),
+                    safe(&available.join(", "))
                 ));
             }
         } else {
             return Err("Connection testing currently supports Ollama".into());
         }
     }
-    let settings = json!({"discovery":discovery,"generator":generator,"judge":resolve("judge",None,None)?,"tested":a.test});
+    let discovery = display_settings(discovery);
+    let generator = display_settings(generator);
+    let judge = display_settings(resolve("judge", None, None)?);
     if json_mode {
+        let settings =
+            json!({"discovery":discovery,"generator":generator,"judge":judge,"tested":a.test});
         println!("{settings}")
     } else {
         super::view::heading("Configuration");
-        eprintln!(
-            "Carousel  {} rotations from {}",
-            generator.runs,
-            super::view::safe(&generator.runs_source)
-        );
-        for role in ["discovery", "generator", "judge"] {
-            let r = &settings[role];
-            if role == "judge" && r["model"].is_null() && r["endpoint"].is_null() {
-                continue;
-            }
-            eprintln!(
-                "{role}  {}",
-                console::style(super::view::safe(r["model"].as_str().unwrap_or("unset"))).magenta()
-            );
-            if let Some(url) = r["endpoint"].as_str() {
-                eprintln!("  {url}");
-            }
-            if a.show {
-                for key in ["model_source", "endpoint_source"] {
-                    if let Some(source) = r[key].as_str().filter(|s| !s.is_empty()) {
-                        eprintln!("  {} from {source}", key.trim_end_matches("_source"));
-                    }
-                }
-            }
+        show_role("Discovery", &discovery);
+        show_role("Evaluation", &generator);
+        if judge.model.is_some() || judge.endpoint.is_some() {
+            show_role("Judge", &judge);
         }
+        eprintln!("\n{}", style("Carousel").bold().cyan());
+        field("Rotations", &generator.runs.to_string());
+        field("Source", source_label(&generator.runs_source));
         if a.test {
-            eprintln!("Connected. Model available.")
+            eprintln!("{}", style("Connected. Model available.").green())
         }
     }
     Ok(())
