@@ -58,6 +58,8 @@ impl Schema {
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Rules {
     schemas: BTreeMap<String, Schema>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) bare_labels: Option<(String, Vec<String>)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     single_record: BTreeSet<String>,
     tools: BTreeMap<String, (String, Option<String>)>,
@@ -104,7 +106,10 @@ impl Rules {
         objects: &[(&str, bool, Value)],
         tools: &BTreeSet<String>,
     ) -> Self {
-        let mut rules = Self::default();
+        let mut rules = Self {
+            bare_labels: super::discover::bare_labels(lines),
+            ..Self::default()
+        };
         for (loc, explicit, value) in objects {
             if *explicit {
                 if let Ok(schema) = serde_json::from_value(value.clone()) {

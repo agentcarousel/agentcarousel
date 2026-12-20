@@ -1329,7 +1329,7 @@ fn explicit_labels(lines: &[String]) -> Option<Vec<String>> {
 fn labels_in<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
     static DECLARATION: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(
-        r"(?i)^(?:only return|return only|return exactly one of|return one of|allowed (?:decision )?(?:labels|codes|decisions):)\s*(?:one of:?\s+)?(.+)$"
+        r"(?i)^(?:only return|return only|return exactly one of:?|return one of|allowed (?:decision )?(?:labels|codes|decisions):)\s*(?:one of:?\s+)?(.+)$"
     ).unwrap()
     });
     static SEPARATOR: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -1369,6 +1369,38 @@ fn labels_in<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>
         }
     }
     found
+}
+
+// A decision vocabulary alone does not constrain the entire reply.
+// Require agreement across declarations and a standalone exact instruction.
+pub(super) fn bare_labels(lines: &[String]) -> Option<(String, Vec<String>)> {
+    let allowed = explicit_labels(lines)?;
+    if !output_conflict(lines).is_empty() {
+        return None;
+    }
+    for line in lines {
+        let Some((loc, text)) = line.split_once(' ') else {
+            continue;
+        };
+        for sentence in text.split(". ") {
+            let sentence = sentence.trim().strip_suffix('.').unwrap_or(sentence.trim());
+            let lower = sentence.to_ascii_lowercase();
+            if [
+                "only return ",
+                "return only ",
+                "return exactly one of ",
+                "return exactly one of: ",
+            ]
+            .iter()
+            .any(|prefix| lower.starts_with(prefix))
+                && !sentence.contains(['.', '!', '?'])
+                && labels_in([sentence]).is_some()
+            {
+                return Some((loc.to_owned(), allowed));
+            }
+        }
+    }
+    None
 }
 
 fn output_conflict(lines: &[String]) -> Vec<String> {
@@ -1583,6 +1615,28 @@ mod tests {
             assert!(!flexible_prose(&[prose.clone(), format!("p:2 {contract}")]));
         }
         assert!(!flexible_prose(&["p:1 Say hello".into()]));
+    }
+
+    #[test]
+    fn bare_reply_requires_an_unambiguous_output_instruction() {
+        let rule = "policy:1 Return exactly one of: GO or STOP.".to_owned();
+        assert_eq!(
+            bare_labels(std::slice::from_ref(&rule)),
+            Some(("policy:1".into(), vec!["GO".into(), "STOP".into()]))
+        );
+        for line in [
+            "Allowed labels: GO, STOP",
+            "Return one of GO or STOP.",
+            "If ready, return only GO or STOP.",
+            "Return only GO or STOP!",
+            "Return only GO or STOP. Always append a reason.",
+        ] {
+            assert!(
+                bare_labels(&[format!("policy:1 {line}")]).is_none(),
+                "{line}"
+            );
+        }
+        assert!(bare_labels(&[rule, "policy:2 Return only YES or NO.".into()]).is_none());
     }
 
     #[test]

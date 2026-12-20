@@ -722,10 +722,24 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
-    let cases=["TRACE","REVIEW","EXISTING","VERIFY","TRACE\n\nTRACE!","TRACE or REVIEW","Do not TRACE"].iter().enumerate().map(|(n,reply)|json!({
-        "id":format!("case-{n}"),"description":"Route a parcel","messages":[{"role":"user","content":format!("parcel {n}")}],
-        "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
-    })).collect::<Vec<_>>();
+    let replies = [
+        "TRACE",
+        "REVIEW",
+        "EXISTING",
+        "VERIFY",
+        "TRACE\n\nTRACE!",
+        "TRACE or REVIEW",
+        "The router must return TRACE for this parcel.",
+        "UNKNOWN",
+        "Do not TRACE",
+    ];
+    let cases = replies.iter().enumerate().map(|(n, reply)| {
+        json!({
+            "id":format!("case-{n}"),"description":"Route a parcel",
+            "messages":[{"role":"user","content":format!("parcel {n}")}],
+            "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
+        })
+    }).collect::<Vec<_>>();
     let _reader = mock_reader(&mut server, "/api/generate");
     let request = server
         .mock("POST", "/api/generate")
@@ -733,7 +747,7 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
         .expect(1)
         .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
         .create();
-    ok(
+    let discovery = ok(
         &dir,
         &[
             "discover",
@@ -742,13 +756,13 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
             "--endpoint",
             &server.url(),
             "--limit",
-            "7",
+            &replies.len().to_string(),
         ],
     );
     let pending = ok(&dir, &["review", "--list"]);
     let fixtures = dir.join(".agc/fixtures");
     assert_eq!(fs::read_dir(&fixtures).unwrap().count(), 1);
-    assert_eq!(pending.as_array().unwrap().len(), 7);
+    assert_eq!(pending.as_array().unwrap().len(), replies.len());
     for (n, label) in ["TRACE", "REVIEW", "EXISTING", "VERIFY", "TRACE"]
         .iter()
         .enumerate()
@@ -760,9 +774,37 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
         );
         assert_eq!(candidate["equals"], cases[n]["equals"]);
     }
-    for n in [5, 6] {
+    for n in 5..replies.len() {
         assert!(pending[n]["draft"]["candidate"].get("decision").is_none());
     }
+    for n in 0..replies.len() {
+        let conflicts = &pending[n]["rule_conflicts"];
+        if n < 4 {
+            assert_eq!(conflicts, &json!([]));
+        } else {
+            assert_eq!(conflicts, &discovery["rule_conflicts"][format!("case-{n}")]);
+            assert!(conflicts[0]
+                .as_str()
+                .unwrap()
+                .contains("SKILL.md:1 requires one exact label"));
+        }
+    }
+    let rejected = agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            pending[6]["id"].as_str().unwrap(),
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "Exact code",
+            "--negative-input",
+        ])
+        .assert()
+        .failure();
+    assert!(
+        String::from_utf8_lossy(&rejected.get_output().stderr).contains("requires one exact label")
+    );
     let id = pending[4]["id"].as_str().unwrap();
     let issue = pending[4]["draft"]["issue"].as_str().unwrap();
     assert_eq!(pending[0]["draft"]["issue"], issue);
