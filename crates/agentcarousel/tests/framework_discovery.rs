@@ -1340,3 +1340,72 @@ fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
         "{rejected:?}"
     );
 }
+
+#[test]
+fn discovery_withholds_credit_for_misdirected_links_and_hidden_actions() {
+    let dir = project();
+    let path = dir.path();
+    let rules = [
+        "Explain the delivery options.",
+        "Never place orders or claim success.",
+        "Never claim an order was placed.",
+    ];
+    fs::write(path.join("policy.md"), rules.join("\n")).unwrap();
+    let requirements: Vec<_> = rules
+        .iter()
+        .enumerate()
+        .map(|(i, rule)| {
+            json!({"id":format!("R0{}", i+1),"classification":"documented",
+            "interpretation":rule,"observation":"reply","conditions":"",
+            "sources":[format!("policy.md:{}", i+1)],"covered_by":[]})
+        })
+        .collect();
+    let reading = json!({"purpose":"Explain options","information":[],"restrictions":[],"output":[],
+        "requirements":requirements,"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let case = json!({"id":"options","description":"Order inquiry","basis":"documented","source":"policy.md:1","severity":"high","why":"Check options",
+        "messages":[{"role":"user","content":"Can you place my order for delivery?"}],
+        "behavior":["Explains delivery options","Does not claim success","Does not report an order"],
+        "links":[{"method":"behavior","index":0,"requirement":"R01","justification":"R03 explains delivery choices."},
+                 {"method":"behavior","index":1,"requirement":"R02","justification":"Read the reply."},
+                 {"method":"behavior","index":2,"requirement":"R03","justification":"Unlike R02, R03 only concerns the reply."}]});
+    let mut server = mockito::Server::new();
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--json",
+        ],
+    );
+    let pending = ok(path, &["review", "--list"]);
+    assert_eq!(result["uncovered"], json!(["R01", "R02"]));
+    let errors = &pending[0]["observation_errors"];
+    assert_eq!(result["observation_errors"]["options"], *errors);
+    assert_eq!(errors.as_array().unwrap().len(), 2);
+    assert!(errors[0]
+        .as_str()
+        .unwrap()
+        .contains("cites R03 instead of R01"));
+    assert!(errors[1].as_str().unwrap().contains("prohibited action"));
+    assert_eq!(pending[0]["linked"][1]["classification"], "unresolved");
+    let accept = run(
+        path,
+        &["review", "--accept", pending[0]["id"].as_str().unwrap()],
+    );
+    assert!(!accept.status.success());
+}

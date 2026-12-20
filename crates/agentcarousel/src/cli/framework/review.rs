@@ -440,6 +440,25 @@ impl Draft {
         })
     }
 
+    fn link_issue(link: &Link, requirement: &Value) -> Option<String> {
+        if super::requirements::hidden_action(requirement) {
+            return Some(super::requirements::ACTION_GAP.into());
+        }
+        // Other requirements can provide context. Flag only explicit ID
+        // references that omit the linked requirement entirely.
+        static ID: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"\bR[0-9]{2,5}\b").unwrap());
+        let mut ids = ID.find_iter(&link.justification).map(|m| m.as_str());
+        let first = ids.next()?;
+        if first == link.requirement || ids.any(|id| id == link.requirement) {
+            return None;
+        }
+        Some(format!(
+            "Justification cites {first} instead of {}. Edit the explanation or correct the link.",
+            safe(&link.requirement)
+        ))
+    }
+
     fn supports_field(&self, index: usize, r: &Value, lines: &[String]) -> bool {
         r["classification"] == "developer-defined"
             || self.candidate.fields.get(index).is_some_and(|field| {
@@ -465,7 +484,8 @@ impl Draft {
         let mut found = false;
         for link in &self.candidate.links {
             if link.requirement == requirement["id"] {
-                if !self.observes(link, requirement)
+                if Self::link_issue(link, requirement).is_some()
+                    || !self.observes(link, requirement)
                     || (link.method == "fields"
                         && !self.supports_field(link.index, requirement, lines))
                 {
@@ -529,6 +549,14 @@ impl Draft {
                 .iter()
                 .filter(|l| l.requirement == r["id"])
             {
+                if let Some(reason) = Self::link_issue(link, r) {
+                    errors.push(format!(
+                        "{} #{} cannot verify {}. {reason}",
+                        safe(&link.method),
+                        link.index.saturating_add(1),
+                        safe(&link.requirement)
+                    ));
+                }
                 if !self.observes(link, r) {
                     let reason = match r["observation"].as_str() {
                         Some("unavailable") => "needs evidence unavailable to this test. Add instrumentation or leave the requirement unverified".to_string(),
