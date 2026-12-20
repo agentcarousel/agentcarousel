@@ -153,6 +153,12 @@ pub(super) fn variation(rows: &[Value]) -> Value {
     })
 }
 
+// Keep the historical JSON key for comparisons with saved diagnostics.
+const OUTPUT_KEY: &str = "Output compliant";
+pub(crate) const OUTPUT_SCOPE: &str =
+    "Output checks cover configured assertions only. A matching identifier alone cannot establish that the reply is accurate.";
+const OUTPUT_LABEL: &str = "Output checks passed";
+
 pub fn totals(cases: &Value) -> Value {
     let mut totals = json!({});
     let mut failures = BTreeMap::<&str, usize>::new();
@@ -160,7 +166,7 @@ pub fn totals(cases: &Value) -> Value {
     let mut held = 0;
     for (key, label) in [
         ("decision_passed", "Correct decisions"),
-        ("output_passed", "Output compliant"),
+        ("output_passed", OUTPUT_KEY),
         ("execution", "Completed executions"),
         ("overall", "Attempts passed"),
     ] {
@@ -223,6 +229,9 @@ pub fn totals(cases: &Value) -> Value {
             totals[key] = json!({"varying":varying,"total":measured});
         }
     }
+    if totals.get(OUTPUT_KEY).is_some() {
+        totals["output_check_scope"] = json!(OUTPUT_SCOPE);
+    }
     totals["failed_attempts"] = json!(failed);
     totals["held_attempts"] = json!(held);
     totals["failures"] = json!(failures);
@@ -246,16 +255,20 @@ fn diagnosis(t: &Value) -> Option<String> {
 
 pub fn summary(current: &Value, previous: &Value) {
     let width = Term::stdout().size().1 as usize;
+    if current[OUTPUT_KEY].is_object() {
+        println!("{}", wrap(OUTPUT_SCOPE, width));
+    }
     if let Some(message) = diagnosis(current) {
         println!("{}", style(wrap(&message, width)).yellow());
     }
-    for label in [
+    for key in [
         "Attempts passed",
         "Correct decisions",
-        "Output compliant",
+        OUTPUT_KEY,
         "Completed executions",
     ] {
-        let ratio = |m: &Value| Some((m[label]["passed"].as_u64()?, m[label]["total"].as_u64()?));
+        let label = if key == OUTPUT_KEY { OUTPUT_LABEL } else { key };
+        let ratio = |m: &Value| Some((m[key]["passed"].as_u64()?, m[key]["total"].as_u64()?));
         if let Some((p, n)) = ratio(current) {
             let mut value = format!("{p}/{n} ({:.1}%)", 100. * p as f64 / n as f64);
             if let Some((a, b)) = ratio(previous) {
@@ -439,7 +452,7 @@ pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
     let mut counts = [(0, 0); 4];
     let checks = [
         ("decision_passed", "Correct decisions"),
-        ("output_passed", "Output compliant"),
+        ("output_passed", OUTPUT_LABEL),
         ("required_tools_passed", "Required tool sequence"),
         ("forbidden_tools_passed", "No forbidden tools"),
     ];
@@ -619,6 +632,20 @@ fn reliability_uses_only_applicable_observations() {
     ] {
         assert_eq!(totals[key], json!({"varying":varying,"total":1}), "{key}");
     }
+}
+
+#[test]
+fn passing_output_assertions_can_still_require_review() {
+    let result = totals(&json!({"example":{"observations":[{
+        "status":"needs_human_review","diagnostics":{"output_passed":true}
+    }]}}));
+    assert_eq!(result["Output compliant"], json!({"passed":1,"total":1}));
+    assert_eq!(result["held_attempts"], 1);
+    assert_eq!(result["Attempts passed"]["passed"], 0);
+    assert!(result["output_check_scope"]
+        .as_str()
+        .unwrap()
+        .contains("assertions"));
 }
 
 #[test]

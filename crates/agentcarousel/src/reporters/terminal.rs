@@ -589,6 +589,19 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         }
         println!("  To retain replies locally next time, run agc carousel --capture-responses.");
     }
+    if run.cases.iter().any(|case| {
+        case.metrics
+            .rotations_v1
+            .iter()
+            .flat_map(|r| &r.attempts)
+            .any(|a| {
+                a.diagnostics
+                    .as_ref()
+                    .is_some_and(|d| d.output_passed.is_some())
+            })
+    }) {
+        println!("  {}", crate::cli::view::OUTPUT_SCOPE);
+    }
     let issues = failed + s.errored + s.timed_out + s.flaky + held;
     if issues == 0 && passed == total && total > 0 {
         println!("  {}", style("Evaluation passed").green());

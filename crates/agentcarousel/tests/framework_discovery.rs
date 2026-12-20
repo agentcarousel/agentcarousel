@@ -262,6 +262,10 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
     );
     assert_eq!(mapping[1]["draft_ids"], json!([id(0)]));
     assert_eq!(mapping[2]["draft_ids"], json!([id(0), id(7)]));
+    let replies = result["reply_review"]["requirements"].as_array().unwrap();
+    assert!(replies.contains(&json!("R03")));
+    assert!(!replies.contains(&json!("R02")));
+    assert!(!replies.contains(&json!("R01")));
     assert_eq!(pending[0]["observation_errors"], json!([]));
     assert!(pending[7]["observation_errors"][0]
         .as_str()
@@ -456,7 +460,9 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
              "observation":"required:add_event","conditions":"confirmed","sources":["agent.py:2"],
              "covered_by":["calendar/simple","calendar/missing","calendar/simple"]},
             {"id":"R02","classification":"documented","interpretation":"Wait for confirmation",
-             "observation":"forbidden:add_event","conditions":"unconfirmed","sources":["agent.py:2"],"covered_by":["calendar/missing"]}
+             "observation":"forbidden:add_event","conditions":"unconfirmed","sources":["agent.py:2"],"covered_by":["calendar/missing"]},
+            {"id":"R03","classification":"inferred","interpretation":"Explain a rejected booking",
+             "observation":"reply","conditions":"on rejection","sources":[],"covered_by":["calendar/simple"]}
         ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]
     });
     let _reader = server
@@ -484,10 +490,13 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
         result["requirement_coverage"],
         json!([
             {"requirement":"R01","draft_ids":[],"possible_reviewed_ids":["calendar/simple"]},
-            {"requirement":"R02","draft_ids":[],"possible_reviewed_ids":[]}
+            {"requirement":"R02","draft_ids":[],"possible_reviewed_ids":[]},
+            {"requirement":"R03","draft_ids":[],"possible_reviewed_ids":["calendar/simple"]}
         ])
     );
     assert_eq!(result["uncovered"], json!(["R02"]));
+    // The accepted case checks a tool call only. Its proposed reply link still needs review.
+    assert_eq!(result["reply_review"]["requirements"], json!(["R03"]));
 }
 
 #[test]
