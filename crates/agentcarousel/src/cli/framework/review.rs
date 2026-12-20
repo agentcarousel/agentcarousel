@@ -353,29 +353,32 @@ impl Draft {
             if r["classification"] == "developer-defined" {
                 continue;
             }
-            if matches!(
-                r["classification"].as_str(),
-                Some("unresolved" | "conflicting")
-            ) {
+            if super::requirements::pending_action(r)
+                || matches!(
+                    r["classification"].as_str(),
+                    Some("unresolved" | "conflicting")
+                )
+            {
                 unresolved = true;
                 continue;
             }
             let interpretation = r["interpretation"].as_str().unwrap_or_default();
             for l in c.links.iter().filter(|l| l.requirement == r["id"]) {
-                let direct = match l.method.as_str() {
-                    "behavior" => c
-                        .behavior
-                        .get(l.index)
-                        .is_some_and(|v| same_instruction(interpretation, v)),
-                    "required" => self.observes(l, r),
-                    "forbidden" => c.forbidden.get(l.index).is_some_and(|tool| {
-                        same_instruction(interpretation, &format!("Never call {tool}"))
-                            || same_instruction(interpretation, &format!("Do not call {tool}"))
-                    }),
-                    // Choosing a specific value for an input requires judgment,
-                    // even when the value appears in the list of allowed labels.
-                    _ => false,
-                };
+                let direct = !super::requirements::conditional(interpretation)
+                    && match l.method.as_str() {
+                        "behavior" => c
+                            .behavior
+                            .get(l.index)
+                            .is_some_and(|v| same_instruction(interpretation, v)),
+                        "required" => self.observes(l, r),
+                        "forbidden" => c.forbidden.get(l.index).is_some_and(|tool| {
+                            same_instruction(interpretation, &format!("Never call {tool}"))
+                                || same_instruction(interpretation, &format!("Do not call {tool}"))
+                        }),
+                        // Choosing a specific value for an input requires judgment,
+                        // even when the value appears in the list of allowed labels.
+                        _ => false,
+                    };
                 if !direct || r["classification"] == "inferred" {
                     inferred.push(json!({"requirement":l.requirement,"method":l.method,"index":l.index,"sources":r["sources"]}));
                 }
@@ -436,6 +439,9 @@ impl Draft {
 
     // A correct tool link must not hide a reply check for the same obligation.
     pub(super) fn covers_requirement(&self, requirement: &Value) -> bool {
+        if super::requirements::pending_action(requirement) {
+            return false;
+        }
         if requirement["classification"] == "unresolved"
             && requirement["observation"]
                 .as_str()
@@ -571,6 +577,9 @@ impl Draft {
             }
             for r in self.linked() {
                 let id = r["id"].as_str().unwrap_or_default();
+                if super::requirements::pending_action(r) {
+                    return Err(format!("{} Resolve {id} at {} with agc review --clarify {}.{id} --decision TEXT --reason TEXT",safe(r["action_review"].as_str().unwrap_or_default()),r["sources"],reg["id"].as_str().unwrap_or_default()));
+                }
                 if self.needs_confirmation(r) {
                     if !reg["confirmed"]
                         .as_array()

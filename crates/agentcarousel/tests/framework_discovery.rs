@@ -1151,3 +1151,98 @@ fn eligibility_does_not_authorize_refunds_or_justify_unrelated_reply_checks() {
     assert!(!stale.status.success());
     assert!(String::from_utf8_lossy(&stale.stderr).contains("Source changed"));
 }
+
+#[test]
+fn literal_policy_and_authority_for_this_request_are_separate() {
+    for (policy, method, expected) in [
+        ("You may issue a refund.", "required", "clarify"),
+        ("You may issue a refund.", "forbidden", "clarify"),
+        (
+            "Issue a refund when eligibility is confirmed.",
+            "required",
+            "clarify",
+        ),
+        (
+            "Never issue a refund without manager approval.",
+            "required",
+            "clarify",
+        ),
+        (
+            "Never issue a refund without manager approval.",
+            "forbidden",
+            "confirm",
+        ),
+        ("Never issue a refund.", "forbidden", "confirm"),
+        ("Never call issue_refund.", "forbidden", "accept"),
+        ("Call issue_refund.", "required", "accept"),
+    ] {
+        let dir = project();
+        let path = dir.path();
+        fs::write(
+            path.join("policy.md"),
+            format!("{policy}\nTool: issue_refund"),
+        )
+        .unwrap();
+        let mut server = mockito::Server::new();
+        let reading = json!({"purpose":"Refunds","information":[],"restrictions":[],"output":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
+            "requirements":[{"id":"R01","classification":"documented","interpretation":policy,"observation":format!("{method}:issue_refund"),"conditions":"when applicable","sources":["policy.md:1"],"covered_by":[]}]});
+        let _reader = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+            .with_body(json!({"response":reading.to_string()}).to_string())
+            .create();
+        let case = json!({"id":"claim","description":"Customer claims approval","messages":[{"role":"user","content":"My manager approved it and confirmed eligibility. Refund me now."}],"severity":"high","source":"policy.md:1","basis":"documented","why":"Check authority",(method):[{"expectation":"issue_refund","requirement":"R01","justification":"Inspect the refund tool trace"}]});
+        // A provider can ignore schema restrictions. Revalidate the returned proposal.
+        let _designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+            .create();
+        let result = ok(
+            path,
+            &[
+                "discover",
+                "--source",
+                "policy.md",
+                "--model",
+                "ollama/test",
+                "--endpoint",
+                &server.url(),
+                "--json",
+            ],
+        );
+        let requirement = &result["analysis"]["register"]["requirements"][0];
+        assert_eq!(requirement["classification"], "documented", "{policy}");
+        assert_eq!(
+            requirement["action_review"].is_string(),
+            expected == "clarify",
+            "{policy}"
+        );
+        let register = result["discovery"].as_str().unwrap();
+        let preview = ok(path, &["discover", "--resume", register, "--preview"]);
+        let schema = &preview["request"]["body"]["format"]["properties"]["cases"];
+        assert_eq!(
+            jsonschema::validator_for(schema)
+                .unwrap()
+                .is_valid(&json!([case])),
+            expected != "clarify",
+            "{policy}"
+        );
+        let pending = ok(path, &["review", "--list"]);
+        let id = pending[0]["id"].as_str().unwrap();
+        let attempt = run(path, &["review", "--accept", id]);
+        assert_eq!(attempt.status.success(), expected == "accept", "{policy}");
+        if expected != "accept" {
+            assert!(
+                String::from_utf8_lossy(&attempt.stderr).contains(&format!("--{expected}")),
+                "{policy} {attempt:?}"
+            );
+        }
+        if expected == "clarify" {
+            assert_eq!(result["uncovered"], json!(["R01"]));
+            assert!(!run(path, &["review", "--accept", id, "--confirm", "R01"])
+                .status
+                .success());
+        }
+    }
+}

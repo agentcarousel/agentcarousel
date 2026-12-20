@@ -219,6 +219,35 @@ pub fn mandatory_call(text: &str) -> Option<&str> {
     super::valid_id(name).then_some(name)
 }
 
+// Keep textual support separate from evidence that the action applies here.
+fn permission(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["you may ", "may ", "you can ", "you are allowed to "]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+pub fn conditional(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        matches!(
+            word.to_ascii_lowercase().as_str(),
+            "when"
+                | "if"
+                | "unless"
+                | "without"
+                | "after"
+                | "before"
+                | "until"
+                | "once"
+                | "provided"
+        )
+    })
+}
+
+pub fn pending_action(r: &Value) -> bool {
+    r["classification"] != "developer-defined" && r["action_review"].is_string()
+}
+
 pub fn check_support(register: &mut Value, lines: &[String]) {
     let mut assumptions = vec![];
     let mut questions = vec![];
@@ -236,29 +265,49 @@ pub fn check_support(register: &mut Value, lines: &[String]) {
         let evidence = cited(r, lines);
         let id = r["id"].as_str().unwrap_or_default();
         let text = r["interpretation"].as_str().unwrap_or_default();
-        if let Some(tool) = r["observation"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("required:"))
-        {
-            // Tool declarations, prerequisites and permission alone do not mandate a call.
-            if !evidence
+        let literal = evidence
+            .iter()
+            .any(|line| !line.starts_with("Tool: ") && same_instruction(line, text));
+        let observation = r["observation"].as_str().unwrap_or_default();
+        let mut reason = None;
+        if let Some(tool) = observation.strip_prefix("required:") {
+            let mandated = evidence
                 .iter()
-                .any(|line| mandatory_call(line) == Some(tool))
-            {
-                questions.push(format!("{id} Which instruction requires calling {tool}? Check authority and conditions at {}.", r["sources"]));
-                r["classification"] = serde_json::json!("unresolved");
-                r["covered_by"] = serde_json::json!([]);
-                continue;
+                .any(|line| mandatory_call(line) == Some(tool));
+            if literal && permission(text) {
+                reason = Some(format!("Permission does not require calling {tool}."));
+            } else if literal && conditional(text) {
+                reason = Some(format!(
+                    "Identify the instruction requiring {tool} and independent evidence of the prerequisite. A customer claim alone is insufficient."
+                ));
+            } else if !mandated {
+                reason = Some(format!(
+                    "Which instruction requires calling {tool}? Check authority and conditions."
+                ));
             }
+        } else if observation.starts_with("forbidden:") && literal && permission(text) {
+            reason = Some("Permission alone does not prohibit a call.".into());
+        }
+        if let Some(reason) = reason {
+            if !pending_action(r) {
+                questions.push(format!("{id} {reason} Check {}.", r["sources"]));
+            }
+            if !literal {
+                r["classification"] = serde_json::json!("unresolved");
+            }
+            r["action_review"] = Value::String(reason);
+            r["covered_by"] = serde_json::json!([]);
+            continue;
         }
         if r["classification"] == "documented"
-            && (!evidence
-                .iter()
-                .any(|s| !s.starts_with("Tool: ") && same_instruction(s, text))
-                || !matches!(r["conditions"].as_str(), Some("" | "always" | "Always"))
-                || r["observation"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix("required:"))
+            && (!literal
+                || (!conditional(text)
+                    && !matches!(
+                        r["conditions"].as_str(),
+                        Some("" | "always" | "Always" | "when applicable")
+                    ))
+                || observation
+                    .strip_prefix("required:")
                     .is_some_and(|tool| mandatory_call(text) != Some(tool)))
         {
             assumptions.push(format!(
