@@ -1167,6 +1167,14 @@ fn generate(url: &str, body: &Value, key: Option<&str>) -> Result<String, String
     }
     let value: Value = serde_json::from_reader(response.take(1024 * 1024))
         .map_err(|_| "invalid discovery response")?;
+    let finish = if key.is_none() {
+        &value["done_reason"]
+    } else {
+        &value["choices"][0]["finish_reason"]
+    };
+    if finish == "length" {
+        return Err("The model reached its token limit. The incomplete response was discarded. Try a shorter source or a different model.".into());
+    }
     let output = if key.is_none() {
         value
             .get("response")

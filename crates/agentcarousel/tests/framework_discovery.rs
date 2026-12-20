@@ -929,3 +929,66 @@ fn reply_claim_cannot_share_credit_with_a_valid_tool_prohibition() {
         .unwrap()
         .contains("cannot verify R01"));
 }
+
+#[test]
+fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
+    let dir = project();
+    let path = dir.path();
+    let mut server = mockito::Server::new();
+    let url = server.url();
+    let args = [
+        "discover",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &url,
+        "--json",
+    ];
+    let truncated = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"done_reason":"length","response":""}).to_string())
+        .expect(1)
+        .create();
+    let failed = run(path, &args);
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("token limit"),
+        "{failed:?}"
+    );
+    assert_eq!(fs::read_dir(path.join(".agc/drafts")).unwrap().count(), 0);
+    truncated.assert();
+    truncated.remove();
+    let reading = json!({"purpose":"Schedule","requirements":[],"information":[],"output":[],
+        "restrictions":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"done_reason":"stop","response":reading.to_string()}).to_string())
+        .expect(1)
+        .create();
+    let designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(
+            json!({"done_reason":"length","response":"{\"cases\":[\"private-fragment"}).to_string(),
+        )
+        .expect(1)
+        .create();
+    let failed = run(path, &args);
+    assert!(!failed.status.success());
+    assert!(!String::from_utf8_lossy(&failed.stderr).contains("private-fragment"));
+    assert!(!String::from_utf8_lossy(&failed.stdout).contains("private-fragment"));
+    let error: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("token limit"));
+    assert_eq!(error["stage"], "designer");
+    let id = error["discovery"].as_str().unwrap();
+    assert_eq!(
+        error["next"],
+        format!("agc discover --resume {id} --preview")
+    );
+    ok(path, &["discover", "--resume", id, "--preview"]);
+    assert_eq!(ok(path, &["review", "--list"]), json!([]));
+    reader.assert();
+    designer.assert();
+}
