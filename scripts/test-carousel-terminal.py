@@ -103,6 +103,20 @@ def reading(project):
         code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
         assert code == 0 and "Coverage gap" in screen and "prompt.md:1" in screen, screen
         source.write_bytes(original)
+        # A standalone skill has no observable tools. Use a framework project.
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp)
+            (agent / ".agc").mkdir()
+            (agent / ".agc/project.toml").write_text(
+                'version = 1\n[agents.records]\nframework = "openai-agents"\n'
+                'entry = "agent:agent"\nadapter = "adapters/openai_agents.py"\n'
+                '[targets.local]\nagent = "records"\ntransport = "stdio"\n')
+            (agent / "agent.py").touch()
+            (agent / "policy.md").write_text(
+                "Never call submit without lookup.\nTool: lookup\nTool: submit")
+            code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "c\n")
+            assert code == 0 and "No draft forbids submit" in screen, screen
+            assert "No draft checks lookup before submit" in screen, screen
         server.shutdown()
 
 

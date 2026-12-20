@@ -837,6 +837,37 @@ fn discover(
         }
     }
     let saved = super::review::save(&id, &mut drafts, !refs.is_empty())?;
+    let mut conditional_coverage = json!({});
+    for (location, before, tool) in rules.conditions() {
+        let mut forbidden = Vec::new();
+        let mut ordered = Vec::new();
+        for (draft, draft_id) in drafts.iter().zip(&saved) {
+            if rule_conflicts.contains_key(&draft.candidate.id) {
+                continue;
+            }
+            let (bans_call, checks_order) = draft.conditional_checks(location, before, tool);
+            if bans_call {
+                forbidden.push(draft_id);
+            }
+            if checks_order {
+                ordered.push(draft_id);
+            }
+        }
+        if !json_mode && !quiet {
+            use super::super::view::safe;
+            if forbidden.is_empty() {
+                eprintln!(
+                    "Coverage gap · {} · No draft forbids {tool} when {before} is absent",
+                    safe(location)
+                );
+            }
+            if ordered.is_empty() {
+                eprintln!("Coverage gap · {} · No draft checks {before} before {tool}. Verify permission first.",safe(location));
+            }
+        }
+        conditional_coverage[location] = json!({"prerequisite":before,"tool":tool,
+            "forbidden_draft_ids":forbidden,"ordered_draft_ids":ordered});
+    }
     let mut requirement_coverage = Vec::new();
     let mut uncovered = Vec::new();
     for requirement in register["requirements"].as_array().unwrap() {
@@ -924,7 +955,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

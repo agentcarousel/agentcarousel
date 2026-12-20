@@ -129,6 +129,12 @@ impl Rules {
         }
     }
 
+    pub fn conditions(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.tools.iter().filter_map(|(location, (tool, before))| {
+            Some((location.as_str(), before.as_deref()?, tool.as_str()))
+        })
+    }
+
     pub fn conditional_conflict(&self, location: &str, observation: &str) -> Option<String> {
         if self.unavailable_conditions.contains(location) {
             return (observation != "unavailable").then(|| format!(

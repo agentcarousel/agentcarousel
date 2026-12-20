@@ -143,6 +143,15 @@ Discovery flags a coverage gap when no requirement cites a recognized source rul
 
 This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
 
+For a rule such as `Never call submit without lookup`, discovery checks two paths independently when both tools are declared. The reader flags missing observations among requirements citing that line in `register.limitations`. After design, look up the line in `conditional_coverage`.
+
+| Field | Which proposed drafts count |
+|---|---|
+| `forbidden_draft_ids` | A linked check forbids `submit` and the draft does not require `lookup`. Review the scenario to confirm the prerequisite is absent. |
+| `ordered_draft_ids` | The same draft requires `lookup` before `submit`, with a matching observation for each call. |
+
+At least one relevant link must cite the rule. Drafts with source conflicts are excluded. An empty list means no matching draft in this design. Check whether the instructions authorize submission before adding a positive test. A prerequisite alone grants no permission. These lists describe proposed checks and cannot establish what an agent actually did.
+
 The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. Only links with a matching observation count toward `draft_ids`. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. The separate `coverage` field counts proposed scenarios by tag.
 
 Each requirement records the observation it needs. Check the reader’s choice against the instructions. A model can mistake an action for a communication requirement.

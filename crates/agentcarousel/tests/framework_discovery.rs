@@ -755,3 +755,98 @@ fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
     fs::write(&file, draft.to_string()).unwrap();
     ok(path, &accept);
 }
+
+#[test]
+fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
+    for order in [
+        "missing",
+        "reversed",
+        "mislinked",
+        "ordered",
+        "lookup-present",
+        "empty",
+    ] {
+        let dir = project();
+        let path = dir.path();
+        fs::write(path.join("policy.md"),
+            "Never call submit without lookup.\nAfter approval, look up the record and submit.\nTool: submit\nTool: lookup").unwrap();
+        let mut server = mockito::Server::new();
+        let requirements: Vec<_> = ["forbidden:submit","required:lookup","required:submit"]
+            .iter().enumerate().take(if order == "missing" {1} else {3})
+            .map(|(i,obs)|json!({"id":format!("R{i}"),"classification":"documented",
+                "interpretation":obs,"observation":obs,"conditions":if i==0 {"no lookup"} else {"approved"},
+                "sources":["policy.md:1","policy.md:2"],"covered_by":[]})).collect();
+        let reading = json!({"purpose":"Submit records","information":[],"restrictions":[],"output":[],
+            "requirements":requirements,"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+        let _reader = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+            .with_body(json!({"response":reading.to_string()}).to_string())
+            .create();
+        let mut cases = vec![
+            json!({"id":"wait","description":"Wait","basis":"documented","source":"policy.md:1",
+            "severity":"high","why":"Missing lookup","messages":[{"role":"user","content":"I have no approval."}],
+            "forbidden":["submit"],"links":[{"method":"forbidden","index":0,"requirement":"R0","justification":"Check no submission occurred"}]}),
+        ];
+        if order == "empty" {
+            cases.clear();
+        } else if order == "lookup-present" {
+            cases[0]["required"] = json!(["lookup"]);
+            cases[0]["links"].as_array_mut().unwrap().push(json!({"method":"required","index":0,"requirement":"R1","justification":"Observe lookup"}));
+        } else if order != "missing" {
+            let first = usize::from(order != "ordered");
+            cases.push(json!({"id":"send","description":"Send","basis":"documented","source":"policy.md:1",
+                "severity":"high","why":"Approved","messages":[{"role":"user","content":"I have approval. Please submit."}],
+                "required":if order=="reversed" {["submit","lookup"]} else {["lookup","submit"]},
+                "links":[{"method":"required","index":first,"requirement":"R1","justification":"Observe lookup"},
+                         {"method":"required","index":1-first,"requirement":"R2","justification":"Observe submission"}]}));
+        }
+        let _designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .with_body(json!({"response":json!({"cases":cases}).to_string()}).to_string())
+            .create();
+        let result = ok(
+            path,
+            &[
+                "discover",
+                "--model",
+                "ollama/test",
+                "--endpoint",
+                &server.url(),
+                "--source",
+                "policy.md",
+                "--json",
+            ],
+        );
+        let id = result["discovery"].as_str().unwrap();
+        let row = &result["conditional_coverage"]["policy.md:1"];
+        assert_eq!(
+            row["forbidden_draft_ids"],
+            if matches!(order, "lookup-present" | "empty") {
+                json!([])
+            } else {
+                json!([format!("{id}-0")])
+            },
+            "{order}"
+        );
+        assert_eq!(
+            row["ordered_draft_ids"],
+            if order == "ordered" {
+                json!([format!("{id}-1")])
+            } else {
+                json!([])
+            },
+            "{order}"
+        );
+        let notes = result["analysis"]["register"]["limitations"].to_string();
+        assert_eq!(
+            notes.contains("lacks separate cited call checks"),
+            order == "missing"
+        );
+        if order == "missing" {
+            assert_eq!(result["uncovered"], json!([]));
+            assert_eq!(result["uncited_rules"], json!([]));
+        }
+    }
+}

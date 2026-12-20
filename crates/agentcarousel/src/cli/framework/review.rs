@@ -276,6 +276,48 @@ impl Draft {
         })
     }
 
+    // Each credited check needs a matching observation. At least one of
+    // the two sequence links must trace back to this particular rule.
+    pub(super) fn conditional_checks(
+        &self,
+        location: &str,
+        before: &str,
+        tool: &str,
+    ) -> (bool, bool) {
+        let c = &self.candidate;
+        let mapped = |method: &str, index: usize| {
+            let link = c
+                .links
+                .iter()
+                .find(|l| l.method == method && l.index == index)?;
+            let r = self.register()?["requirements"]
+                .as_array()?
+                .iter()
+                .find(|r| r["id"] == link.requirement && self.observes(link, r))?;
+            Some(r["sources"].as_array()?.iter().any(|s| s == location))
+        };
+        let forbidden = !c.required.iter().any(|name| name == before)
+            && c.forbidden
+                .iter()
+                .enumerate()
+                .any(|(i, name)| name == tool && mapped("forbidden", i) == Some(true));
+        let ordered = c
+            .required
+            .iter()
+            .position(|name| name == tool)
+            .is_some_and(|end| {
+                let Some(cites_tool) = mapped("required", end) else {
+                    return false;
+                };
+                c.required[..end].iter().enumerate().any(|(i, name)| {
+                    name == before
+                        && mapped("required", i)
+                            .is_some_and(|cites_before| cites_tool || cites_before)
+                })
+            });
+        (forbidden, ordered)
+    }
+
     fn observation_errors(&self) -> Vec<String> {
         let mut errors = Vec::new();
         for r in self.linked() {

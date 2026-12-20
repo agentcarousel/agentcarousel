@@ -171,6 +171,28 @@ pub(super) fn validate(
             summary.push(format!("{} {}", r.id, r.interpretation));
         }
     }
+    for (location, before, tool) in rules.conditions() {
+        let observations: BTreeSet<_> = reading
+            .requirements
+            .iter()
+            .filter(|r| r.sources.iter().any(|s| s == location))
+            .map(|r| r.observation.as_str())
+            .collect();
+        if observations.is_empty() {
+            continue; // Already reported as an uncited rule.
+        }
+        if !observations.contains(format!("forbidden:{tool}").as_str()) {
+            reading.limitations.push(format!(
+                "{location} has no cited prohibition check for {tool} without {before}."
+            ));
+        }
+        if ![before, tool]
+            .iter()
+            .all(|name| observations.contains(format!("required:{name}").as_str()))
+        {
+            reading.limitations.push(format!("{location} lacks separate cited call checks for {before} before {tool}. Verify permission before proposing that sequence."));
+        }
+    }
     reading.limitations.push(format!("Static excerpts only. Runtime behavior, excluded paths, unsupported files and sensitive content unavailable. {} filtered lines.",e.filtered));
     Ok(json!(reading))
 }
