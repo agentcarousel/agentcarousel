@@ -1,5 +1,6 @@
 //! Static evidence goes to one explicitly chosen model. No application imports.
 pub(super) mod reader;
+mod repeat;
 use super::review::{Candidate, Draft};
 use crate::core::prompts::Role;
 use crate::core::tls::{blocking_client_builder, Policy};
@@ -531,7 +532,7 @@ fn discover(
         POLICY
     };
     let mut suite = Sha256::new();
-    let mut existing = std::collections::BTreeMap::new();
+    let mut existing = Vec::new();
     let fixtures = Path::new(".agc/fixtures");
     super::checked(fixtures)?;
     if fixtures.try_exists().map_err(|e| e.to_string())? {
@@ -546,17 +547,22 @@ fn discover(
                     Some("yaml" | "yml" | "toml")
                 )
             {
-                suite.update(Sha256::digest(
-                    fs::read(item.path()).map_err(|e| e.to_string())?,
-                ));
-                for case in crate::fixtures::load_fixture(item.path())
-                    .map_err(|e| e.to_string())?
-                    .cases
-                {
-                    existing.insert(
+                let bytes = fs::read(item.path()).map_err(|e| e.to_string())?;
+                suite.update(Sha256::digest(&bytes));
+                let fixture =
+                    crate::fixtures::load_fixture(item.path()).map_err(|e| e.to_string())?;
+                if fixture.skill_or_agent != agent.to_ascii_lowercase().replace('_', "-") {
+                    continue;
+                }
+                let digest = reader::hash(&bytes);
+                for case in fixture.cases {
+                    existing.push(repeat::Scenario::reviewed(
+                        item.path(),
+                        &digest,
                         case.id.0,
-                        (json!(case.input.messages), json!(case.expected)),
-                    );
+                        json!(case.input.messages),
+                        json!(case.expected),
+                    )?);
                 }
             }
         }
@@ -589,7 +595,9 @@ fn discover(
     let mut coverage = json!({});
     let sensitive =
         Regex::new(r"(?i)secret|password|token|key|bearer|credential|sk-|[a-z0-9]{32}").unwrap();
-    for (id, (_, expected)) in &existing {
+    for scenario in &existing {
+        let id = &scenario.id;
+        let expected = &scenario.expected;
         if id.len() > 128 || sensitive.is_match(id) || !id.split('/').all(super::valid_id) {
             continue;
         }
@@ -883,10 +891,23 @@ fn discover(
         return Err("unexpected case count".into());
     }
     let analysis = json!({"rules":rules,"input_suggestions":super::inputs::suggestions(&evidence.excerpts),"input_paths":input_paths,"input_fields":input_fields,"register":register,"model_overlap":batch.overlaps,"conflicting_sources":refs,"reviewed":existing.len()});
+    let reviewed_count = existing.len();
+    for (key, _, pending) in super::review::load_pending()? {
+        if pending.agent == agent {
+            existing.push(repeat::Scenario::draft(
+                key,
+                "pending",
+                &pending,
+                &pending.fixture()?["cases"][0],
+            ));
+        }
+    }
+    let pending_count = existing.len() - reviewed_count;
+    let mut matches = repeat::Matches::default();
     let mut ids = BTreeSet::new();
     let mut drafts = vec![];
     let mut skipped = vec![];
-    let mut conflicts = vec![];
+
     let mut rejected = Vec::new();
     for (position, raw) in batch.cases.into_iter().enumerate() {
         let validated = (|| -> Result<_, String> {
@@ -945,35 +966,20 @@ fn discover(
                 continue;
             }
         };
-        if !ids.insert(draft.candidate.id.clone()) {
-            skipped.push(draft.candidate.id);
-            continue;
-        }
-        let case = &fixture["cases"][0];
-        let case_id = case["id"].as_str().unwrap_or_default();
-        let messages = &case["input"]["messages"];
-        let mut duplicate = existing.contains_key(case_id);
-        for (other_id, (other_messages, expected)) in &existing {
-            if other_messages != messages {
-                continue;
-            }
-            duplicate = true;
-            for field in conflicting_checks(expected, &case["expected"]) {
-                conflicts
-                    .push(json!({"proposed":draft.candidate.id,"existing":other_id,"check":field}));
-            }
-        }
-        if duplicate {
-            ids.remove(&draft.candidate.id);
-            skipped.push(draft.candidate.id);
-            continue;
-        }
-        existing.insert(
-            case_id.to_owned(),
-            (messages.clone(), case["expected"].clone()),
+        let scenario = repeat::Scenario::draft(
+            draft.candidate.id.clone(),
+            "batch",
+            &draft,
+            &fixture["cases"][0],
         );
+        if matches.compare(&scenario, &existing) || !ids.insert(draft.candidate.id.clone()) {
+            skipped.push(draft.candidate.id);
+            continue;
+        }
+        existing.push(scenario);
         drafts.push(draft);
     }
+    let conflicts = matches.conflicts;
     if drafts.is_empty() && skipped.is_empty() && !rejected.is_empty() {
         return Err(rejected.join(" | "));
     }
@@ -1056,6 +1062,7 @@ fn discover(
     let mut reply_matches = Vec::new();
     let mut requirement_coverage = Vec::new();
     let mut uncovered = Vec::new();
+    let mut documented_matches = 0;
     for requirement in register["requirements"].as_array().unwrap() {
         let key = &requirement["id"];
         let proposed: Vec<_> = drafts
@@ -1070,6 +1077,9 @@ fn discover(
             .flatten()
             .filter_map(Value::as_str)
             .collect();
+        if !reviewed.is_empty() && requirement["classification"] == "documented" {
+            documented_matches += 1;
+        }
         if proposed.is_empty() && reviewed.is_empty() {
             uncovered.push(key);
         } else if requirement["observation"] == "reply" {
@@ -1100,11 +1110,28 @@ fn discover(
         eprintln!("No draft or reviewed match for {}", json!(uncovered))
     }
     if !json_mode && !quiet {
-        eprintln!(
-            "  {} reviewed scenarios · {} proposed requirements",
-            analysis["reviewed"],
-            register["requirements"].as_array().unwrap().len()
-        );
+        eprintln!("Existing coverage  {reviewed_count} reviewed scenarios · {documented_matches} documented requirements with possible reviewed matches · {pending_count} pending");
+        eprintln!("New findings  {} proposed · {} skipped · {} requirements without a new or reviewed match",drafts.len(),skipped.len(),uncovered.len());
+        for entry in &matches.duplicates {
+            if entry["reason"] == "same ID" {
+                eprintln!(
+                    "  ID already in use  {} matches {}. Use a new ID for a distinct scenario.",
+                    entry["proposed"], entry["existing"]
+                );
+            }
+        }
+        for entry in &matches.overlaps {
+            eprintln!(
+                "  Possible overlap  {} and {}  {}",
+                entry["proposed"], entry["existing"], entry["reason"]
+            );
+        }
+        for note in &batch.overlaps {
+            eprintln!(
+                "  Model-suggested overlap  {}",
+                super::super::view::safe(note)
+            );
+        }
         for (case, errors) in &observation_errors {
             for error in errors {
                 eprintln!(
@@ -1169,15 +1196,12 @@ fn discover(
         if quiet {
             return Ok(());
         }
-        if !skipped.is_empty() {
-            eprintln!("Skipped {} covered scenarios.", skipped.len());
-        }
         eprintln!("Saved {} proposed test(s). Next  agc review", drafts.len());
         return Ok(());
     }
     println!(
         "{}",
-        json!({"stage":"designer","output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }
@@ -1210,6 +1234,26 @@ fn conflicting_checks(previous: &Value, proposed: &Value) -> Vec<&'static str> {
         .is_some_and(|(a, b)| a != b)
     {
         checks.push("exact output");
+    }
+    if previous["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| {
+            a["kind"] == "equals"
+                && a["field"].is_string()
+                && proposed["output"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|b| {
+                        b["kind"] == "equals"
+                            && b["field"] == a["field"]
+                            && b["value"] != a["value"]
+                    })
+        })
+    {
+        checks.push("JSON field");
     }
     if previous["decision"]["value"]
         .as_str()
@@ -1491,6 +1535,11 @@ mod tests {
             );
         }
         assert!(conflicting_checks(&a, &a).is_empty());
+        let field = |v: &str| json!({"output":[{"kind":"equals","field":"status","value":v}]});
+        assert_eq!(
+            conflicting_checks(&field("hold"), &field("release")),
+            ["JSON field"]
+        );
     }
 
     #[test]

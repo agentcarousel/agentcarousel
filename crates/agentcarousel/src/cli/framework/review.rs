@@ -1094,25 +1094,10 @@ fn review_action(draft: &Draft) -> Result<ReviewAction, String> {
     }
 }
 
-pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
-    let skill = super::skill_name()?;
-    let project = if skill.is_none() {
-        Some(super::load()?)
-    } else {
-        None
-    };
+pub(super) fn load_pending() -> Result<Vec<Pending>, String> {
     checked(Path::new(DRAFTS))?;
-    if !Path::new(DRAFTS).exists() {
-        if args.clarify.is_some()
-            || args.discovery.is_some()
-            || args.resolve.is_some()
-            || !args.accept.is_empty()
-            || !args.reject.is_empty()
-        {
-            return Err("No pending scenarios. Run agc discover".into());
-        }
-        println!("[]");
-        return Ok(());
+    if !Path::new(DRAFTS).try_exists().map_err(|e| e.to_string())? {
+        return Ok(vec![]);
     }
     let mut pending: Vec<(String, PathBuf, Draft)> = vec![];
     for entry in walkdir::WalkDir::new(DRAFTS)
@@ -1139,6 +1124,35 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         }
         let mut draft: Draft = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
+        draft.fixture()?;
+        draft.refresh_support();
+        pending.push((id, path.to_owned(), draft));
+    }
+    Ok(pending)
+}
+
+pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
+    let skill = super::skill_name()?;
+    let project = if skill.is_none() {
+        Some(super::load()?)
+    } else {
+        None
+    };
+    checked(Path::new(DRAFTS))?;
+    if !Path::new(DRAFTS).exists() {
+        if args.clarify.is_some()
+            || args.discovery.is_some()
+            || args.resolve.is_some()
+            || !args.accept.is_empty()
+            || !args.reject.is_empty()
+        {
+            return Err("No pending scenarios. Run agc discover".into());
+        }
+        println!("[]");
+        return Ok(());
+    }
+    let mut pending = load_pending()?;
+    for (_, _, draft) in &pending {
         if let Some(name) = &skill {
             if &draft.agent != name || !draft.tools.is_empty() {
                 return Err("Expected output-only proposals for this skill".into());
@@ -1149,9 +1163,6 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         {
             return Err("draft belongs to an unknown agent".into());
         }
-        draft.fixture()?;
-        draft.refresh_support();
-        pending.push((id, path.to_owned(), draft));
     }
     if let Some(key) = args.clarify {
         let (group, rid) = key.split_once('.').ok_or("Expected REGISTER.REQUIREMENT")?;

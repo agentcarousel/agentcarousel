@@ -1369,3 +1369,132 @@ fn prompt_and_skill_design_keep_unobservable_authority_uncovered() {
         assert_eq!(fs::read_to_string(path).unwrap(), original);
     }
 }
+
+#[test]
+fn repeat_discovery_separates_exact_matches_from_possible_overlap() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let case = |id: &str, text: &str| json!({"id":id,"description":"Route a parcel","messages":[{"role":"user","content":text}],"equals":"done","basis":"documented","source":"SKILL.md:1","severity":"high","why":"Check routing"});
+    let discover = |cases: Value| {
+        let mut server = mockito::Server::new();
+        let _reader = mock_reader(&mut server, "/api/generate");
+        let batch = linked(json!({"cases":cases,"overlaps":["Check nearby thresholds"]}));
+        let _designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .match_request(|r| {
+                !r.utf8_lossy_body()
+                    .unwrap()
+                    .contains("local-only-reference")
+            })
+            .with_body(json!({"response":batch.to_string()}).to_string())
+            .create();
+        ok(
+            &dir,
+            &[
+                "discover",
+                "--model",
+                "ollama/demo",
+                "--endpoint",
+                &server.url(),
+                "--limit",
+                "10",
+            ],
+        )
+    };
+    let original = r#"{"transaction_id":"local-only-reference","hours":48}"#;
+    let first = discover(json!([case("threshold", original), case("copy", original)]));
+    assert_eq!(first["skipped"], json!(["copy"]));
+    assert_eq!(first["duplicates"][0]["origin"], "batch");
+    let pending = ok(&dir, &["review", "--list"]);
+    let id = pending[0]["id"].as_str().unwrap();
+    let mut conflict = case("contrary", original);
+    conflict["equals"] = json!("retry");
+    let second = discover(json!([
+        conflict,
+        case("threshold", "A different request"),
+        case("check", "Another request"),
+        case(
+            "reordered",
+            r#"{"hours":48, "transaction_id":"local-only-reference"}"#
+        ),
+        case("new-reference", r#"{"transaction_id":"other","hours":48}"#),
+        case("above", r#"{"transaction_id":"other","hours":49}"#)
+    ]));
+    assert_eq!(second["skipped"], json!(["contrary", "threshold", "check"]));
+    assert_eq!(second["conflicts"][0]["existing"], id);
+    assert_eq!(second["duplicates"][0]["origin"], "pending");
+    assert_eq!(second["summary"]["pending"], 1);
+    assert_eq!(second["summary"]["proposed"], 3);
+    assert_eq!(
+        second["analysis"]["model_overlap"],
+        json!(["Check nearby thresholds"])
+    );
+    let overlaps = second["possible_overlaps"].as_array().unwrap();
+    assert!(overlaps.iter().any(|o| o["reason"] == "equivalent JSON"));
+    assert!(overlaps
+        .iter()
+        .any(|o| o["reason"] == "transaction ID changed"));
+    assert!(!overlaps.iter().any(|o| o["proposed"] == "above"));
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router reads the full code",
+        ],
+    );
+    let path = dir.join(format!(".agc/fixtures/{id}.yaml"));
+    let saved = fs::read(&path).unwrap();
+    let third = discover(json!([
+        case("renamed", original),
+        case("threshold", "A new request")
+    ]));
+    assert_eq!(third["summary"]["reviewed"], 2);
+    assert_eq!(third["skipped"], json!(["renamed", "threshold"]));
+    assert_eq!(third["duplicates"][1]["origin"], "reviewed");
+    assert_eq!(ok(&dir, &["review", "--list"]).as_array().unwrap().len(), 3);
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
+fn repeat_summary_counts_reviewed_matches_once_and_filters_unknown_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Project policy","observation":"reply","conditions":"","sources":["SKILL.md:1"],"covered_by":["demo/check","demo/check","demo/missing"]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    assert_eq!(
+        result["summary"],
+        json!({"reviewed":1,"pending":0,"possible_documented_matches":1,"proposed":0,"skipped":0,"unmatched":0})
+    );
+    assert_eq!(
+        result["requirement_coverage"][0]["possible_reviewed_ids"],
+        json!(["demo/check"])
+    );
+}

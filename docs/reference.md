@@ -139,6 +139,32 @@ agc discover --resume REGISTER_ID --preview --json
 agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
 ```
 
+### Repeat discovery
+
+Run `agc discover` again to look for gaps. The summary counts reviewed scenarios,
+pending drafts, new proposals and skipped duplicates. A requirement with a
+possible reviewed match still needs a person to check what the fixture tests.
+Pending drafts do not count as reviewed coverage.
+
+AGC compares proposals locally with the selected agent’s reviewed fixtures,
+pending drafts and earlier proposals in the batch. The model receives a summary
+of eligible reviewed IDs and check counts. The comparison adds no saved
+messages or mock responses to the request.
+
+- `duplicates` identifies reused IDs and exact matches on ordered messages and
+  mock results. Use a fresh ID for a distinct scenario. For generated fixtures,
+  AGC can recover the original proposal ID from the acceptance record while the
+  saved fixture is unchanged.
+- `conflicts` reports incompatible exact replies, JSON field values, decisions
+  or tool permissions for matching inputs. Discovery keeps the existing case.
+- `possible_overlaps` flags equivalent JSON, changes limited to transaction IDs,
+  and different mock results. These similarities alone do not remove a proposal.
+  Review still checks for conflicting shared mocks before acceptance.
+- `analysis.model_overlap` records suggestions from the designer separately.
+  Similar wording alone cannot remove a boundary test.
+
+### Source coverage
+
 Discovery flags a coverage gap when no requirement cites a recognized source rule. Look for `register.uncited_rules` after `--read-only` and `uncited_rules` in designer JSON. Both list source locations, even when the reader finds no requirements or the designer proposes no tests. For example, if line 1 prohibits a tool call and the only requirement cites line 2 for a customer explanation, `uncited_rules` lists line 1 even when the explanation has a draft.
 
 This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` and `Required input fields:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
