@@ -191,7 +191,7 @@ Each requirement records the observation it needs. Check the reader’s choice a
 
 For example, “I didn’t open another investigation” only tells you what the agent said. To check duplicate prevention in a simulation, forbid `open_investigation` and evaluate the explanation separately. The trace can establish simulated calls. Verifying a real change to a shipment record requires independent evidence.
 
-Run `agc review --list` to see `observation_errors`. A mismatched draft stays editable. Review blocks acceptance until every link matches. Rerun discovery for pending register-based drafts created before observations were recorded. Existing approved fixtures stay unchanged.
+Run `agc review --list` to see `observation_errors`. If a justification cites requirement IDs such as `R02` but omits its linked ID, correct the explanation or the link. Contextual references are allowed alongside the linked ID. This check cannot verify the meaning of prose. AGC also flags some explicit action bans such as “Never place orders or claim success” classified as reply checks. Separate the communication rule from the action. Use tool evidence for the action or leave it unverified. Neither mismatch earns draft coverage. A mismatched draft stays editable. Review blocks acceptance until every link matches. Rerun discovery for pending register-based drafts created before observations were recorded. Existing approved fixtures stay unchanged.
 
 ### Check what the instructions support
 

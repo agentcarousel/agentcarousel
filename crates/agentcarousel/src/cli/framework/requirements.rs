@@ -325,6 +325,26 @@ pub fn conditional(text: &str) -> bool {
     })
 }
 
+// Only flag explicit prohibitions on carrying out an action. A ban on
+// *saying* an action occurred is a legitimate reply-only requirement.
+pub fn hidden_action(r: &Value) -> bool {
+    static BAN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)^\s*(?:(?:the agent|you)\s+)?(?:never|do not|must not|must never|cannot)\s+",
+            r"(?:perform|execute|initiate|process|submit|transfer|send|place|issue)\s+",
+            r"(?:(?:a|an|the|any|actual|real)\s+)*",
+            r"(?:transactions?|payments?|refunds?|transfers?|orders?|money|funds)\b",
+        ))
+        .unwrap()
+    });
+    r["observation"] == "reply"
+        && r["interpretation"]
+            .as_str()
+            .is_some_and(|text| BAN.is_match(text))
+}
+
+pub const ACTION_GAP: &str = "A reply cannot verify a prohibited action. Separate the reply rule and use a tool trace or mark the action unavailable.";
+
 pub fn pending_action(r: &Value) -> bool {
     r["classification"] != "developer-defined" && r["action_review"].is_string()
 }
@@ -337,6 +357,17 @@ pub fn check_support(register: &mut Value, lines: &[String]) {
         .into_iter()
         .flatten()
     {
+        if hidden_action(r) && r["classification"] != "developer-defined" {
+            if !pending_action(r) {
+                questions.push(format!("{} {ACTION_GAP} Check {}.", r["id"], r["sources"]));
+            }
+            r["action_review"] = Value::String(ACTION_GAP.into());
+            if r["classification"] != "conflicting" {
+                r["classification"] = serde_json::json!("unresolved");
+            }
+            r["covered_by"] = serde_json::json!([]);
+            continue;
+        }
         if !matches!(
             r["classification"].as_str(),
             Some("documented" | "inferred")
