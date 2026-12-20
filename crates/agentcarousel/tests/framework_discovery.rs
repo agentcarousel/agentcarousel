@@ -372,19 +372,38 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     );
     let preview = ok(path, &["discover", "--resume", id, "--preview"]);
     assert_eq!(
-        preview["request"]["body"]["format"]["properties"]["cases"]["items"]["properties"]["links"]
-            ["items"]["properties"]["requirement"]["enum"],
+        preview["request"]["body"]["format"]["properties"]["cases"]["items"]["properties"]
+            ["required"]["items"]["properties"]["requirement"]["enum"],
         json!(["R01"])
     );
     let mut case = candidate()["candidate"].clone();
-    case["links"] = json!([{"method":"required","index":0,"requirement":"R01","justification":"Check calendar calls"}]);
+    case["required"] = json!([{"expectation":"add_event","requirement":"R01","justification":"Check calendar calls"}]);
+    let mut broken = case.clone();
+    broken["required"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("requirement");
+    let mut absent = candidate()["candidate"].clone();
+    absent["links"] = json!([{"method":"required","index":1,"requirement":"R01","justification":"Check calendar calls"}]);
     let designer = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Designer/v1".into()))
-        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .with_body(
+            json!({"response":json!({"cases":[broken,case,absent]}).to_string()}).to_string(),
+        )
         .expect(2)
         .create();
-    ok(path, &["discover", "--resume", id, "--json"]);
+    let mixed = ok(path, &["discover", "--resume", id, "--json"]);
+    assert_eq!(mixed["cases"], json!(["simple"]));
+    assert_eq!(mixed["rejected"].as_array().unwrap().len(), 2);
+    assert!(mixed["rejected"][0]
+        .as_str()
+        .unwrap()
+        .contains("required[0]"));
+    assert!(mixed["rejected"][1]
+        .as_str()
+        .unwrap()
+        .contains("required[1]"));
     ok(path, &args);
     reader.assert();
     designer.assert();
@@ -579,9 +598,9 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
         .unwrap()
         .0;
     let sample: Value = serde_json::from_str(example).unwrap();
-    let check = &sample["cases"][0]["links"][0];
-    assert_eq!(check["method"], "behavior");
-    assert_eq!(check["index"], 0);
+    let check = &sample["cases"][0]["behavior"][0];
+    assert!(check["expectation"].is_string());
+    assert_eq!(check["requirement"], "R01");
     let second = design["sha256"].as_str().unwrap();
     assert_ne!(first, second);
     refuse(&["discover", "--resume", id, "--json"], "--approve-sha256");

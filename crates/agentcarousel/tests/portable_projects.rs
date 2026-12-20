@@ -934,7 +934,12 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     explain["behavior"] = json!(["Explain the deadline", "Do not promise approval"]);
     let mut route = proposal("route");
     route["decision"] = json!({"value":"TRACE","allowed":["TRACE","WAIT"]});
-    let batch = linked(json!({"cases":[explain,route]}));
+    let check = |expectation: Value| json!({"expectation":expectation,"requirement":"R01","justification":"Observe the routing result"});
+    for item in explain["behavior"].as_array_mut().unwrap() {
+        *item = check(item.take());
+    }
+    route["decision"] = check(route["decision"].take());
+    let batch = json!({"cases":[explain,route]});
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")

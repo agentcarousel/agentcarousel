@@ -551,12 +551,16 @@ impl Draft {
             return Err("Missing observable check".into());
         }
         for l in &c.links {
-            if !checks.remove(&(l.method.as_str(), l.index)) || l.justification.trim().is_empty() {
-                return Err("Duplicate or invalid check mapping".into());
+            let key = format!("{}[{}]", safe(&l.method), l.index);
+            if !checks.remove(&(l.method.as_str(), l.index)) {
+                return Err(format!("Duplicate or absent check {key}"));
+            }
+            if l.justification.trim().is_empty() {
+                return Err(format!("Missing justification for {key}"));
             }
             self.linked()
                 .find(|r| r["id"] == l.requirement)
-                .ok_or("Unknown requirement reference")?;
+                .ok_or_else(|| format!("Unknown requirement reference for {key}"))?;
         }
         if !checks.is_empty() {
             return Err(format!("Missing check mappings {checks:?}"));
