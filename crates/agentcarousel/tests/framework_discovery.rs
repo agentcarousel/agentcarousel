@@ -524,6 +524,8 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
         "ollama/test",
         "--endpoint",
         &url,
+        "--limit",
+        "1",
         "--json",
     ];
     let preview = ok(path, &[&args[..], &["--preview"]].concat());
@@ -537,6 +539,23 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
         format!("agc discover --resume {id} --preview")
     );
     let design = ok(path, &["discover", "--resume", id, "--preview"]);
+    let body = &design["request"]["body"];
+    let prompt: Value = serde_json::from_str(body["prompt"].as_str().unwrap()).unwrap();
+    assert_eq!(prompt["limit"], 1);
+    let system = body["system"].as_str().unwrap();
+    assert!(system.contains("Return zero or one case."));
+    assert!(!system.contains("paired"));
+    let example = system
+        .split_once("Return JSON ")
+        .unwrap()
+        .1
+        .split_once(" only.")
+        .unwrap()
+        .0;
+    let sample: Value = serde_json::from_str(example).unwrap();
+    let check = &sample["cases"][0]["links"][0];
+    assert_eq!(check["method"], "behavior");
+    assert_eq!(check["index"], 0);
     let second = design["sha256"].as_str().unwrap();
     assert_ne!(first, second);
     refuse(&["discover", "--resume", id, "--json"], "--approve-sha256");
