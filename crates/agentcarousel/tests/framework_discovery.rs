@@ -397,7 +397,7 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         .with_body(
             json!({"response":json!({"cases":[broken,case,absent]}).to_string()}).to_string(),
         )
-        .expect(2)
+        .expect(1)
         .create();
     let mixed = ok(path, &["discover", "--resume", id, "--json"]);
     assert_eq!(mixed["cases"], json!(["simple"]));
@@ -410,9 +410,22 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         .as_str()
         .unwrap()
         .contains("required[1]"));
-    ok(path, &args);
-    reader.assert();
     designer.assert();
+    drop(designer);
+    // Keep two distinct registers for the confirmation checks below. The
+    // repeated proposal must not create a second copy in the new register.
+    let mut later = case.clone();
+    later["id"] = json!("later");
+    later["messages"][0]["content"] = json!("Schedule a follow-up for Friday at noon.");
+    let _again = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case,later]}).to_string()}).to_string())
+        .create();
+    let repeat = ok(path, &args);
+    assert_eq!(repeat["skipped"], json!(["simple"]));
+    assert_eq!(repeat["cases"], json!(["later"]));
+    reader.assert();
     let pending = ok(path, &["review", "--list"]);
     let first = pending[0]["id"].as_str().unwrap();
     let second = pending[1]["id"].as_str().unwrap();
