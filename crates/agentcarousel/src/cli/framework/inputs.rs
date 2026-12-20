@@ -182,7 +182,12 @@ fn declaration<'a>(schema: &'a Value, path: &str) -> Option<&'a Value> {
     Some(node)
 }
 
+// Keep the field row short. Show the explanation once in the assumptions list.
 pub(super) fn field_note(analysis: &Value, path: &str, kind: &str) -> (bool, String) {
+    describe_field(analysis, path, kind, "inferred field")
+}
+
+fn describe_field(analysis: &Value, path: &str, kind: &str, inferred: &str) -> (bool, String) {
     if let Some(schemas) = analysis["rules"]["schemas"].as_object() {
         for (loc, schema) in schemas {
             if let Some(field) = declaration(schema, path) {
@@ -202,12 +207,16 @@ pub(super) fn field_note(analysis: &Value, path: &str, kind: &str) -> (bool, Str
         &analysis["input_fields"][&path[1..]]
     };
     match hints.as_array() {
-        None => (
-            true,
-            "inferred field, no matching declaration or example".into(),
-        ),
+        None => (true, inferred.into()),
         Some(types) if types.iter().any(|t| t == kind) => (false, "matches example type".into()),
-        Some(_) => (true, format!("different from example type {hints}")),
+        Some(types) => {
+            let expected = types
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" or ");
+            (true, format!("different from example type {expected}"))
+        }
     }
 }
 
@@ -217,7 +226,12 @@ pub(super) fn assumptions(analysis: &Value, input: &Value) -> Vec<String> {
     fields(input, "", &mut paths);
     for (path, value) in paths {
         let kind = super::discover::json_type(value);
-        let (uncertain, note) = field_note(analysis, &path, kind);
+        let (uncertain, note) = describe_field(
+            analysis,
+            &path,
+            kind,
+            "inferred field, no matching declaration or example",
+        );
         if uncertain {
             notes.push(format!("{path} ({kind}) {note}"));
         }
