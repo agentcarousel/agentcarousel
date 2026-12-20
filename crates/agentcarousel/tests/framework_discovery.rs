@@ -371,13 +371,19 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         format!("agc discover --resume {id} --preview")
     );
     let preview = ok(path, &["discover", "--resume", id, "--preview"]);
-    assert_eq!(
-        preview["request"]["body"]["format"]["properties"]["cases"]["items"]["properties"]
-            ["required"]["items"]["properties"]["requirement"]["enum"],
-        json!(["R01"])
-    );
+    let schema = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
+    let validator = jsonschema::validator_for(schema).unwrap();
     let mut case = candidate()["candidate"].clone();
     case["required"] = json!([{"expectation":"add_event","requirement":"R01","justification":"Check calendar calls"}]);
+    let mut sample = case.clone();
+    sample["source"] = json!("policy.md:1");
+    assert!(validator.is_valid(&sample));
+    sample["required"][0]["requirement"] = json!("R99");
+    assert!(!validator.is_valid(&sample));
+    sample["required"] = json!([]);
+    assert!(!validator.is_valid(&sample));
+    sample.as_object_mut().unwrap().remove("required");
+    assert!(!validator.is_valid(&sample));
     let mut broken = case.clone();
     broken["required"][0]
         .as_object_mut()
