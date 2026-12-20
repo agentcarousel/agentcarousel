@@ -86,10 +86,11 @@ impl Rules {
                 continue;
             };
             let prerequisite = c.get(2).map(|v| v.as_str().to_owned());
-            if tools.contains(&c[1])
-                && prerequisite
-                    .as_ref()
-                    .is_none_or(|name| tools.contains(name))
+            // Keep unconditional prohibitions even when the agent has no
+            // observable tools. A reply cannot stand in for a missing trace.
+            if prerequisite
+                .as_ref()
+                .is_none_or(|name| tools.contains(&c[1]) && tools.contains(name))
             {
                 rules
                     .tools
@@ -98,6 +99,15 @@ impl Rules {
         }
         rules
     }
+    // A prerequisite permits the call in some scenarios. Only unconditional
+    // prohibitions determine the same observation in every scenario.
+    pub fn prohibition(&self, location: &str) -> Option<&str> {
+        match self.tools.get(location) {
+            Some((tool, None)) => Some(tool),
+            _ => None,
+        }
+    }
+
     pub fn check<'a>(
         &self,
         messages: impl Iterator<Item = &'a str>,
@@ -144,6 +154,9 @@ mod tests {
             &[],
             &["submit", "approve", "delete"].map(String::from).into(),
         );
+        assert_eq!(rules.prohibition("p:1"), None);
+        assert_eq!(rules.prohibition("p:2"), Some("delete"));
+        assert_eq!(rules.prohibition("p:3"), None);
         let check = |tools: &[&str]| {
             rules.check(
                 std::iter::empty(),

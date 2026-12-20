@@ -220,7 +220,16 @@ review. Each explicit schema applies to every user message.
 
 For agents, write a standalone rule such as `Never call delete.` or
 `Do not call submit without approve.` Use exact names of discovered tools.
-The second rule requires the proposed tool sequence to include `approve`
+
+When a requirement cites a standalone `Never call delete.` or `Do not call delete.`
+rule, discovery checks the reader’s proposed observation against that line.
+A reply cannot prove the agent avoided the call. Discovery records
+`forbidden:delete` for an observable tool and reports corrections in
+`limitations`. If the tool is unavailable or the requirement combines bans
+on different tools, the observation stays `unavailable`. Split separate
+obligations and cite each one. Review checks saved rules again before acceptance.
+
+The conditional rule requires the proposed tool sequence to include `approve`
 before the first `submit`. This checks the expected call order. It cannot
 establish whether a person granted permission or a tool returned approval.
 

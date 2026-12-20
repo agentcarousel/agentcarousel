@@ -676,7 +676,7 @@ fn discover(
         if !reading {
             break result;
         }
-        let mut reg = reader::validate(&result, &evidence, &coverage)?;
+        let mut reg = reader::validate(&result, &evidence, &coverage, &rules)?;
         let id = ulid::Ulid::new().to_string();
         let path = reader::path(&id)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;

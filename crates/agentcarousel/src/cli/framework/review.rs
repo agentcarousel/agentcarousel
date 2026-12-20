@@ -390,6 +390,23 @@ impl Draft {
         );
         if let Some(reg) = self.register() {
             let c = &self.candidate;
+            // Recheck saved rules even for drafts created before the reader
+            // reconciled its observations with explicit prohibitions.
+            for r in self.linked() {
+                for loc in r["sources"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if let Some(tool) = rules.prohibition(loc) {
+                        let expected = format!("forbidden:{tool}");
+                        if r["observation"] != "unavailable" && r["observation"] != expected {
+                            conflicts.push(format!("{loc} requires {expected} for {}. Run agc discover again with separate requirements.",r["id"]));
+                        }
+                    }
+                }
+            }
             for link in &c.links {
                 let reason = link.justification.trim();
                 let citation = reason.rsplit_once(':').is_some_and(|(file, line)| {

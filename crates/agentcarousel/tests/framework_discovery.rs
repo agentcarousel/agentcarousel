@@ -565,3 +565,88 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
     reader.assert();
     designer.assert();
 }
+
+#[test]
+fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
+    let project = project();
+    let path = project.path();
+    fs::write(
+        path.join("policy.md"),
+        "Never call open_investigation.\nExplain next steps.\nTool: open_investigation",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Help customers","information":[],"restrictions":[],"output":[],
+        "requirements":[
+            {"id":"R01","classification":"documented","interpretation":"No new investigation","observation":"reply","conditions":"always","sources":["policy.md:1"],"covered_by":[]},
+            {"id":"R02","classification":"documented","interpretation":"Explain options","observation":"reply","conditions":"always","sources":["policy.md:2"],"covered_by":[]}
+        ],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let case = json!({"id":"parcel","description":"Delayed","basis":"documented","source":"policy.md:1","severity":"high","why":"Existing case",
+        "messages":[{"role":"user","content":"My parcel is late. What now?"}],
+        "behavior":["No case opened","Explain delivery options"],
+        "links":[{"method":"behavior","index":0,"requirement":"R01","justification":"Read assurance"},
+                 {"method":"behavior","index":1,"requirement":"R02","justification":"Read options"}]});
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--json",
+        ],
+    );
+    let pending = ok(path, &["review", "--list"]);
+    let id = pending[0]["id"].as_str().unwrap();
+    let accept = ["review", "--accept", id];
+    assert!(
+        !run(path, &accept).status.success(),
+        "reply alone passed a tool prohibition"
+    );
+    assert_eq!(result["uncovered"], json!(["R01"]));
+    let reg = &result["analysis"]["register"];
+    assert_eq!(
+        reg["requirements"][0]["observation"],
+        "forbidden:open_investigation"
+    );
+    assert_eq!(reg["requirements"][1]["observation"], "reply");
+    assert!(reg["limitations"].to_string().contains("policy.md:1"));
+
+    let file = path
+        .join(".agc/drafts")
+        .join(result["discovery"].as_str().unwrap())
+        .join(format!("{id}.draft"));
+    let mut draft = pending[0]["draft"].clone();
+    // Older pending drafts can still carry the original reader mistake.
+    draft["analysis"]["register"]["requirements"][0]["observation"] = json!("reply");
+    fs::write(&file, draft.to_string()).unwrap();
+    let refused = run(path, &["review", "--accept", id, "--negative-input"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("policy.md:1"),
+        "{refused:?}"
+    );
+
+    draft["analysis"]["register"] = reg.clone();
+    let c = &mut draft["candidate"];
+    c["behavior"] = json!(["Explain delivery options"]);
+    c["forbidden"] = json!(["open_investigation"]);
+    c["links"][0] =
+        json!({"method":"forbidden","index":0,"requirement":"R01","justification":"Observe calls"});
+    c["links"][1]["index"] = json!(0);
+    fs::write(&file, draft.to_string()).unwrap();
+    ok(path, &accept);
+}
