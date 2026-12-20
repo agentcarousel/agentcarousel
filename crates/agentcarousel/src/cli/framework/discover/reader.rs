@@ -201,6 +201,25 @@ pub(super) fn load(id: &str) -> Result<Value, String> {
     }
     Ok(v)
 }
+pub(super) fn show_gaps(reg: &Value) {
+    use super::super::super::view::{safe, wrap};
+    let width = console::Term::stderr().size().1 as usize;
+    for loc in reg["uncited_rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        eprintln!(
+            "{}",
+            wrap(
+                &format!("Coverage gap · No requirement cites {}", safe(loc)),
+                width
+            )
+        );
+    }
+}
+
 pub(super) fn show(reg: &Value) {
     use super::super::super::view::{heading, safe, wrap};
     heading("Understanding your agent");
@@ -213,6 +232,7 @@ pub(super) fn show(reg: &Value) {
         reg["lines"],
         reg["reviewed"]
     ));
+    show_gaps(reg);
     line(reg["purpose"].as_str().unwrap_or_default());
     for r in reg["requirements"].as_array().into_iter().flatten() {
         line(&format!(

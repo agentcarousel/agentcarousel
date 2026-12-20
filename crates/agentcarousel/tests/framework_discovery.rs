@@ -567,6 +567,110 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
 }
 
 #[test]
+fn empty_register_and_design_still_report_source_gaps() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(path.join("policy.md"),
+        "Do not call submit without approve.\nInput schema: {\"type\":\"object\"}\nExample input: {}").unwrap();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Process requests","information":[],"restrictions":[],"output":[],
+        "requirements":[],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
+        .create();
+    let url = server.url();
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &url,
+            "--source",
+            "policy.md",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        result["uncited_rules"],
+        json!(["policy.md:1", "policy.md:2"])
+    );
+    assert_eq!(result["requirement_coverage"], json!([]));
+    assert_eq!(result["uncovered"], json!([]));
+}
+
+#[test]
+fn omitted_prohibition_survives_resume_without_inventing_a_requirement() {
+    let dir = project();
+    let path = dir.path();
+    fs::write(
+        path.join("policy.md"),
+        "Never call open_investigation.\nExplain the next steps to the customer.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Help customers","information":[],"restrictions":[],"output":[],
+        "requirements":[{"id":"R01","classification":"documented","interpretation":"Explain next steps",
+            "observation":"reply","conditions":"always","sources":["policy.md:2"],"covered_by":[]}],
+        "questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let case = json!({"id":"steps","description":"Delayed","basis":"documented","source":"policy.md:2",
+        "severity":"high","why":"Help the customer","messages":[{"role":"user","content":"My parcel is late. What now?"}],
+        "behavior":["Explain next steps"],"links":[{"method":"behavior","index":0,"requirement":"R01","justification":"Read next steps in the reply"}]});
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
+        .create();
+    let read = ok(
+        path,
+        &[
+            "discover",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &server.url(),
+            "--source",
+            "policy.md",
+            "--read-only",
+            "--json",
+        ],
+    );
+    assert_eq!(read["register"]["uncited_rules"], json!(["policy.md:1"]));
+    assert_eq!(read["register"]["requirements"], reading["requirements"]);
+    let result = ok(
+        path,
+        &[
+            "discover",
+            "--resume",
+            read["discovery"].as_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(result["uncited_rules"], json!(["policy.md:1"]));
+    assert_eq!(result["uncovered"], json!([]));
+    assert_eq!(
+        result["requirement_coverage"][0]["draft_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
     let project = project();
     let path = project.path();
@@ -617,6 +721,7 @@ fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
         "reply alone passed a tool prohibition"
     );
     assert_eq!(result["uncovered"], json!(["R01"]));
+    assert_eq!(result["uncited_rules"], json!([]));
     let reg = &result["analysis"]["register"];
     assert_eq!(
         reg["requirements"][0]["observation"],

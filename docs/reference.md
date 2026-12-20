@@ -139,6 +139,10 @@ agc discover --resume REGISTER_ID --preview --json
 agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
 ```
 
+Discovery flags a coverage gap when no requirement cites a recognized source rule. Look for `register.uncited_rules` after `--read-only` and `uncited_rules` in designer JSON. Both list source locations, even when the reader finds no requirements or the designer proposes no tests. For example, if line 1 prohibits a tool call and the only requirement cites line 2 for a customer explanation, `uncited_rules` lists line 1 even when the explanation has a draft.
+
+This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
+
 The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. Only links with a matching observation count toward `draft_ids`. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. The separate `coverage` field counts proposed scenarios by tag.
 
 Each requirement records the observation it needs. Check the reader’s choice against the instructions. A model can mistake an action for a communication requirement.

@@ -473,6 +473,13 @@ fn discover(
                 .into(),
         );
     }
+    if let Some(reg) = &mut register {
+        // Older saved readings predate source coverage.
+        reg["uncited_rules"] = json!(rules.uncited(reg));
+        if !json_mode && !quiet {
+            reader::show_gaps(reg);
+        }
+    }
     *saved = args.resume.clone();
     let output = loop {
         let reading = register.is_none();
@@ -681,6 +688,7 @@ fn discover(
         let path = reader::path(&id)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         reg.as_object_mut().unwrap().extend(json!({"version":1,"id":id,"binding":binding,"selection":selection,"agent":agent,"model":model,"sources":evidence.sources,"lines":evidence.excerpts.len(),"reviewed":existing.len(),"rules":rules,"input_paths":input_paths,"conflicting_sources":refs,"tools":evidence.tools}).as_object().unwrap().clone());
+        reg["uncited_rules"] = json!(rules.uncited(&reg));
         reg["checksum"] = json!(reader::hash(reg.to_string()));
         super::review::persist(&path, &reg, false)?;
         reg.as_object_mut().unwrap().remove("checksum");
@@ -916,7 +924,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }

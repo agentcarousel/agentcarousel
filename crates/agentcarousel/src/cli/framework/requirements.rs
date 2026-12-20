@@ -103,6 +103,23 @@ impl Rules {
         }
         rules
     }
+    pub fn uncited(&self, register: &Value) -> BTreeSet<&str> {
+        let cited: BTreeSet<_> = register["requirements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|r| r["sources"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        self.schemas
+            .keys()
+            .chain(self.tools.keys())
+            .chain(&self.unavailable_conditions)
+            .map(String::as_str)
+            .filter(|loc| !cited.contains(loc))
+            .collect()
+    }
+
     // A prerequisite permits the call in some scenarios. Only unconditional
     // prohibitions determine the same observation in every scenario.
     pub fn prohibition(&self, location: &str) -> Option<&str> {

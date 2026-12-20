@@ -98,6 +98,10 @@ def reading(project):
         source.write_bytes(original + b"\nUpdated policy")
         code, result = terminal(project, resume + ["--preview"])
         assert code and "Stale register" in result, result
+        source.write_bytes(b"Never call open_investigation.\nExplain next steps.")
+        args[-1] = f"http://127.0.0.1:{server.server_port}"
+        code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
+        assert code == 0 and "Coverage gap" in screen and "prompt.md:1" in screen, screen
         source.write_bytes(original)
         server.shutdown()
 
