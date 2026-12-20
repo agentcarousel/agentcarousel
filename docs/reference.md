@@ -282,6 +282,14 @@ Omit the type to require only the key. Use the full schema form for arrays,
 optional fields or keys that contain dots. If any part of the short declaration
 is unsupported, discovery skips the whole line.
 
+When a source line starts with “Read one JSON record.” or “Read a single
+JSON object.”, discovery checks each user message for one complete object.
+If plain text precedes a single unambiguous object, review can still show
+and rename its fields. A rename keeps the prefix and saves the original
+draft. Edit the message to remove the prefix before acceptance, or use
+`--negative-input` with one `--accept ID` to test invalid input deliberately.
+Run discovery again for older drafts that lack the rule.
+
 Check `input_assumptions` in discovery JSON or `agc review --list`. Examples
 provide hints about names and types. Without an explicit schema, phrases such
 as “If sealed or returned is true” can suggest two separate fields. Check

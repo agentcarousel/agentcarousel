@@ -58,6 +58,8 @@ impl Schema {
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Rules {
     schemas: BTreeMap<String, Schema>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    single_record: BTreeSet<String>,
     tools: BTreeMap<String, (String, Option<String>)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     unavailable_conditions: BTreeSet<String>,
@@ -110,6 +112,9 @@ impl Rules {
                 }
             }
         }
+        let record =
+            Regex::new(r"(?i)^read (?:one|a single) json (?:record|object)(?:\.(?:\s|$)|$)")
+                .unwrap();
         let rule =
             Regex::new(r"^(?i:never call|do not call) `?(\w+)`?(?: (?i:without) `?(\w+)`?)?\.?$")
                 .unwrap();
@@ -117,6 +122,9 @@ impl Rules {
             let Some((loc, text)) = line.split_once(' ') else {
                 continue;
             };
+            if record.is_match(text.trim()) {
+                rules.single_record.insert(loc.into());
+            }
             if let Some(schema) = required_fields(text) {
                 rules.schemas.insert(loc.into(), schema);
             }
@@ -149,6 +157,7 @@ impl Rules {
             .collect();
         self.schemas
             .keys()
+            .chain(&self.single_record)
             .chain(self.tools.keys())
             .chain(&self.unavailable_conditions)
             .map(String::as_str)
@@ -204,9 +213,17 @@ impl Rules {
                 }
             }
         }
-        if !self.schemas.is_empty() {
+        if !self.schemas.is_empty() || !self.single_record.is_empty() {
             for (i, text) in messages.enumerate() {
                 let input = serde_json::from_str::<Value>(text);
+                if !matches!(&input, Ok(Value::Object(_))) {
+                    for loc in &self.single_record {
+                        errors.push(format!(
+                            "{loc} input {} expected one JSON object without surrounding text",
+                            i + 1
+                        ));
+                    }
+                }
                 for (loc, schema) in &self.schemas {
                     let path = format!("{loc} input {}", i + 1);
                     match &input {
