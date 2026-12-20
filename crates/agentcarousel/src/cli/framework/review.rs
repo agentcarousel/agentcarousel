@@ -676,6 +676,23 @@ impl Draft {
                 .map(|m| m.content.as_str()),
             &self.candidate.required,
         );
+        if let (Some((loc, allowed)), Some(reply)) = (&rules.bare_labels, &self.candidate.equals) {
+            // A reviewer may explicitly resolve a shared format while retaining
+            // one identifiable source decision. Never exempt arbitrary prose.
+            let custom = self.resolution.as_ref().is_some_and(|r| {
+                r["choice"] == "custom"
+                    && r["template"].as_str().is_some_and(|template| {
+                        Decision::recognize(allowed, reply)
+                            .is_ok_and(|label| template.replace("{label}", label) == *reply)
+                    })
+            });
+            if !allowed.contains(reply) && !custom {
+                conflicts.push(format!(
+                    "{loc} requires one exact label from [{}]. Edit equals to match the required reply.",
+                    allowed.join(", ")
+                ));
+            }
+        }
         if let Some(reg) = self.register() {
             let c = &self.candidate;
             // Recheck saved rules even for drafts created before the reader

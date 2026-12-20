@@ -318,6 +318,14 @@ run discovery again. The rule alone cannot decide which scenario applies.
 Checking call order cannot establish whether a person granted permission
 or a tool returned approval.
 
+For a rule such as `Return only TRACE or REVIEW.`, discovery flags an
+`equals` value outside that exact set. A sentence describing the right
+decision still conflicts. Edit the exact reply before accepting it.
+Confirming an inference, explaining a literal check or marking a negative
+input cannot clear this conflict. A list of allowed decisions alone does
+not specify the whole reply. Resolve conflicting formats in review.
+Run discovery again for drafts created before this check was added.
+
 Inspect `rule_conflicts` in discovery or review JSON for the source location.
 Edit the draft and review it again. To test rejection of malformed input,
 confirm the exception during review or use `agc review --accept ID --negative-input`.
