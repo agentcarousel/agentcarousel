@@ -1,19 +1,22 @@
 # AgentCarousel
 
-AgentCarousel helps you find realistic tests for an AI skill or agent, run each test several times and see whether a change made its behavior worse. Each run produces evidence you can verify offline.
+**Can I trust my AI agent to do what it’s supposed to do, every time?**
 
-```sh
-agc init       # Set up this project
-agc discover   # Ask a model to suggest scenarios
-agc review     # Decide which expectations to keep
-agc carousel   # Repeat the tests, compare results and verify the evidence
-```
+AgentCarousel (`agc`) reads your agent or skill instructions and proposes tests. You review the scenarios, edit the expected outcomes and approve the tests. Then `agc` runs each test repeatedly to measure how often your agent gets it right.
 
-Change a prompt, model or tool and run **`agc carousel`** again. Keep the reviewed tests fixed so the comparison answers the same questions.
+<p align="center">
+  <img src="docs/assets/agc-carousel.svg" width="610" alt="Set up with agc init, propose tests with agc discover, approve them with agc review, then run and compare results with agc carousel.">
+</p>
+
+## How do you test an agent that gives different answers?
+
+AgentCarousel brings deterministic testing to nondeterministic AI systems by keeping the test inputs and checks fixed while the agent’s behavior can vary. Suppose your application requires exactly `TRACE`. If the agent returns `TRACE` four times and `TRACE!!!` once, you see four passes and one failure. A single run could easily miss that failure.
+
+Change a prompt, model or tool and run **`agc carousel`** again. Compare the results against your baseline and verify the evidence offline. Even five passes out of five can’t guarantee the next answer.
 
 ## A correct decision can still break your application
 
-Your application expects `TRACE`. A new instruction makes the model return `TRACE!!!`. The routing decision is correct, but a parser that requires an exact match rejects the reply.
+In the parcel example, `TRACE` tells the application to open a shipment trace. Adding exclamation marks preserves the meaning for a human reader, but the application’s parser rejects the reply.
 
 [Try the five parcel cases offline or with a live model](examples/conflicting-instructions/README.md). In the two-rotation replay below, 8 of 10 decisions are correct and only 2 replies match exactly. The second recording shows how to inspect the failures and verify the evidence.
 
@@ -97,7 +100,16 @@ Choose Ollama and an installed model. For a server on another machine, enter its
 
 ### Test a skill
 
-From the directory containing `SKILL.md`, run the four commands above. For a single prompt, start with `agc init prompt.md`. Review what the model will see with `agc discover --preview`. Start small with `agc discover --limit 2`.
+Run these four commands from the directory containing `SKILL.md`.
+
+```sh
+agc init       # Set up this project
+agc discover   # Ask a model to suggest scenarios
+agc review     # Decide which expectations to keep
+agc carousel   # Repeat the tests, compare results and verify the evidence
+```
+
+For a single prompt, start with `agc init prompt.md`. Review what the model will see with `agc discover --preview`. Start small with `agc discover --limit 2`.
 
 For example, a parcel support skill should wait at 47 hours overdue and open a trace at 48. Check both cases in review. Accept an expectation only when it matches the policy. You can also [write tests yourself](docs/fixture-format.md) in `.agc/fixtures/`.
 
