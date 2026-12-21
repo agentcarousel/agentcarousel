@@ -1,14 +1,9 @@
 //! Shared terminal presentation for discovery, previews and interactive setup.
-use console::style;
+use super::super::view::prompt as style;
 use std::path::Path;
 
 pub(super) fn heading(title: &str) -> String {
-    format!(
-        "{}  {}  {}",
-        style("AgentCarousel").bold().cyan(),
-        style("›").dim(),
-        style(title).bold()
-    )
+    super::super::view::title(title)
 }
 
 pub(super) fn section(title: &str) {

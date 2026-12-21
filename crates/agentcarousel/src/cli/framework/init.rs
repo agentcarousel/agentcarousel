@@ -1,5 +1,5 @@
+use super::super::view::prompt as style;
 use super::*;
-use console::style;
 use init_view::{field, heading, section};
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
@@ -268,9 +268,10 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
                 let base = root.canonicalize().map_err(|e| e.to_string())?;
                 let name = scan::Skill::read(path, &source, &base).name;
                 format!(
-                    "{} Skill detected\n  Name            {name}\n  Instructions    {}",
+                    "{} Skill detected\n  Name            {}\n  Instructions    {}",
                     style("✓").green(),
-                    command_path(path)?
+                    style(name).bold().magenta(),
+                    style(command_path(path)?).dim()
                 )
             },
             "agc discover",
@@ -334,8 +335,10 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
         };
         (
             format!(
-                "Agent  ·  {name}\n  Framework       {}\n  Entry           {entry}",
-                f.display
+                "Agent  ·  {}\n  Framework       {}\n  Entry           {}",
+                style(&name).bold().magenta(),
+                f.display,
+                style(&entry).dim()
             ),
             next,
             serde_json::json!({
@@ -488,14 +491,14 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
         eprintln!(
             "\n{}  ·  {}",
             style(status).green().bold(),
-            style(".agc/project.toml").bold()
+            style(".agc/project.toml").dim()
         );
         section("Next steps");
         if root != Path::new(".") {
             eprintln!("  cd -- {}", command_path(root)?);
         }
         let Some(id) = framework else {
-            eprintln!("  {next}");
+            eprintln!("  {}", style(next).cyan());
             return Ok(());
         };
         if args.starter {

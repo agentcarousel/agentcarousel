@@ -628,17 +628,18 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                     println!("{}",wrap("Some criteria remain undecided. Compare the replies with the reviewed rubric before relying on this run.",width));
                 }
                 let summary = &v["summary"];
+                use super::view::tally;
                 let counts = format!(
-                    "{} {} · {} passed · {} failed · {} inconsistent",
+                    "{} {} · {} · {} · {}",
                     summary["total"],
                     if summary["total"] == 1 {
                         "case"
                     } else {
                         "cases"
                     },
-                    summary["passed"],
-                    summary["failed"],
-                    summary["flaky"].as_u64().unwrap_or(0)
+                    tally(&summary["passed"], "passed"),
+                    tally(&summary["failed"], "failed"),
+                    tally(summary["flaky"].as_u64().unwrap_or(0), "inconsistent")
                 );
                 if console::measure_text_width(&counts) > width {
                     println!("{}", counts.replace(" · ", "\n"));

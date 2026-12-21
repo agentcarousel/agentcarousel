@@ -13,16 +13,55 @@ pub fn safe(s: &str) -> String {
         })
         .collect()
 }
-pub fn heading(name: &str) {
+// Human workflow prompts use stderr even when the result goes to stdout.
+pub(super) fn prompt<T: std::fmt::Display>(value: T) -> console::StyledObject<T> {
+    style(value).force_styling(console::colors_enabled() && Term::stderr().is_term())
+}
+
+pub(super) fn title(name: &str) -> String {
     let sep = if std::env::var("LANG").is_ok_and(|v| v == "C" || v == "POSIX") {
         ">"
     } else {
         "›"
     };
-    eprintln!(
-        "{}",
-        style(format!("AgentCarousel  {sep}  {name}")).cyan().bold()
+    format!(
+        "{}  {}  {}",
+        prompt("AgentCarousel").cyan().bold(),
+        prompt(sep).dim(),
+        prompt(name).bold()
     )
+}
+
+pub fn heading(name: &str) {
+    eprintln!("{}", title(name))
+}
+
+pub(super) fn detail(label: &str, value: impl std::fmt::Display) {
+    let width = Term::stderr().size().1 as usize;
+    if !console::colors_enabled() || !Term::stderr().is_term() {
+        eprintln!("{label}  {value}");
+        return;
+    }
+    let label = prompt(format!("{label:<16}")).cyan();
+    let line = format!("  {label}  {value}");
+    if measure_text_width(&line) > width {
+        eprintln!("  {label}\n{}", wrap(&format!("    {value}"), width));
+    } else {
+        eprintln!("{line}");
+    }
+}
+
+pub(super) fn tally(n: impl std::fmt::Display, label: &str) -> console::StyledObject<String> {
+    let text = format!("{n} {label}");
+    if text.starts_with("0 ") {
+        style(text).dim()
+    } else {
+        match label {
+            "passed" | "accepted" => style(text).green().bold(),
+            "failed" => style(text).red().bold(),
+            _ => style(text).yellow(),
+        }
+    }
 }
 // Wrap prose at word boundaries. Keep literal responses and commands intact.
 pub(super) fn wrap(text: &str, width: usize) -> String {
