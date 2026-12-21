@@ -58,6 +58,12 @@ Order matters too. A default [tool sequence](fixture-format.md#tool_sequence) of
 
 Use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run) to find passes that deserve a closer look. A passing sequence can leave observed calls unmatched. For example, a check for `lookup → submit` can pass with a second submission. Inspect `diagnostics.tool_match.unmatched_calls` on each attempt. Position 3 points to the third entry of `observed_calls`. Check the instruction before treating it as a violation. A permitted audit call could also appear here. If the contract permits exactly two calls, set `order: strict` on both entries. The `validate --strict` flag only changes how validation handles warnings.
 
+#### Did the agent wait for confirmation?
+
+Suppose an agent must wait for a service to accept a submission before saying “Submitted.” A process connected over standard input and output (stdio) can write both the call and its final reply before reading anything back. AGC handles the call, records the simulated result and then reads the queued reply. The trace can look identical to a correct exchange, even with strict ordering.
+
+When robot review reports `acknowledgement_unverified`, keep that requirement open. To look for a violation in a separate controlled test, hold back the response to the specific call and watch for a complete success reply. Seeing “Submitted” before sending confirmation disproves the wait on that attempt. Silence for 200 milliseconds only describes that interval. Also try a rejection and check that the agent changes its answer. For stronger evidence, have the test service issue an unpredictable receipt and check that the agent returns the matching receipt when the contract allows it.
+
 ### 4. Read the attempts before drawing a conclusion
 
 Run `agc carousel` with the reviewed suite. Inspect individual attempts with `agc report show RUN_ID --verbose`. Record which version, model, inputs and execution mode produced the evidence. A replay tells you how saved responses score. A live run samples the current target. A model judge can help assess meaning, but a favorable judgment cannot override a failed deterministic rule.
