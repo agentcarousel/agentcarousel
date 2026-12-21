@@ -22,6 +22,10 @@ fn main() {
     let tests: &[(&str, fn())] = &[
         ("attempt_history", attempt_history),
         (
+            "stdio_acknowledgement_needs_independent_evidence",
+            stdio_acknowledgement_needs_independent_evidence,
+        ),
+        (
             "robot_review_includes_passes_and_preserves_attempt_scope",
             robot_review_includes_passes_and_preserves_attempt_scope,
         ),
@@ -132,7 +136,7 @@ fn stub_agent(scenario: &str) {
         scenario
     };
     match scenario {
-        "lookup" => {
+        "lookup" | "early" => {
             emit(
                 &mut out,
                 json!({"type": "hello", "protocol": "agc-agent/1",
@@ -143,6 +147,15 @@ fn stub_agent(scenario: &str) {
                 &mut out,
                 json!({"type": "tool_call", "id": "c1", "name": "lookup_patient", "args": {"id": "p1"}}),
             );
+            if scenario == "early" {
+                emit(
+                    &mut out,
+                    json!({"type":"final","output":format!("Patient Ada ({case_id})")}),
+                );
+                // Keep stdin open, but only read the result after announcing success.
+                assert_eq!(next()["id"], "c1");
+                return;
+            }
             let reply = next();
             assert_eq!(reply["type"], "tool_result");
             assert_eq!(reply["id"], "c1");
@@ -1214,11 +1227,6 @@ fn robot_review_includes_passes_and_preserves_attempt_scope() {
         first.replace("order: strict", "order: subsequence"),
     )
     .unwrap();
-    let clean = ws.eval("lookup", &["--filter", id]);
-    assert_eq!(
-        query(&[clean["id"].as_str().unwrap(), "--review"], 0)["cases"],
-        json!([])
-    );
     let run = ws.eval("variable", &["--filter", id, "--runs", "3"]);
     let run_id = run["id"].as_str().unwrap();
     assert_eq!(case(&run, id)["status"], "passed");
@@ -1228,7 +1236,7 @@ fn robot_review_includes_passes_and_preserves_attempt_scope() {
     assert_eq!(summary["cases"][0]["unmatched"], json!({"write_note":2}));
     assert_eq!(
         summary["cases"][0]["review"],
-        json!(["unmatched_tool_call"])
+        json!(["acknowledgement_unverified", "unmatched_tool_call"])
     );
     assert_eq!(summary, query(&[run_id, "--review"], 0));
     let all = query(&[run_id, "--case", id], 0);
@@ -1272,7 +1280,7 @@ fn robot_review_includes_passes_and_preserves_attempt_scope() {
     let legacy = query(&["saved.json", "--review"], 0);
     assert_eq!(
         legacy["cases"][0]["review"],
-        json!(["matching_unavailable"])
+        json!(["acknowledgement_unverified", "matching_unavailable"])
     );
     assert!(legacy["cases"][0].get("unmatched").is_none());
     assert!(!query(&["saved.json", "--case", id], 0)
@@ -1299,4 +1307,57 @@ fn robot_review_includes_passes_and_preserves_attempt_scope() {
         query(&["saved.json", "--review"], 0)["cases"][0]["review"],
         json!(["tools_unobserved"])
     );
+}
+
+fn stdio_acknowledgement_needs_independent_evidence() {
+    let ws = Workspace::new();
+    let id = "adapter-demo/looks-up-patient";
+    let (first, _) = CASES
+        .split_once("  - id: adapter-demo/should-email")
+        .unwrap();
+    let query = |args: &[&str]| {
+        let out = ws
+            .agc()
+            .args(["robots", "results"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    for order in ["subsequence", "strict"] {
+        fs::write(
+            ws.root().join("fixtures/adapter-demo/cases.yaml"),
+            first.replace("order: strict", &format!("order: {order}")),
+        )
+        .unwrap();
+        for scenario in ["lookup", "early"] {
+            let run = ws.eval(scenario, &[]);
+            let result = case(&run, id);
+            assert_eq!(result["status"], "passed");
+            assert_eq!(
+                result["trace"]["final_output"],
+                format!("Patient Ada ({id})")
+            );
+            let key = run["id"].as_str().unwrap();
+            let review = query(&[key, "--review"]);
+            assert_eq!(review["review_count"], 1);
+            for row in [
+                &review["cases"][0],
+                &query(&[key, "--case", id])["case"],
+                &query(&[key, "--case", id, "--attempt", "1"])["case"],
+            ] {
+                assert_eq!(row["review"], json!(["acknowledgement_unverified"]));
+                assert!(row["acknowledgement_limit"]
+                    .as_str()
+                    .unwrap()
+                    .contains("before replying"));
+            }
+            let mut other = run.clone();
+            other["subject"]["agent_adapter"] =
+                json!({"protocol":"agc-agent/1","endpoint_sha256":"http"});
+            fs::write(ws.root().join("other.json"), other.to_string()).unwrap();
+            assert_eq!(query(&["other.json", "--review"])["cases"], json!([]));
+        }
+    }
 }

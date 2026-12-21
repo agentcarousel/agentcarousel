@@ -57,6 +57,8 @@ agc robots results RUN_ID --case routing/check --attempt 2
 
 The summary gives run totals and a row per case. A successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
 
+For a recorded stdio agent, an attempt with both observed calls and simulated results adds `acknowledgement_unverified` to `review`. Read `acknowledgement_limit` for the reason. This applies to summaries, case details and the selected attempt. It leaves scores unchanged. AGC cannot tell which calls require confirmation. If the owner requires the agent to wait, [check separately for premature success](assurance.md#did-the-agent-wait-for-confirmation). Missing adapter or attempt data can also leave the question unanswered without this flag.
+
 For example, a required pair of calls can pass even after a second submission. This case needs review.
 
 ```json

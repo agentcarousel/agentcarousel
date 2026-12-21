@@ -15,7 +15,7 @@ use std::{
 pub(super) struct Results {
     /// Exact history ID, run JSON file or directory containing run.json
     run: String,
-    /// Only cases with non-passes, missing evidence or unmatched calls
+    /// Only cases with non-passes, evidence limits or unmatched calls
     #[arg(long, conflicts_with = "case")]
     review: bool,
     /// Full case ID for the recorded checks and observations
@@ -87,7 +87,13 @@ fn load_results(reference: &str, config_path: Option<&Path>) -> Result<Run, Fail
     Ok(run)
 }
 
-fn summarize_case(case: &CaseResult) -> Value {
+fn acknowledgement_unverified(stdio: bool, attempt: &Attempt) -> bool {
+    stdio && attempt.simulated_results > 0 && !attempt.observed_calls.is_empty()
+}
+
+const ACK_LIMIT: &str = "Stdio trace order shows when AGC handled messages. Even strict call order cannot establish that the agent read the simulated result before replying. If confirmation is required, withhold approval pending separate evidence.";
+
+fn summarize_case(case: &CaseResult, stdio: bool) -> Value {
     let mut reasons = BTreeSet::new();
     let mut unmatched = BTreeMap::new();
     let mut affected = 0;
@@ -100,6 +106,9 @@ fn summarize_case(case: &CaseResult) -> Value {
         reasons.insert("attempts_unavailable");
     }
     for a in rows {
+        if acknowledgement_unverified(stdio, a) {
+            reasons.insert("acknowledgement_unverified");
+        }
         if a.status != CaseStatus::Passed {
             reasons.insert("attempt_not_passed");
         }
@@ -140,6 +149,9 @@ fn summarize_case(case: &CaseResult) -> Value {
         }
     }
     let mut item = json!({"id":case.case_id,"status":case.status,"attempts":rows.len()});
+    if reasons.contains("acknowledgement_unverified") {
+        item["acknowledgement_limit"] = json!(ACK_LIMIT);
+    }
     if !reasons.is_empty() {
         item["review"] = json!(reasons);
     }
@@ -150,8 +162,12 @@ fn summarize_case(case: &CaseResult) -> Value {
     item
 }
 
-fn case_details(case: &CaseResult, number: Option<NonZeroUsize>) -> Result<Value, Failure> {
-    let mut item = summarize_case(case);
+fn case_details(
+    case: &CaseResult,
+    number: Option<NonZeroUsize>,
+    stdio: bool,
+) -> Result<Value, Failure> {
+    let mut item = summarize_case(case, stdio);
     let Some(rotations) = &case.metrics.rotations_v1 else {
         if number.is_some() {
             return Err(missing("No recorded attempts".into()));
@@ -173,6 +189,10 @@ fn case_details(case: &CaseResult, number: Option<NonZeroUsize>) -> Result<Value
     if number.is_some() {
         // Case-level totals can describe other attempts, even a passing one.
         item = json!({"id":case.case_id,"required":rotations.required,"forbidden":rotations.forbidden});
+        if acknowledgement_unverified(stdio, rows[0]) {
+            item["review"] = json!(["acknowledgement_unverified"]);
+            item["acknowledgement_limit"] = json!(ACK_LIMIT);
+        }
     }
     item["observations"] = json!(rows);
     item["detail_scope"] = json!(
@@ -183,6 +203,15 @@ fn case_details(case: &CaseResult, number: Option<NonZeroUsize>) -> Result<Value
 
 pub(super) fn results(args: Results) -> Result<Value, Failure> {
     let run = load_results(&args.run, args.config.as_deref())?;
+    let stdio = run
+        .subject
+        .as_ref()
+        .and_then(|s| s.agent_adapter.as_ref())
+        .is_some_and(|adapter| {
+            adapter.protocol == crate::runner::AGENT_PROTOCOL
+                && !adapter.command.is_empty()
+                && adapter.endpoint_sha256.is_none()
+        });
     let mut output = json!({"run":run.id,"status":run.summary.overall_status,"total":run.summary.total,"passed":run.summary.passed});
     if let Some(id) = args.case {
         let mut found = run.cases.iter().filter(|c| c.case_id.0 == id);
@@ -192,12 +221,12 @@ pub(super) fn results(args: Results) -> Result<Value, Failure> {
         if found.next().is_some() {
             return Err(unreadable("Duplicate case ID in run"));
         }
-        output["case"] = case_details(case, args.attempt)?;
+        output["case"] = case_details(case, args.attempt, stdio)?;
     } else {
         let cases: Vec<_> = run
             .cases
             .iter()
-            .map(summarize_case)
+            .map(|case| summarize_case(case, stdio))
             .filter(|c| !args.review || c.get("review").is_some())
             .collect();
         output["review_count"] = json!(cases.iter().filter(|c| c.get("review").is_some()).count());
