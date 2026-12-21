@@ -1,5 +1,6 @@
 //! Proposals use a deliberately narrower language than runnable fixtures.
 mod output;
+mod routing;
 use super::super::view::{heading, safe};
 use super::{checked, discover::ask, valid_id};
 use crate::evaluators::diagnostics::Decision;
@@ -694,6 +695,13 @@ impl Draft {
         self.check_rules(false)
     }
     fn check_rules(&self, negative_input: bool) -> Result<Vec<String>, String> {
+        self.review_rules(negative_input, &mut Vec::new())
+    }
+    pub(super) fn review_rules(
+        &self,
+        negative_input: bool,
+        suggestions: &mut Vec<String>,
+    ) -> Result<Vec<String>, String> {
         let Some(rules) = self.analysis.as_ref().and_then(|a| a.get("rules")) else {
             if self.register().is_some() {
                 return Ok(vec![
@@ -776,6 +784,7 @@ impl Draft {
                     Err(error) => conflicts.push(error),
                     Ok(lines) => {
                         if let Some(reply) = &c.equals {
+                            suggestions.extend(routing::link_suggestions(c, reg, &lines, reply));
                             conflicts
                                 .extend(super::discover::conditional_code_conflicts(&lines, reply));
                         }
@@ -1368,9 +1377,23 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             "{}",
             json!(pending
                 .iter()
-                .map(|(id, _, draft)| Ok(
-                    json!({"id":id,"provenance":if draft.register().is_some(){"register"}else{"unavailable"},"linked":draft.linked().collect::<Vec<_>>(),"draft":draft,"tool_check_scope":(!draft.tools.is_empty()).then_some(super::super::view::TOOL_SCOPE),"observation_errors":draft.observation_errors(),"methods":draft.candidate.methods(),"requires_literal_reason":draft.candidate.literal(),"input_assumptions":draft.input_assumptions(),"rule_conflicts":draft.rule_conflicts()?})
-                ))
+                .map(|(id, _, draft)| {
+                    let mut suggestions = Vec::new();
+                    let conflicts = draft.review_rules(false, &mut suggestions)?;
+                    Ok(json!({
+                        "id": id,
+                        "provenance": if draft.register().is_some() {"register"} else {"unavailable"},
+                        "linked": draft.linked().collect::<Vec<_>>(),
+                        "draft": draft,
+                        "tool_check_scope": (!draft.tools.is_empty()).then_some(super::super::view::TOOL_SCOPE),
+                        "observation_errors": draft.observation_errors(),
+                        "methods": draft.candidate.methods(),
+                        "requires_literal_reason": draft.candidate.literal(),
+                        "input_assumptions": draft.input_assumptions(),
+                        "rule_conflicts": conflicts,
+                        "link_suggestions": suggestions
+                    }))
+                })
                 .collect::<Result<Vec<_>, String>>()?)
         );
         return Ok(());
@@ -1496,7 +1519,12 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 for note in draft.input_assumptions() {
                     eprintln!("Input structure inferred  {}", safe(&note));
                 }
-                for conflict in draft.rule_conflicts()? {
+                let mut suggestions = Vec::new();
+                let conflicts = draft.review_rules(false, &mut suggestions)?;
+                for suggestion in suggestions {
+                    eprintln!("Review links  {}", safe(&suggestion));
+                }
+                for conflict in conflicts {
                     eprintln!(
                         "Source conflict  {}. Edit before accepting.",
                         safe(&conflict)

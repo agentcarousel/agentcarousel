@@ -348,6 +348,16 @@ simple uppercase returns and skips conflicting formats. It leaves parameterized
 branches such as `WAIT 8` to the reviewer. It cannot validate a calculation,
 select the right branch or establish a complete list of allowed codes.
 
+When an exact reply links to a recognized code format, `link_suggestions`
+lists possible missing links by case in discovery and by draft in review.
+AGC looks for conditional returns, including a code followed by variable
+text, and instructions to ignore input starting with a quoted marker
+present in the user message. It shows unlinked reply requirements on
+matching lines. The list can include unrelated branches or miss unfamiliar
+wording. Each check has one link. Review the original condition before
+changing that link or designing a separate test for another obligation.
+Suggestions leave acceptance and coverage unchanged.
+
 Inspect `rule_conflicts` in discovery or review JSON for the source location.
 Edit the draft and review it again. To test rejection of malformed input,
 confirm the exception during review or use `agc review --accept ID --negative-input`.
