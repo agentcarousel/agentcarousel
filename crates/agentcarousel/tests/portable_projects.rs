@@ -1869,6 +1869,10 @@ fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
             record["case"]["observations"][0]["diagnostics"]["rubric_checks"][7]["passed"], all,
             "{record}"
         );
+        if code == 1 {
+            assert_eq!(run["diagnostics"]["failures"]["rubric_check_failed"], 2);
+            assert!(run["diagnostics"]["failures"]["unknown"].is_null());
+        }
         if !strict {
             assert_eq!(run["diagnostics"]["passes_with_rubric_gaps"], 2);
             assert!(review.to_string().contains("rubric_check_failed"));
