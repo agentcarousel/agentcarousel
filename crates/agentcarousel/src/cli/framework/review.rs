@@ -1,4 +1,5 @@
 //! Proposals use a deliberately narrower language than runnable fixtures.
+mod editor;
 mod output;
 mod routing;
 use super::super::view::{heading, safe};
@@ -769,7 +770,7 @@ impl Draft {
                 });
                 if citation || reason == c.source || reason == link.requirement {
                     conflicts.push(format!(
-                        "Explain how {} #{} tests {} in the JSON editor. A reference alone cannot justify a check.",
+                        "Explain how {} #{} tests {} in Edit → Requirement link. A reference alone cannot justify a check.",
                         link.method, link.index.saturating_add(1), link.requirement
                     ));
                 }
@@ -830,7 +831,7 @@ impl Draft {
             return Err(format!("Source conflict {conflicts:?}. Resolve the listed conflicts in agc review before acceptance."));
         }
         if self.candidate.basis == "unresolved" {
-            return Err("resolve this rule via Edit before accepting".into());
+            return Err("Resolve this rule in agc review with Edit before accepting".into());
         }
         Ok(())
     }
@@ -975,6 +976,11 @@ pub(super) fn persist(path: &Path, body: &impl Serialize, replace: bool) -> Resu
     let mut temp =
         tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
     serde_json::to_writer_pretty(&mut temp, body).map_err(|e| e.to_string())?;
+    if path.extension().is_some_and(|ext| ext == "draft")
+        && temp.as_file().metadata().map_err(|e| e.to_string())?.len() > 1024 * 1024
+    {
+        return Err("Draft exceeds 1 MiB. Shorten the proposal before saving.".into());
+    }
     if replace {
         temp.persist(path)
     } else {
@@ -1115,30 +1121,6 @@ fn accept(draft: &Draft, id: &str, negative_input: bool) -> Result<(), String> {
     result
 }
 
-fn external(draft: &mut Draft, path: &Path) -> Result<(), String> {
-    let editor = std::env::var("EDITOR").map_err(|_| "set EDITOR to an editor executable")?;
-    let mut temp = tempfile::Builder::new()
-        .suffix(".json")
-        .tempfile()
-        .map_err(|e| e.to_string())?;
-    temp.write_all(&serde_json::to_vec_pretty(&draft.candidate).unwrap())
-        .map_err(|e| e.to_string())?;
-    if !std::process::Command::new(editor)
-        .arg(temp.path())
-        .status()
-        .map_err(|e| e.to_string())?
-        .success()
-    {
-        return Err("editor exited unsuccessfully".into());
-    }
-    draft.original.get_or_insert_with(|| json!(draft.candidate));
-    draft.candidate = serde_json::from_slice(&fs::read(temp.path()).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    draft.validate_links(false)?;
-    draft.fixture()?;
-    persist(path, draft, true)
-}
-
 enum ReviewAction {
     Accept,
     Edit,
@@ -1200,7 +1182,22 @@ pub(super) fn load_pending() -> Result<Vec<Pending>, String> {
     Ok(pending)
 }
 
-pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
+pub fn run(args: ReviewArgs, json_mode: bool) -> i32 {
+    let accepting = !args.accept.is_empty();
+    let result = review(args, json_mode);
+    if let Err(message) = &result {
+        if accepting {
+            println!(
+                "{}",
+                super::super::output::legacy_error("project_error", message, "agc review --list")
+            );
+            return super::finish(result, false);
+        }
+    }
+    super::finish(result, json_mode)
+}
+
+fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
     let skill = super::skill_name()?;
     let project = if skill.is_none() {
         Some(super::load()?)
@@ -1319,7 +1316,9 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             }
             if edited {
                 draft.original.get_or_insert(before);
+                draft.validate_links(false)?;
                 draft.fixture()?;
+                draft.rule_conflicts()?;
                 changed.push((id, path, draft));
             }
         }
@@ -1582,8 +1581,13 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                     show_mock(m);
                 }
                 match review_action(&draft)? {
-                    ReviewAction::Edit => edit(&mut draft, &path)?,
+                    ReviewAction::Edit => {
+                        if let Err(error) = editor::edit(&mut draft, &path) {
+                            eprintln!("Edit not saved. {}", safe(&error));
+                        }
+                    }
                     ReviewAction::Accept => {
+                        negative_input = false;
                         if !draft.rule_conflicts()?.is_empty()
                             && draft.check_rules(true)?.is_empty()
                         {
@@ -1630,6 +1634,10 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                         }
                         if let Err(e) = draft.validate_links(true) {
                             eprintln!("{e}");
+                            continue;
+                        }
+                        if let Err(error) = draft.ensure_resolved(negative_input) {
+                            eprintln!("{}", safe(&error));
                             continue;
                         }
                         break Some("accepted");
@@ -1713,122 +1721,6 @@ pub fn run(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
 }
 
 type Pending = (String, PathBuf, Draft);
-fn edit(draft: &mut Draft, path: &Path) -> Result<(), String> {
-    let mut next: Draft = serde_json::from_value(json!(draft)).map_err(|e| e.to_string())?;
-    next.original.get_or_insert_with(|| json!(draft.candidate));
-    let c = &mut next.candidate;
-    let tools = if draft.tools.is_empty() {
-        ""
-    } else {
-        " 4 Required tools  5 Forbidden tools  6 Simulated responses"
-    };
-    let list = |label| {
-        ask(label).map(|v| {
-            v.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-    };
-    match ask(&format!(
-        "1 Input  2 Decision  3 Exact response{tools}  7 Priority  8 JSON editor  9 Replace wording with behavior  10 Remove literal checks"
-    ))?
-    .as_str()
-    {
-        "1" => c.messages[0].content = ask("First message")?,
-        "2" => {
-            let value = ask("Expected decision (enter - to remove the decision check)")?;
-            if value == "-" {
-                c.decision = None;
-            } else {
-                let allowed = list("Allowed labels, comma separated")?;
-                c.decision = Some(Decision { value, allowed });
-            }
-        }
-        "3" => {
-            c.equals = Some(ask("Exact response")?);
-            c.contains.clear()
-        }
-        "4" if !tools.is_empty() => c.required = list("Tools in order, comma separated")?,
-        "5" if !tools.is_empty() => c.forbidden = list("Forbidden tools, comma separated")?,
-        "6" if !tools.is_empty() => {
-            let tool = ask("Tool name")?;
-            let response = ask("Simulated response")?;
-            c.mocks.retain(|m| m["tool"] != tool);
-            c.mocks.push(json!({"tool":tool,"response":response}))
-        }
-        "7" => c.severity = ask("low, medium, high or critical")?,
-        "8" => return external(draft, path),
-        "9" => {
-            let criterion = ask("What must the reply accomplish? Wording may vary.")?;
-            if criterion.is_empty() {
-                return Ok(());
-            }
-            c.behavior.push(criterion);
-            c.equals = None;
-            c.contains.clear();
-        }
-        "10" => {
-            if c.decision.is_none() && c.behavior.is_empty() && c.fields.is_empty()
-                && c.required.is_empty() && c.forbidden.is_empty()
-            {
-                eprintln!("Keep at least one check. Choose 9 to describe the intended behavior.");
-                return Ok(());
-            }
-            c.equals = None;
-            c.contains.clear();
-        }
-        _ => return Ok(()),
-    }
-    if c.basis == "unresolved"
-        && matches!(
-            ask("Does this edit resolve the uncertain rule? [y/N]")?
-                .to_lowercase()
-                .as_str(),
-            "y" | "yes"
-        )
-    {
-        c.basis = "inferred".into();
-    }
-    if draft.register().is_some() {
-        // Reordering tools changes the observation even when the count stays the same.
-        let checks = c.checks();
-        c.links.retain(|l| {
-            checks.contains(&(l.method.as_str(), l.index))
-                && !(l.method == "required" && c.required != draft.candidate.required)
-                && !(l.method == "forbidden" && c.forbidden != draft.candidate.forbidden)
-                && !(l.method == "equals" && c.equals != draft.candidate.equals)
-                && !(l.method == "decision" && json!(c.decision) != json!(draft.candidate.decision))
-        });
-        for (method, index) in checks {
-            if !c
-                .links
-                .iter()
-                .any(|l| l.method == method && l.index == index)
-            {
-                let requirement = ask(&format!(
-                    "Supporting requirement ID for {method} #{}",
-                    index + 1
-                ))?;
-                let justification = ask("Why does this check establish the requirement?")?;
-                c.links.push(Link {
-                    method: method.into(),
-                    index,
-                    requirement,
-                    justification,
-                });
-            }
-        }
-        next.validate_links(false)?;
-    }
-    next.refresh_support();
-    next.fixture()?;
-    persist(path, &next, true)?;
-    *draft = next;
-    Ok(())
-}
-
 #[test]
 fn wording_requires_independent_confirmation_and_a_consistent_decision() {
     let mut c: Candidate = serde_json::from_value(json!({

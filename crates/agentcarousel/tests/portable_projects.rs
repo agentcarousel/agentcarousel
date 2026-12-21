@@ -531,18 +531,31 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     let id = drafts[0]["id"].as_str().unwrap();
     let issue = drafts[0]["draft"]["issue"].as_str().unwrap();
     assert_eq!(drafts[0]["draft"]["candidate"]["basis"], "inferred");
-    agc(&dir)
-        .args([
-            "review",
-            "--accept",
-            id,
-            "--confirm",
-            "R01",
-            "--literal-reason",
-            "The router compares the full code",
-        ])
-        .assert()
-        .failure();
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read(&fixture).unwrap();
+    for flags in [vec![], vec!["--json"]] {
+        let blocked = agc(&dir)
+            .args(flags)
+            .args([
+                "review",
+                "--accept",
+                id,
+                "--confirm",
+                "R01",
+                "--literal-reason",
+                "The router compares the full code",
+            ])
+            .assert()
+            .failure();
+        let error: Value = serde_json::from_slice(&blocked.get_output().stdout).unwrap();
+        assert_eq!(error["code"], "project_error");
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("--resolve {issue}")));
+        assert_eq!(error["suggestions"], json!(["agc review --list"]));
+        assert_eq!(ok(&dir, &["review", "--list"]), drafts);
+    }
     let group = issue.strip_suffix("-output").unwrap();
     agc(&dir)
         .args([
@@ -566,6 +579,7 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     );
     assert_eq!(renamed["updated"], 2);
     let result = ok(&dir, &["review", "--resolve", issue, "--choice", "exact"]);
+    assert_eq!(fs::read(&fixture).unwrap(), original);
     assert_eq!(result["updated"], 2);
     for item in ok(&dir, &["review", "--list"]).as_array().unwrap() {
         assert_eq!(item["draft"]["candidate"]["equals"], "TRACE");

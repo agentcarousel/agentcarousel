@@ -31,7 +31,7 @@ When a policy requires only a code and says “If open, return ACTIVE,” an exa
 
 Before relying on a proposed test, ask three questions. Does the situation exercise a responsibility the agent has? Would a compliant reply pass and the intended violation fail? Which original instruction justifies the expected reply for this input?
 
-For example, a rule about uppercase letters cannot tell you why an open case should return `ACTIVE`. If the exact check cites the format rule, look for `link_suggestions` in review. Compare each suggested requirement with the input and the original wording. Two conditions can share one source line. For a test of routing, edit the link and explain why the condition applies. For a test of formatting alone, keep the format link and limit your claim to formatting.
+For example, a rule about uppercase letters cannot tell you why an open case should return `ACTIVE`. If the exact check cites the format rule, look for `link_suggestions` in review. Compare each suggested requirement with the input and the original wording. Two conditions can share one source line. For a test of routing, press **E** in `agc review` and choose **11**. Select the check if asked. Read the original instruction alongside the proposed interpretation. Enter the requirement ID and explain why this input satisfies the condition. For example, “The case is open, so the first rule selects ACTIVE.” Check that the expected reply stayed the same and that the new link appears in review. For a test of formatting alone, keep the format link and limit your claim to formatting.
 
 ### 2. Resolve a shared question once
 
