@@ -204,6 +204,7 @@ pub fn totals(cases: &Value) -> Value {
     let mut failures = BTreeMap::<&str, usize>::new();
     let mut failed = 0;
     let mut held = 0;
+    let mut rubric_review = 0;
     let mut tool_evidence = false;
     let mut unmatched = 0;
     for (key, label) in [
@@ -236,6 +237,16 @@ pub fn totals(cases: &Value) -> Value {
                 "execution" => Some(!matches!(a["status"].as_str(), Some("timed_out" | "error"))),
                 _ => d[key].as_bool(),
             };
+            if key == "overall"
+                && a["status"] == "passed"
+                && d["rubric_checks"].as_array().is_some_and(|checks| {
+                    checks
+                        .iter()
+                        .any(|c| c["passed"] == false || c["observed"] == false)
+                })
+            {
+                rubric_review += 1;
+            }
             if key == "overall" && has_unmatched(a) {
                 unmatched += 1;
             }
@@ -293,6 +304,9 @@ pub fn totals(cases: &Value) -> Value {
     }
     totals["failed_attempts"] = json!(failed);
     totals["held_attempts"] = json!(held);
+    if rubric_review > 0 {
+        totals["passes_with_rubric_gaps"] = json!(rubric_review);
+    }
     totals["failures"] = json!(failures);
     totals
 }
@@ -389,6 +403,9 @@ pub fn summary(current: &Value, previous: &Value) {
             wrap("  Reply variation alone does not fail a check.", width)
         );
     }
+    if let Some(n) = current["passes_with_rubric_gaps"].as_u64() {
+        println!("{}", wrap(&format!("Review {n} passing attempts with failed or unobserved rubric checks. A weighted score can meet the threshold despite a failed item. Inspect agc robots results RUN_ID --review."), width));
+    }
     if let Some(n) = current["held_attempts"].as_u64().filter(|n| *n > 0) {
         println!(
             "{}",
@@ -439,6 +456,15 @@ fn attempt_line(a: &Value, index: usize, width: usize) -> String {
         check(&d["decision_passed"]),
         check(&d["output_passed"])
     );
+    for c in d["rubric_checks"].as_array().into_iter().flatten() {
+        let id = safe(c["id"].as_str().unwrap_or("unknown"));
+        let state = if c["observed"] == false {
+            "unobserved"
+        } else {
+            check(&c["passed"])
+        };
+        line += &format!("  {id} {state}");
+    }
     if let Some(assertions) = d["assertions"].as_array().filter(|v| v.len() > 1) {
         line += &format!(
             "  Checks {}",
@@ -819,4 +845,18 @@ fn escaped_differences_and_mixed_attempts() {
         44
     )
     .contains("timeout"));
+}
+
+#[test]
+fn passing_rubric_gaps_are_visible() {
+    let a = json!({"status":"passed","diagnostics":{"rubric_checks":[
+        {"id":"receipt","observed":false,"passed":false},
+        {"id":"label","observed":true,"passed":false}
+    ]}});
+    let line = attempt_line(&a, 0, 200);
+    assert!(line.contains("receipt unobserved") && line.contains("label fail"));
+    let cases = json!({"one":{"observations":[a,{"status":"passed"},{"status":"passed","diagnostics":{"rubric_checks":[{"id":"label","observed":true,"passed":true}]}}]}});
+    let result = totals(&cases);
+    assert_eq!(result["passes_with_rubric_gaps"], 1);
+    assert_eq!(result["Attempts passed"]["passed"], 3);
 }

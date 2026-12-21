@@ -82,6 +82,20 @@ When comparing versions, keep the reviewed suite fixed. If the source changes, d
 
 A useful conclusion might be “The router returned the exact code on 14 of 15 live attempts for these three inputs. One reply had extra punctuation. We did not test missing shipment records.” Even 15 of 15 would leave the missing-input question open. A person responsible for the application decides whether the tested scope and remaining risks justify approval.
 
+#### Can a passing attempt contain a failed check?
+
+Yes. With eight equally weighted automatic rubric checks, six successes earn 0.75. That clears the default 0.70 threshold even when two checks fail. A passing attempt can therefore warrant review. Run `agc robots results RUN_ID --review`, then use `--case CASE_ID --attempt 1` in place of `--review` to inspect one attempt. Compare the [recorded checks](robots.md) with the fixture.
+
+When every one of those eight checks must pass, put this block alongside `expected` on each case and rerun it.
+
+```yaml
+evaluator_config:
+  evaluator: rules
+  effectiveness_threshold: 1.0
+```
+
+This example assumes eight binary checks with weight 0.125 each. Use a positive assertion such as `equals` with the expected value `"true"` for a required confirmation. An absent field can satisfy a negative assertion. A zero-weight item cannot lower the weighted score. Put mandatory output conditions in `expected.output` when other rubric items may earn partial credit. Test a known good reply, a false confirmation and a missing field.
+
 ## What verification establishes
 
 [`agc verify`](reference.md#agc-verify) checks archive integrity and, when present, the supported evidence documents for consistency. A failure can be faithfully recorded in a valid archive. Check the test outcomes separately.

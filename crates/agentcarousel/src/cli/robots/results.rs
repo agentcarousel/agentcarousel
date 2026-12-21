@@ -119,6 +119,12 @@ fn summarize_case(case: &CaseResult, stdio: bool) -> Value {
         if !d.failures.is_empty() {
             reasons.insert("check_failed");
         }
+        if d.rubric_checks.iter().any(|c| !c.observed) {
+            reasons.insert("rubric_unobserved");
+        }
+        if d.rubric_checks.iter().any(|c| !c.passed) {
+            reasons.insert("rubric_check_failed");
+        }
         let checks_tools = rotations
             .is_some_and(|r| !r.required.is_empty() || !r.forbidden.is_empty())
             || !a.observed_calls.is_empty();

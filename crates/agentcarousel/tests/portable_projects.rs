@@ -1814,3 +1814,64 @@ fn shared_output_preview_and_apply_preserve_each_decision() {
         "Project policy"
     );
 }
+
+#[test]
+fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read_to_string(&fixture).unwrap();
+    let prefix = original.split_once("  expected:").unwrap().0;
+    for (strict, all, code) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
+        let policy = if strict {
+            "  evaluator_config: {evaluator: rules, effectiveness_threshold: 1.0}\n"
+        } else {
+            ""
+        };
+        let items: Vec<_> = (0..8)
+            .map(|i| {
+                json!({
+                    "id":format!("item-{i}"),"description":"Required confirmation","weight":0.125,
+                    "auto_check":{"kind":"equals","value":if all || i<6 {"done"} else {"other"}}
+                })
+            })
+            .collect();
+        fs::write(
+            &fixture,
+            format!(
+                "{prefix}{policy}  expected:\n    rubric: {}\n",
+                json!(items)
+            ),
+        )
+        .unwrap();
+        let out = agc(&dir)
+            .args(["carousel", "--replay", "--runs", "2"])
+            .assert()
+            .code(code);
+        let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        let id = run["run_id"].as_str().unwrap();
+        let review = ok(&dir, &["robots", "results", id, "--review"]);
+        assert_eq!(review["review_count"], if all { 0 } else { 1 });
+        let record = ok(
+            &dir,
+            &[
+                "robots",
+                "results",
+                id,
+                "--case",
+                "demo/check",
+                "--attempt",
+                "2",
+            ],
+        );
+        assert_eq!(
+            record["case"]["observations"][0]["diagnostics"]["rubric_checks"][7]["passed"], all,
+            "{record}"
+        );
+        if !strict {
+            assert_eq!(run["diagnostics"]["passes_with_rubric_gaps"], 2);
+            assert!(review.to_string().contains("rubric_check_failed"));
+        }
+    }
+}

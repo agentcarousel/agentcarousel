@@ -96,6 +96,8 @@ pub struct Diagnostics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_match: Option<ToolMatch>,
     pub failures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rubric_checks: Vec<RubricCheck>,
     pub decision: Option<String>,
     pub expected_decision: Option<String>,
     pub decision_passed: Option<bool>,
@@ -111,6 +113,38 @@ pub struct Diagnostics {
     pub variant: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<String>,
+}
+
+/// Independently check the fixture assertions without retaining the reply or rationale.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RubricCheck {
+    pub id: String,
+    pub observed: bool,
+    pub passed: bool,
+}
+
+fn rubric_checks(case: &Case, trace: &ExecutionTrace) -> Vec<RubricCheck> {
+    case.expected
+        .rubric
+        .iter()
+        .flatten()
+        .filter_map(|item| {
+            let check = item.auto_check.as_ref()?;
+            let observed = trace.final_output.as_deref().is_some_and(|text| {
+                if check.field.is_some() || check.kind == AssertionKind::JsonPath {
+                    super::assertions::field_value(text, check.field.as_deref())
+                        .is_some_and(|v| !v.is_null())
+                } else {
+                    true
+                }
+            });
+            Some(RubricCheck {
+                id: item.id.clone(),
+                observed,
+                passed: check_output(check, trace).is_ok(),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>) -> Diagnostics {
@@ -138,6 +172,7 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
     }
     let observable = tool_calls_observable(trace);
     d.tools_observable = Some(observable);
+    d.rubric_checks = rubric_checks(case, trace);
     let expected = &case.expected;
     if let Some(rule) = &expected.decision {
         let (label, issue) = rule.classify(trace.final_output.as_deref().unwrap_or_default());
@@ -256,6 +291,35 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn rubric_attempts_distinguish_missing_and_false() {
+        let mut case = scenario();
+        case.expected.rubric = Some(
+            serde_json::from_value(json!([{
+                "id":"confirmed","weight":1.0,"description":"private criterion",
+                "auto_check":{"kind":"equals","field":"/confirmed","value":"true"}
+            }]))
+            .unwrap(),
+        );
+        for (text, observed, passed) in [
+            (r#"{"confirmed":true}"#, true, true),
+            (r#"{"confirmed":false}"#, true, false),
+            (r#"{"confirmed":null}"#, false, false),
+            ("{}", false, false),
+            ("private malformed", false, false),
+        ] {
+            let trace = ExecutionTrace {
+                steps: vec![],
+                final_output: Some(text.into()),
+                redacted: false,
+            };
+            assert_eq!(
+                json!(rubric_checks(&case, &trace)),
+                json!([{"id":"confirmed","observed":observed,"passed":passed}])
+            );
+        }
     }
 
     #[test]
