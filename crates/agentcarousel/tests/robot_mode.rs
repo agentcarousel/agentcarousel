@@ -48,8 +48,8 @@ fn quick_start_and_discovery_are_compact_and_offline() {
     assert_eq!(start, response(dir, &["--json"], 0));
     assert!(start.to_string().len() < 300 && start["workflow"][0] == "agc init");
     let guide = response(dir, &["robots"], 0);
-    assert!(guide.to_string().len() < 300 && guide["exit"]["1"] == "not found/violation");
-    assert_eq!(guide["probe-ack"], "PLAN -- PROGRAM");
+    assert!(guide.to_string().len() < 300 && guide["exit"]["1"] == "not found");
+    assert_eq!(guide["probe-ack"], "PLAN -- CMD (1=violation)");
     assert_eq!(guide["exit"]["3"], "inconclusive");
     let brief = response(
         dir,

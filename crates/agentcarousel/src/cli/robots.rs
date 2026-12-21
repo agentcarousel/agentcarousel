@@ -96,9 +96,9 @@ pub(super) fn run(args: Args) -> i32 {
             "lookup": "SYMBOL|PATH [--show]",
             "map": "[--write]",
             "results":"RUN [--review | --case ID]",
-            "probe-ack":"PLAN -- PROGRAM",
+            "probe-ack":"PLAN -- CMD (1=violation)",
             "output": "JSON",
-            "exit": {"0":"ok", "1":"not found/violation", "2":"invalid args", "3":"inconclusive", "4":"input error"}
+            "exit": {"0":"ok", "1":"not found", "2":"invalid args", "3":"inconclusive", "4":"read error"}
         })),
         Some(Action::ProbeAck { plan, command }) => {
             let failure = |message: &str| Failure {
