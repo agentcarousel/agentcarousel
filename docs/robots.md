@@ -1,6 +1,6 @@
 # Agent and automation commands
 
-Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. These commands work offline. They skip project configuration and model calls. They have their own help page, separate from the main command list.
+Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. All robot commands work offline. Only results by history ID reads configuration to locate the history database. They have their own help page, separate from the main command list.
 
 From the AgentCarousel repository root, build the local CLI with `cargo build --locked -p agentcarousel --bin agc`. Use `./target/debug/agc` in place of `agc` below if the installed version is older.
 
@@ -38,11 +38,36 @@ Other commands use an `error` object with the same three fields. For example, `a
 | Exit | Robot inspection | Existing workflow |
 |---|---|---|
 | 0 | Success | Success |
-| 1 | No matching symbol or command path | Failed check or gate |
+| 1 | No matching symbol, command path, run, case or attempt | Failed check or gate |
 | 2 | Invalid arguments or ambiguous source request | Invalid arguments or validation failure |
 | 3 | — | Configuration error |
-| 4 | Map or filesystem failure | Runtime error |
+| 4 | Map, history, file or configuration error | Runtime error |
 | 5 | — | Resource missing |
+
+## Inspect a saved run
+
+Start with the run ID printed by `agc eval` or `agc carousel`. Use the same history configuration as the original run. You can also supply a raw `run.json`, its directory, or the JSON output of `agc eval` or `agc report show`. An existing path takes precedence over a history ID. This reads local data without executing the target or verifying an archive.
+
+```sh
+agc robots results RUN_ID
+agc robots results RUN_ID --review
+agc robots results RUN_ID --case routing/check
+agc robots results RUN_ID --case routing/check --attempt 2
+```
+
+The summary gives run totals and a row per case. A successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
+
+For example, a required pair of calls can pass even after a second submission. This case needs review.
+
+```json
+{"id":"routing/check","status":"passed","attempts":3,"review":["unmatched_tool_call"],"unmatched":{"submit":3},"affected_attempts":3}
+```
+
+Here `unmatched` counts calls by tool across attempts. `affected_attempts` counts each affected attempt once. Check the contract before changing the test. When extra calls are forbidden and the whole order is fixed, put `order: strict` on each entry. See [sequence matching](fixture-format.md#tool_sequence).
+
+Use `--case` for required and forbidden names, checks and observed calls. Add `--attempt` to select one recorded number, starting at 1. In `observations`, compare each attempt’s `diagnostics.tool_match` positions with its own `observed_calls`. The output omits captured replies. The representative trace in `agc report show` can contain arguments and results for only one attempt. Do not attribute those details to another attempt.
+
+A missing `tool_match` leaves the matching policy unknown. For example, `matching_unavailable` can mean the run predates this evidence. `tools_unobserved` means the required observation was unavailable. Never infer zero extra calls from either signal.
 
 ## Look up code
 

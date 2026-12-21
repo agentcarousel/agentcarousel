@@ -175,6 +175,30 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
     Ok(result)
 }
 
+/// Inspect one exact ID without creating a database, migrating tables or
+/// silently substituting the newest run with a similar prefix.
+pub(crate) fn inspect_run(path: PathBuf, id: &str) -> Result<Option<Run>, HistoryError> {
+    use rusqlite::{OpenFlags, OptionalExtension};
+    if !path
+        .try_exists()
+        .map_err(|source| HistoryError::OpenError {
+            path: path.clone(),
+            source,
+        })?
+    {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|source| HistoryError::ConnectError { path, source })?;
+    let raw: Option<String> = conn
+        .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|source| HistoryError::QueryError { source })?;
+    raw.as_deref().map(parse_stored_run).transpose()
+}
+
 pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {
     fetch_with_capture(run_id, false)
 }
@@ -224,14 +248,18 @@ pub(crate) fn omit_responses(run: &mut Run) {
     }
 }
 fn parse_with_capture(json: &str, include: bool) -> Result<Run, HistoryError> {
-    let mut run: Run =
+    let run: Run =
         serde_json::from_str(json).map_err(|source| HistoryError::ParseError { source })?;
+    Ok(prepare_run(run, include))
+}
+
+pub(crate) fn prepare_run(mut run: Run, include: bool) -> Run {
     crate::runner::scrub_case_results(&mut run.cases);
     if !include {
         omit_responses(&mut run)
     }
     hold_undecided_cases(&mut run);
-    Ok(run)
+    run
 }
 
 /// Runs recorded before 0.14.0 could store a case as passed while one of its rubric items was

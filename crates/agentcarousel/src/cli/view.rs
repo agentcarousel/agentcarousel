@@ -479,7 +479,9 @@ fn has_unmatched(attempt: &Value) -> bool {
 
 fn review_calls(count: u64, width: usize) {
     if count > 0 {
-        println!("{}",wrap(&format!("Review unmatched tool calls in {count} attempt(s). If only the exact sequence is allowed, use order: strict on every entry."), width));
+        let unit = if count == 1 { "attempt" } else { "attempts" };
+        let message = format!("Review unmatched tool calls in {count} {unit}. If only the exact sequence is allowed, use order: strict on every entry.");
+        println!("{}", wrap(&message, width));
     }
 }
 

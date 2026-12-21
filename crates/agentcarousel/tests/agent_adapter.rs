@@ -22,6 +22,10 @@ fn main() {
     let tests: &[(&str, fn())] = &[
         ("attempt_history", attempt_history),
         (
+            "robot_review_includes_passes_and_preserves_attempt_scope",
+            robot_review_includes_passes_and_preserves_attempt_scope,
+        ),
+        (
             "http_turns_run_rules_and_scrub_credentials",
             http_turns_run_rules_and_scrub_credentials,
         ),
@@ -1177,5 +1181,122 @@ fn attempt_history() {
     assert!(
         text.contains("newly inconsistent (3/3 → 1/3 passed)"),
         "{text}"
+    );
+}
+
+fn robot_review_includes_passes_and_preserves_attempt_scope() {
+    let ws = Workspace::new();
+    let id = "adapter-demo/looks-up-patient";
+    let fixture = ws.root().join("fixtures/adapter-demo/cases.yaml");
+    let query = |args: &[&str], code: i32| {
+        let output = ws
+            .agc()
+            .args(["robots", "results"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let strict = ws.eval("writes", &["--filter", id]);
+    assert_eq!(case(&strict, id)["status"], "failed");
+    let failed = query(&[strict["id"].as_str().unwrap(), "--review"], 0);
+    assert_eq!(failed["cases"][0]["status"], "failed");
+    assert_eq!(failed["cases"][1]["status"], "skipped");
+
+    // The filtered run above retains skipped cases. Keep only the exercised
+    // case for the clean and variable comparisons below.
+    let (first, _) = CASES
+        .split_once("  - id: adapter-demo/should-email")
+        .unwrap();
+    fs::write(
+        fixture,
+        first.replace("order: strict", "order: subsequence"),
+    )
+    .unwrap();
+    let clean = ws.eval("lookup", &["--filter", id]);
+    assert_eq!(
+        query(&[clean["id"].as_str().unwrap(), "--review"], 0)["cases"],
+        json!([])
+    );
+    let run = ws.eval("variable", &["--filter", id, "--runs", "3"]);
+    let run_id = run["id"].as_str().unwrap();
+    assert_eq!(case(&run, id)["status"], "passed");
+    let summary = query(&[run_id], 0);
+    assert_eq!(summary["passed"], 1);
+    assert_eq!(summary["review_count"], 1);
+    assert_eq!(summary["cases"][0]["unmatched"], json!({"write_note":2}));
+    assert_eq!(
+        summary["cases"][0]["review"],
+        json!(["unmatched_tool_call"])
+    );
+    assert_eq!(summary, query(&[run_id, "--review"], 0));
+    let all = query(&[run_id, "--case", id], 0);
+    let attempts = &all["case"]["observations"];
+    assert_eq!(
+        attempts[0]["diagnostics"]["tool_match"]["unmatched_calls"],
+        json!([])
+    );
+    assert_eq!(
+        attempts[1]["diagnostics"]["tool_match"],
+        json!({
+            "orders":["subsequence"],"matched_calls":[1],"unmatched_calls":[2]
+        })
+    );
+    let detail = query(&[run_id, "--case", id, "--attempt", "2"], 0);
+    assert_eq!(detail["case"]["observations"], json!([attempts[1]]));
+    assert!(!detail.to_string().contains("Patient Ada"));
+    assert!(!detail.to_string().contains("Seen."));
+    assert_eq!(
+        query(&[run_id, "--case", id, "--attempt", "4"], 1)["code"],
+        "not_found"
+    );
+    assert_eq!(
+        query(&[run_id, "--case", "missing"], 1)["code"],
+        "not_found"
+    );
+
+    let export_dir = export(&ws, run_id);
+    assert_eq!(summary, query(&[export_dir.to_str().unwrap()], 0));
+    let mut old = run.clone();
+    for row in old["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+        .as_array_mut()
+        .unwrap()
+    {
+        let d = row["diagnostics"].as_object_mut().unwrap();
+        d.remove("tool_match");
+        d.insert("response".into(), json!("private response"));
+    }
+    let save = |value: &Value| fs::write(ws.root().join("saved.json"), value.to_string()).unwrap();
+    save(&json!({"ok":true,"command":"eval","data":old}));
+    let legacy = query(&["saved.json", "--review"], 0);
+    assert_eq!(
+        legacy["cases"][0]["review"],
+        json!(["matching_unavailable"])
+    );
+    assert!(legacy["cases"][0].get("unmatched").is_none());
+    assert!(!query(&["saved.json", "--case", id], 0)
+        .to_string()
+        .contains("private response"));
+    let mut missing = run.clone();
+    missing["cases"][0]["metrics"]["rotations_v1"] = Value::Null;
+    save(&missing);
+    assert_eq!(
+        query(&["saved.json", "--review"], 0)["cases"][0]["review"],
+        json!(["attempts_unavailable"])
+    );
+    let mut simulated = run.clone();
+    for a in simulated["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+        .as_array_mut()
+        .unwrap()
+    {
+        a["observed_calls"] = json!([]);
+        a["diagnostics"]["tools_observable"] = json!(false);
+        a["diagnostics"]["tool_match"] = Value::Null;
+    }
+    save(&simulated);
+    assert_eq!(
+        query(&["saved.json", "--review"], 0)["cases"][0]["review"],
+        json!(["tools_unobserved"])
     );
 }

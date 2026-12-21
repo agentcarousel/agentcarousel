@@ -11,6 +11,14 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Check source ranges", "map"),
             ("Inspect available commands", "commands"),
         ],
+        "agc robots results" => [
+            ("Summarize a run", "RUN_ID"),
+            ("Find cases to review", "RUN_ID --review"),
+            (
+                "Inspect a recorded attempt",
+                "RUN_ID --case routing/check --attempt 2",
+            ),
+        ],
         "agc robots lookup" => [
             ("Find a function", "gate_on_rules"),
             ("Read the matching lines", "discover.binding --show"),

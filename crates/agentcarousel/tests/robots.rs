@@ -24,7 +24,7 @@ fn machine_options_stay_out_of_human_help_and_skip_project_setup() {
         .assert()
         .success();
     assert!(!String::from_utf8_lossy(&help.get_output().stdout).contains("robots"));
-    for path in ["", "lookup", "map", "commands"] {
+    for path in ["", "lookup", "map", "commands", "results"] {
         let mut cmd = Command::cargo_bin("agc").unwrap();
         cmd.arg("robots")
             .args(path.split_whitespace())
@@ -35,7 +35,7 @@ fn machine_options_stay_out_of_human_help_and_skip_project_setup() {
     let commands = call(tmp.path(), &["commands", "robots"], true);
     assert_eq!(
         commands["commands"],
-        serde_json::json!(["lookup", "map", "commands"])
+        serde_json::json!(["lookup", "map", "commands", "results"])
     );
     for (path, has_show) in [
         (vec!["commands", "robots", "lookup"], true),

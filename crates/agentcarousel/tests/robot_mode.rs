@@ -189,3 +189,27 @@ fn every_command_accepts_json_on_either_side_of_its_path() {
     }
     check(&agentcarousel::Cli::command(), &mut vec!["agc".into()]);
 }
+
+#[test]
+fn results_requires_an_exact_attempt_and_does_not_create_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    failure(dir, &["robots", "results", "unknown"], 1, "not_found");
+    assert!(!dir.join("history.db").exists());
+    for invalid in [
+        vec!["--attempt", "1"],
+        vec!["--case", "check", "--attempt", "0"],
+        vec!["--case", "check", "--review"],
+    ] {
+        let mut args = vec!["robots", "results", "unknown"];
+        args.extend(invalid);
+        failure(dir, &args, 2, "invalid_args");
+    }
+    fs::write(dir.join("invalid.json"), "no run").unwrap();
+    failure(
+        dir,
+        &["robots", "results", "invalid.json"],
+        4,
+        "results_error",
+    );
+}

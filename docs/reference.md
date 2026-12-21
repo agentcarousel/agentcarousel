@@ -538,6 +538,8 @@ agc batch fetch <batch-id>    # wait for completion and evaluate the collected r
 | `-l, --limit <n>` | integer | `20` | No | Number of runs for `list`. |
 | `-j, --json` | boolean | off | No | JSON output for `list` or `show`. On `show` with terminal stdout, `-j` emits the raw run. The global JSON mode emits the standard envelope. |
 
+For a compact list of cases to investigate, including passes with unmatched calls, use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run).
+
 Inspect SQLite history. For runs with attempt records, `agc report show RUN_ID --verbose` shows each attempt's status and observed calls in the terminal. Compare required and forbidden tools with the calls the agent made. The simulated result count tells you how many tool responses agc supplied.
 
 `show` also accepts a `run.json` file or a directory containing it.

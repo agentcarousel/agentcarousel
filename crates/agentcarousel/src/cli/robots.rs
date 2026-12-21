@@ -11,6 +11,8 @@ use std::{
     sync::LazyLock,
 };
 
+mod results;
+
 const MAP: &str = "docs/assurance-code-map.md";
 
 #[derive(Debug, clap::Args)]
@@ -49,6 +51,8 @@ enum Action {
         #[arg(long)]
         brief: bool,
     },
+    /// Inspect a saved run, including passes that need review
+    Results(results::Results),
 }
 
 struct Failure {
@@ -82,9 +86,11 @@ pub(super) fn run(args: Args) -> i32 {
             "commands": "commands [PATH...] [--brief]",
             "lookup": "lookup SYMBOL|PATH [--show]",
             "map": "map [--write]",
+            "results":"results RUN [--review | --case ID [--attempt N]]",
             "output": "JSON",
-            "exit": {"0":"ok", "1":"not found", "2":"invalid args", "4":"map error"}
+            "exit": {"0":"ok", "1":"not found", "2":"invalid args", "4":"read error"}
         })),
+        Some(Action::Results(args)) => results::results(args),
         Some(Action::Commands { path, brief }) => commands(&path, brief),
         Some(Action::Lookup { root, query, show }) => inspect(&root, Some(&query), show, false),
         Some(Action::Map { root, write }) => inspect(&root, None, false, write),
