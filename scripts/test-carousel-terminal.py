@@ -156,6 +156,18 @@ def reading(project):
         assert "Input structure inferred" not in screen and '"sha256"' not in screen
         code, screen = terminal(trial, args + ["--verbose"], "y\nc\ny\n")
         assert code == 0 and "Existing coverage" in screen and "1 previously pending" in screen, screen
+        draft_path = next((trial / ".agc/drafts").rglob("*.draft"))
+        before = draft_path.read_bytes()
+        code, screen = terminal(trial, ["review"], "e\n11\nn\nR99\nWrong ID\nq\n")
+        assert code == 0 and "Edit not saved" in screen and draft_path.read_bytes() == before, screen
+        assert "Original instruction  Explain how to track a shipment." in screen, screen
+        assert "Required tools" not in screen
+        code, screen = terminal(trial, ["review"], "e\n11\nn\nR01\nCheck the steps for this shipment\nq\n")
+        assert code == 0 and "Edit not saved" not in screen, screen
+        revised = json.loads(draft_path.read_text())
+        assert revised["original"]["links"] == json.loads(before)["candidate"]["links"]
+        assert revised["candidate"]["links"][0]["justification"] == "Check the steps for this shipment"
+        assert revised["candidate"]["behavior"] == revised["original"]["behavior"]
         source.write_bytes(b"Never call open_investigation.\nExplain next steps.")
         args[-1] = f"http://127.0.0.1:{server.server_port}"
         code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
@@ -210,6 +222,48 @@ def check_agent_review(project):
     assert '{"hours"' not in screen and '{"parcel"' not in screen and '"candidate"' not in screen, screen
     code, screen = terminal(project, ["review", "--no-color"], "v\nq\n")
     assert code == 0 and '"candidate"' in screen and json.loads(path.read_text()) == agent, screen
+
+    args = ["review", "--no-color"]
+    code, screen = terminal(project, args, "e\n7\ninvalid\ne\n4\ncancel\nq\n")
+    assert code == 0 and screen.count("Edit not saved") == 2, screen
+    assert json.loads(path.read_text()) == agent
+    keys = ("e\n4\nopen_case,lookup\ne\n5\n\ne\n6\nlookup\n2\n{\"ok\":true}\n"
+            "e\n6\nopen_case\n3\ntry later\ne\n2\nTRACE\nTRACE,WAIT 1\ne\n3\nTRACE\nq\n")
+    code, screen = terminal(project, args, keys)
+    assert code == 0 and "Edit not saved" not in screen, screen
+    saved = json.loads(path.read_text())
+    edited = saved["candidate"]
+    assert saved["original"]["equals"] == "WAIT 1"
+    assert edited["required"] == ["open_case", "lookup"] and not edited["forbidden"]
+    assert edited["decision"]["value"] == edited["equals"] == "TRACE"
+    assert edited["mocks"] == [{"tool": "lookup", "response": {"ok": True}},
+                               {"tool": "open_case", "error": "try later"}]
+    assert "Requirement link and justification" not in screen
+
+    # A rejected editor result must leave the displayed candidate and disk in sync.
+    editor = project / "edit-candidate"
+    editor.write_text("#!/usr/bin/env python3\nimport sys,json,os\np=sys.argv[1]\n"
+                      "c=json.load(open(p))\nc['severity']=os.environ['PRIORITY']\n"
+                      "json.dump(c,open(p,'w'))\n")
+    editor.chmod(0o700)
+    code, screen = terminal(project, args, "e\n8\nq\n", EDITOR=str(editor), PRIORITY="bad")
+    assert code == 0 and "Edit not saved" in screen and screen.count("Priority  high") == 2, screen
+    assert json.loads(path.read_text()) == saved
+    code, screen = terminal(project, args, "e\n8\nq\n", EDITOR=str(editor), PRIORITY="low")
+    assert code == 0 and "Priority  low" in screen, screen
+    assert json.loads(path.read_text())["original"] == saved["original"]
+
+    candidate["messages"].append({"role": "user", "content": "second"})
+    path.write_text(json.dumps(agent))
+    keys = ("e\n1\n2\nupdated\ne\n12\nfragment\ne\n10\ne\n2\n-\n"
+            "e\n13\n/status\nready\ne\n14\nExplain status\ne\n\nq\n")
+    code, screen = terminal(project, args, keys)
+    assert code == 0 and "Edit not saved" not in screen, screen
+    edited = json.loads(path.read_text())["candidate"]
+    assert edited["messages"] == [candidate["messages"][0], {"role": "user", "content": "updated"}]
+    assert edited["fields"] == [{"field": "/status", "value": "ready"}]
+    assert edited["behavior"] == ["Explain status"] and not edited["contains"]
+    assert "Expected decision" not in screen.split("Edit scenario")[-1]
     path.unlink()
 
 
@@ -451,6 +505,21 @@ def check(root):
     assert saved["candidate"]["links"] == [dict(method="behavior", index=0, requirement="R01",
                                                  justification="Read the explanation")]
     assert saved["original"]["links"][0]["method"] == "equals"
+    # Correct just one of two mappings on a historical registered proposal.
+    mapped["analysis"]["register"]["requirements"].append(
+        dict(id="R02", classification="inferred", interpretation="Trace at the cutoff"))
+    mapped["candidate"]["behavior"] = ["Explain next steps"]
+    mapped["candidate"]["links"].append(saved["candidate"]["links"][0])
+    draft_path.write_text(json.dumps(mapped))
+    code, screen = terminal(project, ["review", "--no-color"],
+                            "e\n11\n2\nR02\nThe parcel reached the cutoff\nq\n")
+    assert code == 0 and "Previous link  R01" in screen and "Source unavailable" in screen, screen
+    saved = json.loads(draft_path.read_text())
+    assert saved["candidate"]["equals"] == saved["original"]["equals"]
+    assert saved["original"]["links"] == mapped["candidate"]["links"]
+    assert saved["candidate"]["links"] == [
+        mapped["candidate"]["links"][1],
+        dict(method="equals", index=0, requirement="R02", justification="The parcel reached the cutoff")]
     draft_path.unlink()
     proposal = group / "trial-0.draft"
     proposal.write_text(json.dumps(draft))

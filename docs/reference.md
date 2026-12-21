@@ -220,6 +220,22 @@ When several drafts share an output conflict, review asks one question before sh
 
 For scripts, add `--dry-run` to a resolution command to inspect each change and remaining source conflicts. Run the command again without `--dry-run` to update the current pending group. Inspect `draft.original` for the initial proposal and `draft.resolution` for the issue, choice, template and reviewed reply. The skill and accepted fixtures stay unchanged. Each draft still needs separate acceptance.
 
+Press **E** to edit the pending scenario. Press Enter at the menu to return without changes. A saved edit stays pending even if you quit. The first edit preserves the initial proposal in `draft.original`.
+
+| Choose | What you can change |
+|---|---|
+| 1 | Select a message and replace its content. Its role stays the same. |
+| 2, 3 | Set a decision and its allowed labels, or set an exact reply. An exact reply replaces required fragments. |
+| 4–6 | For agents with tools, edit the required sequence, forbidden tools or a simulated response. Choose text, JSON, an error or removal. |
+| 7, 8 | Change priority or open the candidate JSON in the executable named by `EDITOR`. Use the editor for multiline text or changes to several fields together. |
+| 9, 10 | Replace literal checks with a behavior criterion or remove them when another check remains. |
+| 11 | For a proposal with a register, correct one check’s requirement ID and explanation while keeping the check itself. |
+| 12–14 | Add or replace a required fragment, JSON output field or behavior criterion. A fragment replaces an exact reply. JSON fields require a separate check from decisions and literal replies. |
+
+The menu shows applicable choices. Guided edits ask for links when you add or change checks in a registered draft. Compare each interpretation with the cited instruction, condition and scenario. The external editor lets you change links directly. Review flags outstanding source and observation problems after saving. A saved edit can still require clarification or confirmation before acceptance.
+
+A failed `--accept` returns a nonzero status and a JSON diagnostic on standard output. Inspect `message` and run `agc review --list` before retrying.
+
 Press **V** to inspect the full draft as JSON. The default view shows structured inputs and simulated results by field. For example, `/items/0/qty` is the quantity on the first item.
 
 Check the decision and the exact reply separately. Suppose the expected label is `WAIT 1` and the other allowed label is `TRACE`. Returning `TRACE` gives the wrong decision. Returning `WAIT 1 WAIT 1` can give the right decision and still fail an exact reply of `WAIT 1`. Review uses the proposed labels to illustrate these differences. The examples do not add tests to your suite.
