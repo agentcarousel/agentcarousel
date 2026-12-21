@@ -6,8 +6,8 @@ Start with [the four-command walkthrough](#try-a-skill-and-an-agent), [a recorde
 
 ## Install AgentCarousel
 
-The four-command workflow is in development for **AgentCarousel 0.17.0**. Use the local development build to try it.
-To build the development version locally, start at the root of the source checkout.
+The four-command workflow requires **AgentCarousel 0.17.0** or later.
+To build this version locally, start at the root of the source checkout.
 Use Rust 1.95 or later on macOS or Linux.
 
 ```sh
@@ -17,7 +17,7 @@ agc --version
 agc carousel --help
 ```
 
-Check that the version reads `agc 0.17.0-dev.0`. The PATH change applies to this
+Check that the version reads `agc 0.17.0`. The PATH change applies to this
 shell and its child processes. For a published version, see the
 [installation options](../README.md#installation).
 
