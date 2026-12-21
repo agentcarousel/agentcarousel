@@ -85,4 +85,16 @@ python3 scripts/test-carousel-terminal.py
 
 The integration tests live in [framework_discovery.rs](../crates/agentcarousel/tests/framework_discovery.rs), [portable_projects.rs](../crates/agentcarousel/tests/portable_projects.rs) and [assurance_evidence.rs](../crates/agentcarousel/tests/assurance_evidence.rs). The [terminal suite](../scripts/test-carousel-terminal.py) exercises the real CLI, including skip, quit, decline and approval.
 
-When changing a check, pair a valid example with a nearly identical example that violates one rule. Assert the reason for failure and inspect the saved evidence. A test that fails for an unrelated reason can hide a broken check. Update this map when the owning function, record or test changes.
+When changing a check, pair a valid example with a nearly identical example that violates one rule. Assert the reason for failure and inspect the saved evidence. A test that fails for an unrelated reason can hide a broken check.
+
+## Maintaining this map
+
+Update the affected entries in the same change as the implementation. For each new or changed capability, make sure a reader can answer these questions.
+
+1. What claim does AGC make, and where does that claim stop?
+2. What observation supports the claim? What happens if it is missing?
+3. Which file and function decide the outcome?
+4. Which regression tests show a valid case passing and the intended violation being caught?
+5. Which saved record lets another person inspect the result?
+
+Remove obsolete entries and fix moved links, symbols and test commands. If the change affects what users can conclude, update the [plain-English walkthrough](assurance.md) too. Check the affected references and run the relevant tests. Confirm that each test filter matched the intended tests.
