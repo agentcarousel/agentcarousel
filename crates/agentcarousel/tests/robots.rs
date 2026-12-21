@@ -15,15 +15,28 @@ fn call(dir: &Path, args: &[&str], success: bool) -> Value {
 }
 
 #[test]
-fn machine_options_stay_out_of_human_help_and_skip_project_setup() {
+fn ordinary_help_points_to_robots_without_listing_machine_flags() {
+    for arg in ["--help", "-h", "help"] {
+        let help = Command::cargo_bin("agc")
+            .unwrap()
+            .arg(arg)
+            .assert()
+            .success();
+        let text = String::from_utf8_lossy(&help.get_output().stdout);
+        let (_, advanced) = text.split_once("Advanced commands").unwrap();
+        assert!(advanced.lines().any(|line| {
+            line.split_whitespace().next() == Some("robots")
+                && line.contains("Inspect commands and saved results for coding agents")
+        }));
+        assert!(!text.contains("--attempt"));
+        assert!(!text.contains("--brief"));
+    }
+}
+
+#[test]
+fn robot_commands_skip_project_setup() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
-    let help = Command::cargo_bin("agc")
-        .unwrap()
-        .args(["--help", "--no-color"])
-        .assert()
-        .success();
-    assert!(!String::from_utf8_lossy(&help.get_output().stdout).contains("robots"));
     for path in ["", "lookup", "map", "commands", "results"] {
         let mut cmd = Command::cargo_bin("agc").unwrap();
         cmd.arg("robots")

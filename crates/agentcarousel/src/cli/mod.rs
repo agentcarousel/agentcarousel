@@ -103,8 +103,7 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Inspect the CLI and assurance source map as JSON
-    #[command(hide = true)]
+    /// Inspect commands and saved results for coding agents
     Robots(robots::Args),
     /// Choose your model and server
     Config(profile::Args),

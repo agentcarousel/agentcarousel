@@ -15,11 +15,13 @@ agc robots lookup review/output.rs
 
 Use `agc robots lookup gate_on_rules --show` to read just that code. For ambiguous names, qualify the symbol with a path suffix, for example `agc robots lookup cli/verify.rs:verify --show`. If a symbol moved, check the current source before relying on a saved range.
 
-The lookup itself lives in `src/cli/robots.rs`. [`bounds` 196–240](../crates/agentcarousel/src/cli/robots.rs#L196-L240) resolves symbols and [`inspect` 242–350](../crates/agentcarousel/src/cli/robots.rs#L242-L350) checks or refreshes the links. See the [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 87–114](../crates/agentcarousel/tests/robots.rs#L87-L114) regression test.
+Run `agc --help` to find `robots` under Advanced commands. [`ordinary_help_points_to_robots_without_listing_machine_flags` 18–34](../crates/agentcarousel/tests/robots.rs#L18-L34) checks all three help forms.
 
-For CLI failures, [`parse_error` 309–380](../crates/agentcarousel/src/cli/mod.rs#L309-L380) handles invalid arguments and [`run_validate` 85–183](../crates/agentcarousel/src/cli/validate.rs#L85-L183) reports missing inputs and fixture errors. Inspect `data.messages` for validation details. The [`piped_workflows_keep_their_status_and_report_actionable_errors` 115–130](../crates/agentcarousel/tests/robot_mode.rs#L115-L130) test checks the exit codes and JSON fields.
+The lookup itself lives in `src/cli/robots.rs`. [`bounds` 196–240](../crates/agentcarousel/src/cli/robots.rs#L196-L240) resolves symbols and [`inspect` 242–350](../crates/agentcarousel/src/cli/robots.rs#L242-L350) checks or refreshes the links. See the [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 100–127](../crates/agentcarousel/tests/robots.rs#L100-L127) regression test.
 
-For local execution, [`commands` 113–184](../crates/agentcarousel/src/cli/robots.rs#L113-L184) describes the transport. See [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 117–140](../crates/agentcarousel/tests/robots.rs#L117-L140). A live subprocess can use simulated tool results.
+For CLI failures, [`parse_error` 308–379](../crates/agentcarousel/src/cli/mod.rs#L308-L379) handles invalid arguments and [`run_validate` 85–183](../crates/agentcarousel/src/cli/validate.rs#L85-L183) reports missing inputs and fixture errors. Inspect `data.messages` for validation details. The [`piped_workflows_keep_their_status_and_report_actionable_errors` 115–130](../crates/agentcarousel/tests/robot_mode.rs#L115-L130) test checks the exit codes and JSON fields.
+
+For local execution, [`commands` 113–184](../crates/agentcarousel/src/cli/robots.rs#L113-L184) describes the transport. See [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 130–153](../crates/agentcarousel/tests/robots.rs#L130-L153). A live subprocess can use simulated tool results.
 
 ## Trace a generated test
 

@@ -1,6 +1,6 @@
 # Agent and automation commands
 
-Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. All robot commands work offline. Only results by history ID reads configuration to locate the history database. They have their own help page, separate from the main command list.
+Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. All robot commands work offline. Only results by history ID reads configuration to locate the history database. Find `robots` under Advanced commands in `agc --help`. Run `agc robots --help` for its commands and `agc robots results --help` for review filters.
 
 From the AgentCarousel repository root, build the local CLI with `cargo build --locked -p agentcarousel --bin agc`. Use `./target/debug/agc` in place of `agc` below if the installed version is older.
 
