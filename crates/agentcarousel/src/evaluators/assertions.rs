@@ -85,12 +85,16 @@ fn excerpt(text: &str) -> String {
 }
 
 fn output_field(output: &str, field: Option<&str>) -> Option<String> {
+    field_value(output, field).as_ref().map(json_to_string)
+}
+
+pub(super) fn field_value(output: &str, field: Option<&str>) -> Option<Value> {
     let parsed: Value = serde_json::from_str(output).ok()?;
     let field = field?;
     if field.starts_with('/') {
-        parsed.pointer(field).map(json_to_string)
+        parsed.pointer(field).cloned()
     } else {
-        parsed.get(field).map(json_to_string)
+        parsed.get(field).cloned()
     }
 }
 

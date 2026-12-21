@@ -57,6 +57,8 @@ agc robots results RUN_ID --case routing/check --attempt 2
 
 The summary gives run totals and a row per case. A successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
 
+A case can pass and still appear under `--review` for `rubric_check_failed` or `rubric_unobserved`. Inspect `observations[].diagnostics.rubric_checks` with `--case`. Each entry gives the rubric ID, whether the reply or selected field was observed, and whether the automatic assertion passed. Missing replies, invalid JSON for field checks, missing fields and JSON null count as unobserved. A negative assertion can still pass on missing input. These entries describe fixture auto-checks independently of any judge. Older records, skipped or errored attempts and items without an automatic assertion may lack entries. Absence supplies no proof of success.
+
 For a recorded stdio agent, an attempt with both observed calls and simulated results adds `acknowledgement_unverified` to `review`. Read `acknowledgement_limit` for the reason. This applies to summaries, case details and the selected attempt. It leaves scores unchanged. AGC cannot tell which calls require confirmation. If the owner requires the agent to wait, [check separately for premature success](assurance.md#did-the-agent-wait-for-confirmation). Missing adapter or attempt data can also leave the question unanswered without this flag.
 
 For example, a required pair of calls can pass even after a second submission. This case needs review.

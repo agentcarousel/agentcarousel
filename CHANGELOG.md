@@ -18,6 +18,8 @@ the full trace and require human judgment for duties the checks cannot verify.
 
 ### Changed
 
+- Review passing attempts with failed or unobserved automatic rubric checks in the carousel summary and `agc robots results --review`. Scoring thresholds are unchanged.
+
 - Use `agc scan` for workspace inventory. Use `agc config` to set model defaults
   and inspect the request before approving remote discovery.
 - Review conflicting expectations before accepting a proposal. Existing fixtures
