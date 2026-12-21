@@ -30,9 +30,11 @@ agc eval --target local --runs 5
 
 ## Global options
 
+Run `agc` for a short guide. For scripts, start with [`agc robots commands --brief`](robots.md) to discover commands without opening a project.
+
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--json` | boolean | off | No | Request structured output where supported. Many commands also switch to JSON when stdout is piped. |
+| `--json` | boolean | off | No | Emit JSON on stdout. Piping selects JSON automatically, with [exceptions for help, version and native output](robots.md#interface-design). |
 | `-q, --quiet` | boolean | off | No | Suppress nonessential output where supported. |
 | `-v, --verbose` | count | `0` | No | Increase verbosity. Two occurrences on eval enable judge debugging. |
 | `--no-color` | boolean | off | No | Disable color. |
@@ -390,7 +392,7 @@ Examples using `fixtures/hello/` assume a suite you created at that path. For a 
 
 ## agc validate
 
-Check fixtures for schema errors, ID format, weight sums, and path safety. Outside a project, scans `.` when no path is given.
+Check fixtures for schema errors, ID format, weight sums, and path safety. Outside a project, scans the current directory when no path is given.
 
 ```bash
 agc validate [paths] [flags]
@@ -409,9 +411,9 @@ agc validate fixtures/hello/ --json  # machine-readable output
 agc validate --strict                   # treat warnings as errors
 ```
 
-Exits `0` when there are no reported errors, or `2` for validation errors, including an unreadable schema on a discovered fixture. Strict mode also exits `2` on warnings. Check that validation actually discovered your fixtures.
+Exits `0` when there are no reported errors, or `2` for validation errors, including an unreadable schema on a discovered fixture. Strict mode also exits `2` on warnings. A missing input path exits `5`. Inspect `data.messages` for file-level errors and `data.atf_summary.fixture_files_loaded` for the number of files loaded. An existing directory can contain zero fixtures.
 
-`agc validate` currently reads the schema from `./schemas/skill-definition.schema.json` and fails with `schema error: No such file or directory` in a directory without it. Fetch it once with `curl -fsSL --create-dirs -o schemas/skill-definition.schema.json https://agentcarousel.com/schemas/fixture/v1.json`, or pass `--schema`.
+With the default settings, `agc validate` uses `./schemas/skill-definition.schema.json` if present and the embedded schema otherwise. Pass `--schema` to select another file.
 
 ---
 
@@ -535,6 +537,8 @@ agc batch fetch <batch-id>    # wait for completion and evaluate the collected r
 | `--config <file>` | path | auto-discovered | No | Config file. Place this before `list` or `show`. |
 | `-l, --limit <n>` | integer | `20` | No | Number of runs for `list`. |
 | `-j, --json` | boolean | off | No | JSON output for `list` or `show`. On `show` with terminal stdout, `-j` emits the raw run. The global JSON mode emits the standard envelope. |
+
+For a compact list of cases to investigate, including passes with unmatched calls, use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run).
 
 Inspect SQLite history. For runs with attempt records, `agc report show RUN_ID --verbose` shows each attempt's status and observed calls in the terminal. Compare required and forbidden tools with the calls the agent made. The simulated result count tells you how many tool responses agc supplied.
 
@@ -871,7 +875,7 @@ Not included in release binaries. Build from source with `cargo install agentcar
 
 ## agc completions
 
-Print a shell completion script.
+Print a shell completion script. Redirection keeps the script intact. Add `--json` to read the script from `data.script`.
 
 ```bash
 agc completions bash >> ~/.bashrc
@@ -890,7 +894,7 @@ agc completions fish > ~/.config/fish/completions/agc.fish
 | `-y, --yes` | boolean | off | No | Skip confirmation. |
 | `--feature <name>` | string | unset | No | Legacy compatibility option. The updater ignores it. |
 
-Check for and install a newer release.
+Check for and install a newer release. With `--json` or redirected stdout, use `--check` to inspect availability. Installation requires `--yes` in this mode.
 
 ```bash
 agc update           # upgrade in place

@@ -15,7 +15,6 @@ pub struct JsonOutput {
 pub struct JsonError {
     pub code: &'static str,
     pub message: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub suggestions: Vec<String>,
 }
 
@@ -41,7 +40,7 @@ impl JsonOutput {
     pub fn print(&self) {
         println!(
             "{}",
-            serde_json::to_string_pretty(self).unwrap_or_else(|_| r#"{"ok":false}"#.to_string())
+            serde_json::to_string(self).unwrap_or_else(|_| r#"{"ok":false}"#.to_string())
         );
     }
 }
@@ -51,12 +50,51 @@ impl JsonError {
         Self {
             code,
             message: message.into(),
-            suggestions: Vec::new(),
+            suggestions: vec![match code {
+                "config_error" => "agc doctor",
+                "not_found" | "run_not_found" | "history_error" => "agc report list",
+                "validation_failed" | "no_fixtures" | "no_fixtures_found" => "agc validate --help",
+                "verification_failed" | "nonconformant" => "agc verify --help",
+                _ => "agc robots commands",
+            }
+            .into()],
         }
     }
 
     pub fn with_suggestions(mut self, suggestions: impl IntoIterator<Item = String>) -> Self {
-        self.suggestions = suggestions.into_iter().collect();
+        let values: Vec<_> = suggestions.into_iter().collect();
+        if !values.is_empty() {
+            self.suggestions = values;
+        }
         self
     }
+}
+
+/// Preserve the string error used by project commands and earlier robot clients.
+pub(super) fn legacy_error(code: &str, message: &str, hint: &str) -> Value {
+    serde_json::json!({"error":message,"code":code,"message":message,"suggestions":[hint]})
+}
+
+/// Retain diagnostics for existing callers that read stderr.
+pub(super) fn failure(
+    json: bool,
+    command: &'static str,
+    status: super::exit_codes::ExitCode,
+    message: String,
+) -> i32 {
+    use super::exit_codes::ExitCode;
+    if json {
+        let code = match status {
+            ExitCode::NotFound => "not_found",
+            ExitCode::ConfigError => "config_error",
+            _ => "runtime_error",
+        };
+        JsonOutput::err(
+            command,
+            JsonError::new(code, &message).with_suggestions([format!("agc {command} --help")]),
+        )
+        .print();
+    }
+    eprintln!("error: {message}");
+    status.as_i32()
 }

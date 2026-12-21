@@ -27,6 +27,7 @@ mod project;
 mod promote;
 mod report;
 mod reviewer_mappings;
+mod robots;
 mod safe_extract;
 mod scope;
 mod severity;
@@ -102,6 +103,9 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Inspect the CLI and assurance source map as JSON
+    #[command(hide = true)]
+    Robots(robots::Args),
     /// Choose your model and server
     Config(profile::Args),
     /// Set up tests for a skill or agent without changing application files
@@ -159,13 +163,10 @@ pub fn run() -> i32 {
     CompleteEnv::with_factory(Cli::command).complete();
 
     let stdout_is_tty = std::io::stdout().is_terminal();
-    if !stdout_is_tty && std::env::args_os().len() == 1 {
-        print_compact_help();
-        return exit_codes::ExitCode::Ok.as_i32();
-    }
-
-    // Only build the full help tree when clap requests it.
-    let mut cli = match Cli::command()
+    // Let clap validate global flags even when the command is omitted.
+    let matches = Cli::command()
+        .subcommand_required(false)
+        .arg_required_else_help(false)
         .try_get_matches()
         .or_else(|err| match err.kind() {
             clap::error::ErrorKind::DisplayHelp
@@ -173,15 +174,23 @@ pub fn run() -> i32 {
                 help::command().try_get_matches()
             }
             _ => Err(err),
-        })
-        .and_then(|matches| Cli::from_arg_matches(&matches))
-    {
-        Ok(cli) => cli,
-        Err(error) => {
-            let _ = error.print();
-            return error.exit_code();
+        });
+    let mut cli = match matches.and_then(|matches| {
+        if matches.subcommand().is_none() {
+            print_compact_help(matches.get_flag("json") || !stdout_is_tty);
+            return Ok(None);
         }
+        Cli::from_arg_matches(&matches).map(Some)
+    }) {
+        Ok(Some(cli)) => cli,
+        Ok(None) => return 0,
+        Err(error) => return parse_error(error, stdout_is_tty),
     };
+
+    // Repository inspection needs neither a configured project nor a model.
+    if let Command::Robots(args) = cli.command {
+        return robots::run(args);
+    }
 
     let json_mode = cli.json || !stdout_is_tty;
     if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
@@ -260,7 +269,7 @@ pub fn run() -> i32 {
         .as_deref()
         .map(config::expand_tilde);
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
-        Command::Config(_) => unreachable!(),
+        Command::Config(_) | Command::Robots(_) => unreachable!(),
         Command::Scan(a) => framework::finish(
             framework::inventory(a, json_mode, globals.verbose > 0),
             json_mode,
@@ -272,7 +281,7 @@ pub fn run() -> i32 {
         ),
         Command::Discover(a) => framework::discover::run(a, json_mode, globals.quiet),
         Command::Review(a) => framework::finish(framework::review::run(a, json_mode), json_mode),
-        Command::Trust(a) => framework::finish(framework::trust::run(a), json_mode),
+        Command::Trust(a) => framework::finish(framework::trust::run(a, json_mode), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),
         Command::Test(args) => test::run_test(args, &config, &globals),
         Command::Eval(args) => eval::run_eval_command(args, &config, &globals),
@@ -284,9 +293,12 @@ pub fn run() -> i32 {
         Command::Promote(args) => promote::run_promote(args, &globals),
         Command::Export(args) => export::run_export(args, &globals),
         Command::Verify(args) => verify::run_verify(args, &globals),
-        Command::Completions(args) => completions::run_completions(args),
-        Command::Update(args) => update::run_update(args),
-        Command::Doctor(args) => doctor::run_doctor(args, &config),
+        Command::Completions(args) => completions::run_completions(args, cli.json),
+        Command::Update(args) => update::run_update(args, json_mode),
+        Command::Doctor(mut args) => {
+            args.json |= json_mode;
+            doctor::run_doctor(args, &config)
+        }
         Command::Metrics(args) => metrics::run_metrics(args, &globals),
         Command::Compliance(args) => compliance::run_compliance(args, &globals, &config),
         Command::Scope(args) => scope::run_scope(args, &globals),
@@ -294,8 +306,99 @@ pub fn run() -> i32 {
     })
 }
 
-fn print_compact_help() {
-    let _ = help::command().print_help();
+fn parse_error(error: clap::Error, stdout_is_tty: bool) -> i32 {
+    use clap::error::ErrorKind;
+    // No matches are available on parse failure. Ignore literal values after --.
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .take_while(|a| a != "--")
+        .collect();
+    let json = args.iter().any(|a| a == "--json");
+    let mut words = args
+        .iter()
+        .filter_map(|a| a.to_str())
+        .filter(|a| !a.starts_with('-'))
+        .peekable();
+    let robot = words.peek() == Some(&"robots");
+    match error.kind() {
+        ErrorKind::DisplayVersion if json => println!(
+            "{}",
+            serde_json::json!({"version":env!("CARGO_PKG_VERSION")})
+        ),
+        ErrorKind::DisplayHelp if json => {
+            println!("{}", serde_json::json!({"help":error.to_string()}))
+        }
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+            let _ = error.print();
+        }
+        _ if json || !stdout_is_tty || robot => {
+            let message = if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+                "Missing required argument or subcommand".to_owned()
+            } else {
+                let rendered = error.to_string();
+                rendered
+                    .lines()
+                    .take_while(|line| !line.trim().is_empty())
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .trim_start_matches("error: ")
+                    .to_owned()
+            };
+            let mut tree = Cli::command();
+            tree.build();
+            let mut cmd = &tree;
+            let mut hint = String::from("agc robots commands");
+            for word in words {
+                let Some(sub) = cmd.find_subcommand(word) else {
+                    break;
+                };
+                hint.push(' ');
+                hint.push_str(sub.get_name());
+                cmd = sub;
+            }
+            if robot {
+                println!("{}", output::legacy_error("invalid_args", &message, &hint));
+            } else {
+                // Piped callers may still read the diagnostic from stderr.
+                if !json {
+                    eprintln!("error: {message}");
+                }
+                output::JsonOutput::err(
+                    "agc",
+                    output::JsonError::new("invalid_args", message).with_suggestions([hint]),
+                )
+                .print();
+            }
+            return exit_codes::ExitCode::ValidationFailed.as_i32();
+        }
+        _ => {
+            let _ = error.print();
+        }
+    }
+    error.exit_code()
+}
+
+fn print_compact_help(json: bool) {
+    let about = "Test AI agents and verify evidence.";
+    let steps = ["agc init", "agc discover", "agc review", "agc carousel"];
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "about": about,
+                "workflow": steps,
+                "inspect": "agc robots commands [PATH...] --brief",
+                "help": "agc --help",
+                "json": "--json or pipe stdout",
+            })
+        );
+    } else {
+        println!(
+            "agc · {about}\n\n{}\n\nRun agc --help for commands or agc robots for JSON options.",
+            steps.join("\n")
+        );
+    }
 }
 
 fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {

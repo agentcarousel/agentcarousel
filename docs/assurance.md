@@ -56,6 +56,8 @@ Actions need different evidence. If an agent says “I did not issue a refund,�
 
 Order matters too. A default [tool sequence](fixture-format.md#tool_sequence) of `lookup → submit` can match `submit → lookup → submit`. The expected calls appear in order, but a submission happened too early. Use strict ordering when the entire list must match. If other calls are allowed, inspect the trace for the specific prohibited behavior before claiming the prerequisite always held.
 
+Use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run) to find passes that deserve a closer look. A passing sequence can leave observed calls unmatched. For example, a check for `lookup → submit` can pass with a second submission. Inspect `diagnostics.tool_match.unmatched_calls` on each attempt. Position 3 points to the third entry of `observed_calls`. Check the instruction before treating it as a violation. A permitted audit call could also appear here. If the contract permits exactly two calls, set `order: strict` on both entries. The `validate --strict` flag only changes how validation handles warnings.
+
 ### 4. Read the attempts before drawing a conclusion
 
 Run `agc carousel` with the reviewed suite. Inspect individual attempts with `agc report show RUN_ID --verbose`. Record which version, model, inputs and execution mode produced the evidence. A replay tells you how saved responses score. A live run samples the current target. A model judge can help assess meaning, but a favorable judgment cannot override a failed deterministic rule.

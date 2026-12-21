@@ -1,0 +1,96 @@
+# Agent and automation commands
+
+Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. All robot commands work offline. Only results by history ID reads configuration to locate the history database. They have their own help page, separate from the main command list.
+
+From the AgentCarousel repository root, build the local CLI with `cargo build --locked -p agentcarousel --bin agc`. Use `./target/debug/agc` in place of `agc` below if the installed version is older.
+
+```sh
+agc robots --help
+agc robots commands --brief
+agc robots commands robots lookup
+agc robots lookup gate_on_rules
+agc robots lookup gate_on_rules --show
+agc robots map
+```
+
+## Interface design
+
+Run `agc` for the four-step workflow or `agc robots` for a short JSON guide. Use `agc robots commands --brief` to find the command you need. Inspect a single path with `agc robots commands report show`, then run the command directly. Inspection uses the same parser as the interactive CLI.
+
+Every command accepts `--json` before or after the command path. A pipe or file redirect also selects JSON. The inspection commands under `agc robots` always use JSON. A few explicit output requests have their own behavior.
+
+- `--help` and `--version` keep their text output unless you also pass `--json`.
+- `agc completions bash` writes a script for the shell. Add `--json` to read it from `data.script`.
+- Reports written to files keep the requested format. `agc compliance report --oscal` without an output file writes the OSCAL JSON document directly.
+
+Read one JSON value from stdout, keep stderr separate for diagnostics and check the exit status. A completed test can return results with exit 1. Inspect the cases even if the response says `ok: true`.
+
+### Handle errors
+
+Robot inspection and project commands retain their string `error` field. Read `code`, `message` and `suggestions` next to it. For example, `agc robots lookup verify --show` exits 2 when several entries match.
+
+```json
+{"code":"ambiguous","error":"Multiple matches","message":"Multiple matches","suggestions":["Use path.rs:symbol or omit --show"]}
+```
+
+Other commands use an `error` object with the same three fields. For example, `agc report show` without a run ID exits 2 and suggests `agc robots commands report show`. For a failed fixture validation, inspect `data.messages` for the files to fix.
+
+| Exit | Robot inspection | Existing workflow |
+|---|---|---|
+| 0 | Success | Success |
+| 1 | No matching symbol, command path, run, case or attempt | Failed check or gate |
+| 2 | Invalid arguments or ambiguous source request | Invalid arguments or validation failure |
+| 3 | — | Configuration error |
+| 4 | Map, history, file or configuration error | Runtime error |
+| 5 | — | Resource missing |
+
+## Inspect a saved run
+
+Start with the run ID printed by `agc eval` or `agc carousel`. Use the same history configuration as the original run. You can also supply a raw `run.json`, its directory, or the JSON output of `agc eval` or `agc report show`. An existing path takes precedence over a history ID. This reads local data without executing the target or verifying an archive.
+
+```sh
+agc robots results RUN_ID
+agc robots results RUN_ID --review
+agc robots results RUN_ID --case routing/check
+agc robots results RUN_ID --case routing/check --attempt 2
+```
+
+The summary gives run totals and a row per case. A successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
+
+For example, a required pair of calls can pass even after a second submission. This case needs review.
+
+```json
+{"id":"routing/check","status":"passed","attempts":3,"review":["unmatched_tool_call"],"unmatched":{"submit":3},"affected_attempts":3}
+```
+
+Here `unmatched` counts calls by tool across attempts. `affected_attempts` counts each affected attempt once. Check the contract before changing the test. When extra calls are forbidden and the whole order is fixed, put `order: strict` on each entry. See [sequence matching](fixture-format.md#tool_sequence).
+
+Use `--case` for required and forbidden names, checks and observed calls. Add `--attempt` to select one recorded number, starting at 1. In `observations`, compare each attempt’s `diagnostics.tool_match` positions with its own `observed_calls`. The output omits captured replies. The representative trace in `agc report show` can contain arguments and results for only one attempt. Do not attribute those details to another attempt.
+
+A missing `tool_match` leaves the matching policy unknown. For example, `matching_unavailable` can mean the run predates this evidence. `tools_unobserved` means the required observation was unavailable. Never infer zero extra calls from either signal.
+
+## Look up code
+
+`agc robots lookup QUERY` returns a JSON object with a `matches` array. Each match gives the repository-relative `path`, the mapped `symbol`, and one-based inclusive `start` and `end` lines computed from the current checkout. A query can be a substring of the path or symbol. Use `--root PATH` to select another AgentCarousel checkout.
+
+| To find | Command |
+|---|---|
+| All mapped checks for shared output review | `agc robots lookup review/output.rs` |
+| Only the part of discovery that checks approval | `agc robots lookup discover.approval --show` |
+| The single-run verifier when several files define `verify` | `agc robots lookup cli/verify.rs:verify --show` |
+
+Use `--show` to include the matching lines as a `source` string. It requires one match. If several names match, narrow the query with a path suffix and a colon. Lookup searches mapped entries only.
+
+## Maintain the map
+
+`agc robots map` checks the recorded line numbers and links against the checkout. It reports `checked` and `updated` counts. A stale range fails the check and leaves the map untouched.
+
+`agc robots map --write` refreshes the mapped ranges in `docs/assurance-code-map.md`. Both commands accept `--root PATH`. Correct renamed symbols, missing files and ambiguous definitions before retrying. Inspect the resulting diff. The checker can locate mapped functions and selected sections but cannot tell whether a new capability is missing or the description is accurate.
+
+## Inspect command options
+
+`agc robots commands [PATH...]` returns the requested command path, immediate subcommands and argument metadata from the current binary. For example, `agc robots commands report show` lists the options for viewing a run without reading any run history. For enumerated arguments, `choices` lists the visible values. The CLI parser still checks combinations of options.
+
+Use `--brief` for a shorter argument list. A trailing `*` marks a required argument. An option ending in `=VALUE` takes a value. For example, `agc robots commands robots lookup --brief` includes `query*`, `--show` and `--root=VALUE`.
+
+For a local adapter, inspect `agc robots commands eval`. The `agent-cmd` entry describes the required `--execution-mode live` and points to `--mock-dir` for simulated tool results. AGC can run the subprocess without a generator model. Review the executable first because it can contact its own services.

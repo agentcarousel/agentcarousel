@@ -89,6 +89,10 @@ lasting changes, check independent service records such as committed transaction
 
 With a [local target](local-agents.md) or [custom adapter](agent-adapter.md), agc checks this sequence against calls it receives from the process or HTTP service. Other runs synthesize expected calls as `fixture_expectation` steps and look up replies in mocks. Evidence for synthesized tool traces carries the `tool_calls_not_observed` limitation.
 
+For fully observed calls, each completed attempt records `diagnostics.tool_match`. Its `orders` and `matched_calls` follow the fixture entries. Each match is a one-based position in that attempt’s `observed_calls`, or `null` for a missing match. Strict entries compare by position against the full list. Subsequence entries take the earliest remaining match in order. Each unordered entry takes the first matching call independently. Different checks can share a call.
+
+`unmatched_calls` lists positions unused by those checks, including calls when no sequence was specified. An unused call can be legitimate. On a failed sequence it can also reflect a wrong argument or a missing prerequisite. Review the trace and contract. Older runs and simulated or incomplete observations may omit `tool_match`. An absent record leaves coverage unknown.
+
 ### forbidden_tools
 
 Names of tools the agent must not call, matched exactly against the tool name:

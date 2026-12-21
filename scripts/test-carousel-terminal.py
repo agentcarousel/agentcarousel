@@ -326,7 +326,24 @@ def check_shared_output(root):
 
 
 
+def check_robot_mode(root):
+    code, guide = terminal(root, [])
+    assert code == 0 and "agc init" in guide and "agc --help" in guide and len(guide) < 300, guide
+    code, data = terminal(root, ["--json"])
+    assert code == 0 and json.loads(data)["workflow"][0] == "agc init", data
+    code, data = terminal(root, ["robots"])
+    assert code == 0 and json.loads(data)["exit"]["1"] == "not found", data
+    code, data = terminal(root, ["robots", "lookup"])
+    assert code == 2 and json.loads(data)["code"] == "invalid_args", data
+    for args in (["--json", "report", "show"], ["report", "show", "--json"]):
+        code, data = terminal(root, args)
+        assert code == 2 and json.loads(data)["error"]["code"] == "invalid_args", data
+    code, text = terminal(root, ["report", "show", "--no-color"])
+    assert code == 2 and "Usage:" in text and "RUN_ID" in text, text
+
+
 def check(root):
+    check_robot_mode(root)
     check_shared_output(root)
     check_review_navigation(root)
     check_config(root / "profiles")

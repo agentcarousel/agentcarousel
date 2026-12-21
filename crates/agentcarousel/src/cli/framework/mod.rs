@@ -237,7 +237,10 @@ fn confirm(question: &str) -> Result<(), String> {
 pub fn finish(result: Result<(), String>, json: bool) -> i32 {
     if let Err(e) = result {
         if json {
-            println!("{}", serde_json::json!({"error":e}))
+            println!(
+                "{}",
+                super::output::legacy_error("project_error", &e, "agc doctor")
+            )
         }
         eprintln!("error: {}", super::view::safe(&e));
         4

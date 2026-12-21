@@ -330,9 +330,14 @@ fn run_report(args: ReportArgs, globals: &GlobalOptions, model_filter: Option<&s
     if args.framework == "all" {
         let out_dir = args.out.clone().unwrap();
         if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            eprintln!("error creating output directory: {e}");
-            return ExitCode::RuntimeError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "compliance",
+                ExitCode::RuntimeError,
+                format!("creating output directory: {e}"),
+            );
         }
+        let mut paths = Vec::new();
         for fw in &frameworks {
             let scores = compute_control_scores_with_registry(
                 &registry,
@@ -344,10 +349,21 @@ fn run_report(args: ReportArgs, globals: &GlobalOptions, model_filter: Option<&s
             let md = render_framework_compliance_report(&scores, fw, args.skill.as_deref(), &[]);
             let path = out_dir.join(format!("compliance_{fw}.md"));
             if let Err(e) = std::fs::write(&path, &md) {
-                eprintln!("error writing {}: {e}", path.display());
-                return ExitCode::RuntimeError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "compliance",
+                    ExitCode::RuntimeError,
+                    format!("writing {}: {e}", path.display()),
+                );
             }
-            println!("wrote {}", path.display());
+            if globals.json {
+                paths.push(path);
+            } else {
+                println!("wrote {}", path.display());
+            }
+        }
+        if globals.json {
+            JsonOutput::ok("compliance", serde_json::json!({"paths":paths})).print();
         }
         return ExitCode::Ok.as_i32();
     }
@@ -379,7 +395,7 @@ fn run_report(args: ReportArgs, globals: &GlobalOptions, model_filter: Option<&s
             &[],
         );
         return match args.out {
-            Some(path) => write_output(&path, &content),
+            Some(path) => write_output(&path, &content, globals.json),
             None => {
                 print!("{content}");
                 ExitCode::Ok.as_i32()
@@ -390,7 +406,7 @@ fn run_report(args: ReportArgs, globals: &GlobalOptions, model_filter: Option<&s
     match args.out {
         Some(path) => {
             let md = render_framework_compliance_report(&scores, fw, args.skill.as_deref(), &[]);
-            write_output(&path, &md)
+            write_output(&path, &md, globals.json)
         }
         None => {
             print_compliance_terminal(&scores, fw, args.skill.as_deref(), model_filter);
@@ -399,12 +415,20 @@ fn run_report(args: ReportArgs, globals: &GlobalOptions, model_filter: Option<&s
     }
 }
 
-fn write_output(path: &std::path::Path, content: &str) -> i32 {
+fn write_output(path: &std::path::Path, content: &str, json: bool) -> i32 {
     if let Err(e) = std::fs::write(path, content) {
-        eprintln!("error writing {}: {e}", path.display());
-        ExitCode::RuntimeError.as_i32()
+        super::output::failure(
+            json,
+            "compliance",
+            ExitCode::RuntimeError,
+            format!("writing {}: {e}", path.display()),
+        )
     } else {
-        println!("wrote {}", path.display());
+        if json {
+            JsonOutput::ok("compliance", serde_json::json!({"path":path})).print();
+        } else {
+            println!("wrote {}", path.display());
+        }
         ExitCode::Ok.as_i32()
     }
 }

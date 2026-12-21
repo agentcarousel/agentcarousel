@@ -91,6 +91,8 @@ To install your build: `cargo install --path crates/agentcarousel --locked` puts
 
 When you add, change or remove an assurance capability, update the [assurance code map](docs/assurance-code-map.md#maintaining-this-map) in the same pull request. Keep its links current when moving code, records or tests. Update the [walkthrough](docs/assurance.md) if the change affects what users can conclude.
 
+Keep new machine-readable and agent-specific commands under [`agc robots`](docs/robots.md). Run `agc robots map` to check the line ranges in the code map.
+
 Everything is in one crate, `crates/agentcarousel/src/`.
 
 | Directory | What is there |

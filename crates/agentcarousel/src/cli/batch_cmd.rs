@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use super::config::{config_hash, ResolvedConfig};
 use super::exit_codes::ExitCode;
+use super::output::JsonOutput;
 use super::GlobalOptions;
 
 #[derive(Debug, Parser)]
@@ -48,8 +49,12 @@ fn run_status(batch_id: &str, globals: &GlobalOptions) -> i32 {
     {
         Some(k) => k,
         None => {
-            eprintln!("error: ANTHROPIC_API_KEY not set");
-            return ExitCode::ConfigError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "batch status",
+                ExitCode::ConfigError,
+                "ANTHROPIC_API_KEY not set".into(),
+            );
         }
     };
 
@@ -77,14 +82,18 @@ fn run_status(batch_id: &str, globals: &GlobalOptions) -> i32 {
     });
 
     match result {
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::RuntimeError.as_i32()
-        }
-        Ok((status_code, body)) if !status_code.is_success() => {
-            eprintln!("error: API returned {status_code}: {body}");
-            ExitCode::RuntimeError.as_i32()
-        }
+        Err(e) => super::output::failure(
+            globals.json,
+            "batch status",
+            ExitCode::RuntimeError,
+            e.to_string(),
+        ),
+        Ok((status_code, body)) if !status_code.is_success() => super::output::failure(
+            globals.json,
+            "batch status",
+            ExitCode::RuntimeError,
+            format!("API returned {status_code}: {body}"),
+        ),
         Ok((_, body)) => {
             let processing_status = body["processing_status"].as_str().unwrap_or("unknown");
             let total = body["request_counts"]["processing"].as_u64().unwrap_or(0)
@@ -95,6 +104,19 @@ fn run_status(batch_id: &str, globals: &GlobalOptions) -> i32 {
             let succeeded = body["request_counts"]["succeeded"].as_u64().unwrap_or(0);
             let errored = body["request_counts"]["errored"].as_u64().unwrap_or(0);
 
+            if globals.json {
+                JsonOutput::ok(
+                    "batch status",
+                    serde_json::json!({
+                        "batch_id": batch_id,
+                        "status": processing_status,
+                        "total": total,
+                        "counts": body["request_counts"],
+                    }),
+                )
+                .print();
+                return 0;
+            }
             println!(
                 "Batch {}  status={}",
                 style(batch_id).bold(),
@@ -131,19 +153,13 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
     let state = match BatchStateStore::load(batch_id, &state_dir) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!(
-                "error: could not load batch state for '{}': {}\n  hint: run this command from the same directory where you ran 'agc eval --execution-mode batch'",
-                batch_id, e
-            );
-            return ExitCode::RuntimeError.as_i32();
+            return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, format!("could not load batch state for '{}': {}\n  hint: run this command from the same directory where you ran 'agc eval --execution-mode batch'",
+                batch_id, e));
         }
     };
 
     if state.fixture_paths.is_empty() {
-        eprintln!(
-            "error: batch state has no fixture paths (was this batch submitted with an older version?)\n  hint: re-run 'agc eval --execution-mode batch' to generate a new batch"
-        );
-        return ExitCode::RuntimeError.as_i32();
+        return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, "batch state has no fixture paths (was this batch submitted with an older version?)\n  hint: re-run 'agc eval --execution-mode batch' to generate a new batch".into());
     }
 
     // Re-read fixtures from the stored paths.
@@ -153,15 +169,23 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         match load_fixture(&path) {
             Ok(f) => fixtures.push(f),
             Err(e) => {
-                eprintln!("error: failed to re-read fixture '{}': {}", path_str, e);
-                return ExitCode::RuntimeError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "batch fetch",
+                    ExitCode::RuntimeError,
+                    format!("failed to re-read fixture '{}': {}", path_str, e),
+                );
             }
         }
     }
 
     if fixtures.is_empty() {
-        eprintln!("error: no fixture cases found in stored paths");
-        return ExitCode::RuntimeError.as_i32();
+        return super::output::failure(
+            globals.json,
+            "batch fetch",
+            ExitCode::RuntimeError,
+            "no fixture cases found in stored paths".into(),
+        );
     }
 
     if !globals.quiet {
@@ -209,7 +233,7 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         judge_endpoint: config.judge.endpoint.clone(),
         effectiveness_threshold: config.eval.effectiveness_threshold,
         judge_max_tokens: config.judge.max_tokens,
-        progress: !globals.quiet,
+        progress: !globals.json && !globals.quiet,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -240,7 +264,15 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
     }
 
     // Print summary only — no per-case error spam.
-    print_terminal_summary(&run);
+    if globals.json {
+        JsonOutput::ok(
+            "batch fetch",
+            serde_json::json!({"batch_id":batch_id,"run_id":run.id,"summary":run.summary}),
+        )
+        .print();
+    } else {
+        print_terminal_summary(&run);
+    }
 
     if error_count > 0 && !globals.quiet {
         eprintln!(

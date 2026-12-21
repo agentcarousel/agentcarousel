@@ -267,6 +267,9 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
                     let strs: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                     JsonOutput::ok("export", serde_json::json!({ "paths": strs })).print();
                 } else {
+                    if paths.is_empty() {
+                        println!("no runs recorded");
+                    }
                     for path in paths {
                         println!("created {}", path.display());
                     }
@@ -339,7 +342,6 @@ fn export_last_n(
     }
     let listings = list_runs(n).map_err(|e| e.to_string())?;
     if listings.is_empty() {
-        println!("no runs recorded");
         return Ok(Vec::new());
     }
     if listings.len() < n {
