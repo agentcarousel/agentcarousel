@@ -1461,18 +1461,23 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             loop {
                 let c = &draft.candidate;
                 heading(&format!("Review  {} of {total}", index + 1));
-                eprintln!(
-                    "{}\nPriority  {}\nBasis  {}\nSource  {} {}\nWhy this matters  {}",
-                    safe(&c.description),
-                    safe(&c.severity),
-                    safe(&c.basis),
-                    safe(&c.source),
-                    match draft.source_verified {
-                        Some(true) => "(location found, verify the interpretation)",
-                        _ => "(unverified)",
-                    },
-                    safe(&c.why)
+                use super::super::view::{detail, prompt};
+                eprintln!("{}", prompt(safe(&c.description)).bold());
+                detail("Priority", safe(&c.severity));
+                detail("Basis", safe(&c.basis));
+                let provenance = match draft.source_verified {
+                    Some(true) => "(location found, verify the interpretation)",
+                    _ => "(unverified)",
+                };
+                detail(
+                    "Source",
+                    format!(
+                        "{} {}",
+                        prompt(safe(&c.source)).dim(),
+                        prompt(provenance).yellow()
+                    ),
                 );
+                detail("Why this matters", safe(&c.why));
                 if draft.register().is_none() {
                     eprintln!("Requirement provenance unavailable")
                 }
@@ -1694,23 +1699,32 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
         }
     }
     if interactive {
+        use super::super::view::prompt;
+        let tally = |count, label| {
+            super::super::view::tally(count, label)
+                .force_styling(console::colors_enabled() && console::Term::stderr().is_term())
+        };
         heading("Review summary");
         let accepted = changes
             .iter()
             .filter(|c| c["decision"] == "accepted")
             .count();
         eprintln!(
-            "{accepted} accepted · {} rejected · {} pending",
-            changes.len() - accepted,
-            total - changes.len()
+            "{} · {} · {}",
+            tally(accepted, "accepted"),
+            tally(changes.len() - accepted, "rejected"),
+            tally(total - changes.len(), "pending")
         );
         if total > changes.len() {
-            eprintln!("Resume pending scenarios with agc review.");
+            eprintln!(
+                "Resume pending scenarios with {}.",
+                prompt("agc review").cyan()
+            );
         }
         if accepted > 0 {
             let runs = super::super::profile::resolve("generator", None, None)?.runs;
             let attempts = accepted * runs as usize;
-            eprintln!("Review saved. New scenarios × rotations  {accepted} × {runs} = {attempts} attempts. Next  agc carousel");
+            eprintln!("Review saved. New scenarios × rotations  {accepted} × {runs} = {attempts} attempts. Next  {}",prompt("agc carousel").cyan());
         } else if total == changes.len() {
             eprintln!("No new tests accepted. Run agc discover to propose more or agc carousel to run existing tests.");
         }
