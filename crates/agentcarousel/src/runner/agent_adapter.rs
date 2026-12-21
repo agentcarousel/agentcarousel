@@ -4,6 +4,7 @@
 //! (optional), `tool_call`, and `final` or `error` on stdout; agc answers each `tool_call`
 //! from the mocks directory. stdout carries protocol messages only; stderr is captured for error reports. The
 //! wire format is documented in `docs/agent-adapter.md`.
+pub(crate) mod probe;
 use super::agent_http::HttpAgentConfig;
 use super::tracer::SecretScrubber;
 use crate::core::{Case, Message, StepKind, TraceSource, TraceStep};

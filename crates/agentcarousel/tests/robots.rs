@@ -37,7 +37,7 @@ fn ordinary_help_points_to_robots_without_listing_machine_flags() {
 fn robot_commands_skip_project_setup() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
-    for path in ["", "lookup", "map", "commands", "results"] {
+    for path in ["", "lookup", "map", "commands", "results", "probe-ack"] {
         let mut cmd = Command::cargo_bin("agc").unwrap();
         cmd.arg("robots")
             .args(path.split_whitespace())
@@ -48,7 +48,7 @@ fn robot_commands_skip_project_setup() {
     let commands = call(tmp.path(), &["commands", "robots"], true);
     assert_eq!(
         commands["commands"],
-        serde_json::json!(["lookup", "map", "commands", "results"])
+        serde_json::json!(["lookup", "map", "commands", "results", "probe-ack"])
     );
     for (path, has_show) in [
         (vec!["commands", "robots", "lookup"], true),
