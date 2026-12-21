@@ -212,8 +212,12 @@ pub fn run_eval_command(
     }
     let fixture_paths = collect_fixture_paths(&args.paths);
     if fixture_paths.is_empty() && args.target.is_none() {
-        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
-        return ExitCode::NotFound.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::NotFound,
+            "no fixtures found. Pass a project directory or a fixture file.".into(),
+        );
     }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
@@ -224,8 +228,12 @@ pub fn run_eval_command(
                 fixtures.push(fixture);
             }
             Err(err) => {
-                eprintln!("error: failed to load fixture {}: {err}", path.display());
-                return ExitCode::ConfigError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "eval",
+                    ExitCode::ConfigError,
+                    format!("failed to load fixture {}: {err}", path.display()),
+                );
             }
         }
     }
@@ -261,8 +269,12 @@ pub fn run_eval_command(
     }
     let judge_selected = is_judge_selected(&args, &fixtures);
     if judge_selected && !args.judge {
-        eprintln!("error: judge evaluator selected; rerun with --judge");
-        return ExitCode::ConfigError.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            "judge evaluator selected; rerun with --judge".into(),
+        );
     }
     // When --judge is set with the default "rules" evaluator, auto-select the judge
     // evaluator so `agc eval --judge` does what the user expects without also requiring
@@ -282,13 +294,17 @@ pub fn run_eval_command(
         && !matches!(judge_provider, JudgeProvider::Custom)
         && resolve_judge_key(judge_provider).is_none()
     {
-        eprintln!(
-            "error: set one of {} to run --judge for model '{}'\n  tip: {}",
-            judge_key_candidates(judge_provider).join(", "),
-            judge_model,
-            key_example(judge_key_candidates(judge_provider))
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            format!(
+                "set one of {} to run --judge for model '{}'\n  tip: {}",
+                judge_key_candidates(judge_provider).join(", "),
+                judge_model,
+                key_example(judge_key_candidates(judge_provider))
+            ),
         );
-        return ExitCode::ConfigError.as_i32();
     }
     let judge_enabled = args.judge && judge_selected;
     if judge_enabled {
@@ -341,8 +357,12 @@ pub fn run_eval_command(
     ) {
         Ok(adapter) => adapter,
         Err(err) => {
-            eprintln!("error: {err}");
-            return ExitCode::ConfigError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "eval",
+                ExitCode::ConfigError,
+                err.to_string(),
+            );
         }
     };
     let generator_model = args
@@ -354,8 +374,12 @@ pub fn run_eval_command(
         && (matches!(generator_provider, GeneratorProvider::Anthropic)
             || (judge_selected && matches!(judge_provider, JudgeProvider::Anthropic)))
     {
-        eprintln!("error: --disable-max-tokens is not supported with Anthropic models");
-        return ExitCode::ConfigError.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            "--disable-max-tokens is not supported with Anthropic models".into(),
+        );
     }
     if matches!(
         args.execution_mode,
@@ -364,13 +388,17 @@ pub fn run_eval_command(
         && !matches!(generator_provider, GeneratorProvider::Custom)
         && resolve_generator_key(generator_provider).is_none()
     {
-        eprintln!(
-            "error: set one of {} to run live generation for model '{}'\n  tip: {}",
-            generator_key_candidates(generator_provider).join(", "),
-            generator_model,
-            key_example(generator_key_candidates(generator_provider))
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            format!(
+                "set one of {} to run live generation for model '{}'\n  tip: {}",
+                generator_key_candidates(generator_provider).join(", "),
+                generator_model,
+                key_example(generator_key_candidates(generator_provider))
+            ),
         );
-        return ExitCode::ConfigError.as_i32();
     }
     let generation_mode = args.execution_mode;
 
@@ -412,7 +440,8 @@ pub fn run_eval_command(
         );
     }
     let format = config.output.format.clone();
-    let show_progress = !globals.quiet && (format != "json" && stderr().is_terminal());
+    let show_progress =
+        !globals.json && !globals.quiet && (format != "json" && stderr().is_terminal());
     if !globals.quiet && format != "json" && args.judge && !judge_enabled {
         eprintln!(
             "{} --judge is set but no judge evaluator is active (--evaluator is {:?}). \
@@ -510,6 +539,11 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         )) {
             Ok(batch_id) => {
                 let n = cases_for_batch.len();
+                if globals.json {
+                    JsonOutput::ok("eval", serde_json::json!({"batch_id":batch_id,"cases":n}))
+                        .print();
+                    return 0;
+                }
                 eprintln!(
                     "Batch submitted: {} ({})\n  status : agc batch status {}\n  fetch  : agc batch fetch {}",
                     batch_id,
@@ -520,8 +554,12 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
                 return ExitCode::Ok.as_i32();
             }
             Err(e) => {
-                eprintln!("error: batch submit failed: {e}");
-                return ExitCode::RuntimeError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "eval",
+                    ExitCode::RuntimeError,
+                    format!("batch submit failed: {e}"),
+                );
             }
         }
     }

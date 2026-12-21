@@ -71,8 +71,12 @@ pub struct TestArgs {
 pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
     let fixture_paths = collect_fixture_paths(&args.paths);
     if fixture_paths.is_empty() {
-        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
-        return ExitCode::NotFound.as_i32();
+        return super::output::failure(
+            globals.json,
+            "test",
+            ExitCode::NotFound,
+            "no fixtures found. Pass a project directory or a fixture file.".into(),
+        );
     }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
@@ -83,8 +87,12 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
                 fixtures.push(fixture);
             }
             Err(err) => {
-                eprintln!("error: failed to load fixture {}: {err}", path.display());
-                return ExitCode::ConfigError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "test",
+                    ExitCode::ConfigError,
+                    format!("failed to load fixture {}: {err}", path.display()),
+                );
             }
         }
     }

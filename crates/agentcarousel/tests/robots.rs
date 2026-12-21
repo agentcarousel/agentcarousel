@@ -1,0 +1,114 @@
+use assert_cmd::Command;
+use serde_json::Value;
+use std::{fs, path::Path};
+
+fn call(dir: &Path, args: &[&str], success: bool) -> Value {
+    let output = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(dir)
+        .arg("robots")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.success(), success, "{args:?}: {output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn machine_options_stay_out_of_human_help_and_skip_project_setup() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
+    let help = Command::cargo_bin("agc")
+        .unwrap()
+        .args(["--help", "--no-color"])
+        .assert()
+        .success();
+    assert!(!String::from_utf8_lossy(&help.get_output().stdout).contains("robots"));
+    for path in ["", "lookup", "map", "commands"] {
+        let mut cmd = Command::cargo_bin("agc").unwrap();
+        cmd.arg("robots")
+            .args(path.split_whitespace())
+            .args(["--help", "--no-color"])
+            .assert()
+            .success();
+    }
+    let commands = call(tmp.path(), &["commands", "robots"], true);
+    assert_eq!(
+        commands["commands"],
+        serde_json::json!(["lookup", "map", "commands"])
+    );
+    for (path, has_show) in [
+        (vec!["commands", "robots", "lookup"], true),
+        (vec!["commands", "review"], false),
+    ] {
+        let info = call(tmp.path(), &path, true);
+        assert_eq!(
+            info["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["long"] == "show"),
+            has_show
+        );
+    }
+    assert!(call(tmp.path(), &["commands", "missing"], false)["error"].is_string());
+}
+
+#[test]
+fn current_checkout_has_valid_ranges_and_focused_lookups() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let result = call(&root, &["map"], true);
+    assert!(result["checked"].as_u64().unwrap() > 0);
+    let row = &call(&root, &["lookup", "gate_on_rules", "--show"], true)["matches"][0];
+    let source = row["source"].as_str().unwrap();
+    assert!(source.starts_with("pub fn gate_on_rules("));
+    assert_eq!(
+        source.lines().count() as u64,
+        row["end"].as_u64().unwrap() - row["start"].as_u64().unwrap() + 1
+    );
+    let matches = call(&root, &["lookup", "review/output.rs"], true);
+    assert!(matches["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m.get("source").is_none()));
+    assert!(call(&root, &["lookup", "verify", "--show"], false)["error"].is_string());
+    let selected = call(&root, &["lookup", "cli/verify.rs:verify", "--show"], true);
+    assert!(selected["matches"][0]["source"]
+        .as_str()
+        .unwrap()
+        .starts_with("fn verify<"));
+    let section = call(&root, &["lookup", "discover.binding", "--show"], true);
+    let fragment = section["matches"][0]["source"].as_str().unwrap();
+    assert!(fragment.contains("Stale register") && !fragment.contains("let preview"));
+}
+
+#[test]
+fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("checkout");
+    let file = root.join("crates/agentcarousel/src/check.rs");
+    let map = root.join("docs/assurance-code-map.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::create_dir_all(map.parent().unwrap()).unwrap();
+    let original = "[`check` 1–2](../crates/agentcarousel/src/check.rs#L1-L2)\n";
+    fs::write(&map, original).unwrap();
+    let definition = "\nfn check() {\n    if true {\n    }\n}\n";
+    fs::write(&file, definition).unwrap();
+    let inspect = ["map", "--root", "checkout"];
+    let write = ["map", "--root", "checkout", "--write"];
+    call(tmp.path(), &inspect, false);
+    assert_eq!(fs::read_to_string(&map).unwrap(), original);
+    assert_eq!(call(tmp.path(), &write, true)["updated"], 1);
+    let fresh = fs::read_to_string(&map).unwrap();
+    assert_eq!(
+        fresh,
+        original.replace("1–2", "2–5").replace("L1-L2", "L2-L5")
+    );
+    assert_eq!(call(tmp.path(), &write, true)["updated"], 0);
+    for invalid in [definition.repeat(2), definition.replace("check", "renamed")] {
+        fs::write(&file, invalid).unwrap();
+        call(tmp.path(), &write, false);
+        assert_eq!(fs::read_to_string(&map).unwrap(), fresh);
+    }
+}

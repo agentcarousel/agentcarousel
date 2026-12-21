@@ -420,7 +420,7 @@ pub fn run(args: DiscoverArgs, json_mode: bool, quiet: bool) -> i32 {
         if json_mode {
             println!(
                 "{}",
-                json!({"error":error,"stage":"designer","discovery":id,"next":next})
+                json!({"error":error,"code":"design_failed","message":error,"suggestions":[next],"stage":"designer","discovery":id,"next":next})
             );
         } else {
             eprintln!("Reading saved. Inspect the design request with {next}");
@@ -776,7 +776,11 @@ fn discover(
             crate::core::hex_util::hex_lower(&Sha256::digest(request.to_string().as_bytes()));
         let preview = json!({"stage":stage,"request":request,"sha256":digest});
         if args.preview {
-            println!("{preview:#}");
+            if json_mode {
+                println!("{preview}");
+            } else {
+                println!("{preview:#}");
+            }
             return Ok(());
         }
         let approved = args.approve_sha256.is_some();

@@ -226,7 +226,7 @@ pub fn diagnostic() -> Result<String, String> {
         approved(&p)
     ))
 }
-pub fn run(args: TrustArgs) -> Result<(), String> {
+pub fn run(args: TrustArgs, json: bool) -> Result<(), String> {
     if args.revoke {
         let path = record()?;
         if path.try_exists().map_err(|e| e.to_string())? {
@@ -237,7 +237,14 @@ pub fn run(args: TrustArgs) -> Result<(), String> {
     }
     let mut plan = resolve()?;
     plan.info["authorized"] = approved(&plan).into();
-    println!("{}", serde_json::to_string_pretty(&plan.info).unwrap());
+    if json && !args.show {
+        return Err("An interactive terminal is required for approval. Inspect with agc trust --target local --show".into());
+    }
+    if json {
+        println!("{}", plan.info);
+    } else {
+        println!("{:#}", plan.info);
+    }
     if args.show {
         return Ok(());
     }
@@ -266,11 +273,14 @@ pub fn run(args: TrustArgs) -> Result<(), String> {
 
 pub(crate) fn ensure_approved(interactive: bool) -> Result<(), String> {
     if !approved(&resolve()?) && interactive {
-        run(TrustArgs {
-            target: "local".into(),
-            show: false,
-            revoke: false,
-        })?;
+        run(
+            TrustArgs {
+                target: "local".into(),
+                show: false,
+                revoke: false,
+            },
+            false,
+        )?;
     }
     authorize().map(|_| ())
 }

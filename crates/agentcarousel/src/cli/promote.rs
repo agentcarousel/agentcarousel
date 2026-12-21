@@ -277,12 +277,20 @@ fn bootstrap_golden_cases(
         let golden_path = golden_dir.join(format!("{leaf}.txt"));
 
         if let Err(e) = std::fs::create_dir_all(&golden_dir) {
-            eprintln!("error: failed to create {}: {e}", golden_dir.display());
-            return ExitCode::RuntimeError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "promote",
+                ExitCode::RuntimeError,
+                format!("failed to create {}: {e}", golden_dir.display()),
+            );
         }
         if let Err(e) = std::fs::write(&golden_path, &output) {
-            eprintln!("error: failed to write {}: {e}", golden_path.display());
-            return ExitCode::RuntimeError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "promote",
+                ExitCode::RuntimeError,
+                format!("failed to write {}: {e}", golden_path.display()),
+            );
         }
 
         entries.push(BootstrapEntry {
