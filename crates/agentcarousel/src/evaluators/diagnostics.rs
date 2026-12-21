@@ -240,7 +240,13 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
         }
     }
     if result.status == CaseStatus::Failed && d.failures.is_empty() {
-        d.failures.push("unknown".into());
+        // Report an observed check failure without inferring a judge's rationale.
+        let reason = if d.rubric_checks.iter().any(|check| !check.passed) {
+            "rubric_check_failed"
+        } else {
+            "unknown"
+        };
+        d.failures.push(reason.into());
     }
     d
 }
