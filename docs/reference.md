@@ -340,6 +340,14 @@ input cannot clear this conflict. A list of allowed decisions alone does
 not specify the whole reply. Resolve conflicting formats in review.
 Run discovery again for drafts created before this check was added.
 
+For conditional codes, review rechecks the fingerprinted source even for
+existing registered drafts. With `Return only the decision code.` and
+`If open, return ACTIVE.`, surrounding text such as `The result is ACTIVE.`
+raises a rule conflict. The draft stays unchanged. This check recognizes
+simple uppercase returns and skips conflicting formats. It leaves parameterized
+branches such as `WAIT 8` to the reviewer. It cannot validate a calculation,
+select the right branch or establish a complete list of allowed codes.
+
 Inspect `rule_conflicts` in discovery or review JSON for the source location.
 Edit the draft and review it again. To test rejection of malformed input,
 confirm the exception during review or use `agc review --accept ID --negative-input`.

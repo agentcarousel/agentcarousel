@@ -712,6 +712,87 @@ Return the routing code."#,
 }
 
 #[test]
+fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Apply the first match. Return only the indicated uppercase code, without punctuation, markdown or explanation.\n1. If open, return ACTIVE. If unknown, return CHECK.\n2. Otherwise return WAIT followed by the remaining hours.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let replies = [
+        "ACTIVE",
+        "CHECK",
+        "WAIT 8",
+        "The answer is ACTIVE.",
+        "Return CHECK.",
+        "INACTIVE",
+        "OTHER",
+    ];
+    let cases = replies.iter().enumerate().map(|(n, reply)| {
+        json!({
+            "id":format!("case-{n}"),"description":"Route a parcel",
+            "messages":[{"role":"user","content":format!("parcel {n}")}],
+            "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
+        })
+    }).collect::<Vec<_>>();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .expect(1)
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
+        .create();
+    let discovery = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--limit",
+            &replies.len().to_string(),
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    assert_eq!(pending.as_array().unwrap().len(), replies.len());
+    for (i, reply) in replies.iter().enumerate() {
+        let candidate = &pending[i]["draft"]["candidate"];
+        assert_eq!(candidate["equals"], *reply);
+        assert_eq!(candidate["links"][0]["requirement"], "R01");
+        assert!(candidate.get("decision").is_none());
+        let conflicts = &pending[i]["rule_conflicts"];
+        if matches!(i, 3 | 4) {
+            assert_eq!(conflicts, &discovery["rule_conflicts"][format!("case-{i}")]);
+            let message = conflicts[0].as_str().unwrap();
+            assert!(message.contains("SKILL.md:1 requires only the code"));
+            assert!(message.contains("SKILL.md:2"));
+            let rejected = agc(&dir)
+                .args([
+                    "review",
+                    "--accept",
+                    pending[i]["id"].as_str().unwrap(),
+                    "--confirm",
+                    "R01",
+                    "--literal-reason",
+                    "Code required",
+                    "--negative-input",
+                ])
+                .assert()
+                .failure();
+            assert!(String::from_utf8_lossy(&rejected.get_output().stderr)
+                .contains("requires only the code"));
+        } else {
+            assert_eq!(conflicts, &json!([]));
+        }
+    }
+    request.assert();
+}
+
+#[test]
 fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path());

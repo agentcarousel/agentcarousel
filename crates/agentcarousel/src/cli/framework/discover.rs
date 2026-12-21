@@ -1550,6 +1550,52 @@ pub(super) fn bare_labels(lines: &[String]) -> Option<(String, Vec<String>)> {
     None
 }
 
+// Conditional returns are evidence for individual bare codes. Other branches
+// can require parameters, so these codes never form a decision vocabulary.
+pub(super) fn conditional_code_conflicts(lines: &[String], reply: &str) -> Vec<String> {
+    static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)^return only (?:the )?(?:indicated )?(?:uppercase )?(?:decision )?code",
+            r"(?:, without punctuation, markdown or explanation)?\.?$"
+        ))
+        .unwrap()
+    });
+    static BRANCH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:\d+\.\s+)?(?i:(?:if|when|at) .+, return|otherwise return) ([A-Z][A-Z0-9_]*)\.?$",
+        )
+        .unwrap()
+    });
+    let words: BTreeSet<_> = reply
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty() && *word != reply)
+        .collect();
+    if words.is_empty() {
+        return vec![];
+    }
+    let mut format = None;
+    let mut branches = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
+    for (loc, text) in lines.iter().filter_map(|line| line.split_once(' ')) {
+        for sentence in text.split(". ").map(str::trim) {
+            if FORMAT.is_match(sentence) {
+                format = Some(loc);
+            } else if let Some(code) = BRANCH.captures(sentence).and_then(|m| m.get(1)) {
+                if words.contains(code.as_str()) {
+                    branches.entry(code.as_str()).or_default().insert(loc);
+                }
+            }
+        }
+    }
+    let Some(format) = format else { return vec![] };
+    if branches.is_empty() || !output_conflict(lines).is_empty() {
+        return vec![];
+    }
+    branches.into_iter().map(|(code, locations)| {
+        let sources = locations.into_iter().collect::<Vec<_>>().join(", ");
+        format!("{format} requires only the code. Check the routing rules for {code} at {sources} and edit equals to remove surrounding text.")
+    }).collect()
+}
+
 fn output_conflict(lines: &[String]) -> Vec<String> {
     let mut strict = None;
     let mut decorated = None;
@@ -1762,6 +1808,37 @@ mod tests {
             assert!(!flexible_prose(&[prose.clone(), format!("p:2 {contract}")]));
         }
         assert!(!flexible_prose(&["p:1 Say hello".into()]));
+    }
+
+    #[test]
+    fn conditional_codes_require_both_format_and_branch() {
+        let format = "p:1 Return only the decision code.".to_owned();
+        let branch = "p:2 When delayed, return HOLD.".to_owned();
+        let sentence = "The result is HOLD.";
+        for lines in [
+            vec![
+                branch.clone(),
+                "p:3 Return exactly 'The result is HOLD.'".into(),
+            ],
+            vec![
+                format.clone(),
+                "p:2 If delayed, return HOLD followed by hours.".into(),
+            ],
+            vec![
+                format.clone(),
+                branch.clone(),
+                "p:3 Append an explanation.".into(),
+            ],
+            vec![
+                "p:1 If requested, return only the decision code.".into(),
+                branch.clone(),
+            ],
+        ] {
+            assert!(conditional_code_conflicts(&lines, sentence).is_empty());
+        }
+        let lines = [format, branch];
+        assert_eq!(conditional_code_conflicts(&lines, sentence).len(), 1);
+        assert!(conditional_code_conflicts(&lines, "HOLD").is_empty());
     }
 
     #[test]

@@ -27,6 +27,8 @@ In the [parcel example](../examples/conflicting-instructions/modified/prompt.md)
 
 The discovery summary counts saved proposals. A tag such as `boundary` describes a proposed scenario. Several tags can describe the same draft. To check a possible requirement match, read the linked test and ask what failure it would catch.
 
+When a policy requires only a code and says “If open, return ACTIVE,” an exact expectation of “The answer is ACTIVE.” would reject a correct reply. Review flags surrounding text for recognized conditional codes and points to the source lines. Check which condition actually applies and whether the proposal links to it. A bare code can still be wrong.
+
 ### 2. Resolve a shared question once
 
 Suppose the same conflict affects 15 drafts. In [`agc review`](reference.md#agc-review), inspect the cited instructions and decide which contract the application consumes. Choosing the exact code keeps each scenario's own label. Choosing repetition requires the complete format, including every separator and punctuation mark. Leave the question open if you lack authority to decide.

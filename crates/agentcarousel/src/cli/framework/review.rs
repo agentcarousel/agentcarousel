@@ -775,6 +775,10 @@ impl Draft {
                 match super::discover::review_evidence(reg, edited) {
                     Err(error) => conflicts.push(error),
                     Ok(lines) => {
+                        if let Some(reply) = &c.equals {
+                            conflicts
+                                .extend(super::discover::conditional_code_conflicts(&lines, reply));
+                        }
                         for line in &lines {
                             if let Some((loc, text)) = line.split_once(' ') {
                                 if let Some(tool) = super::requirements::mandatory_call(text) {
