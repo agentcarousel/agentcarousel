@@ -67,3 +67,5 @@ Use `--show` to include the matching lines as a `source` string. It requires one
 `agc robots commands [PATH...]` returns the requested command path, immediate subcommands and argument metadata from the current binary. For example, `agc robots commands report show` lists the options for viewing a run without reading any run history. For enumerated arguments, `choices` lists the visible values. The CLI parser still checks combinations of options.
 
 Use `--brief` for a shorter argument list. A trailing `*` marks a required argument. An option ending in `=VALUE` takes a value. For example, `agc robots commands robots lookup --brief` includes `query*`, `--show` and `--root=VALUE`.
+
+For a local adapter, inspect `agc robots commands eval`. The `agent-cmd` entry describes the required `--execution-mode live` and points to `--mock-dir` for simulated tool results. AGC can run the subprocess without a generator model. Review the executable first because it can contact its own services.

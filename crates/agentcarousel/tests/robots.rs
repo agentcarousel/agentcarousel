@@ -112,3 +112,29 @@ fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
         assert_eq!(fs::read_to_string(&map).unwrap(), fresh);
     }
 }
+
+#[test]
+fn stdio_discovery_explains_transport_and_mocks_without_project_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    let metadata = call(dir.path(), &["commands", "eval"], true);
+    let arg = |name: &str| {
+        metadata["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["long"] == name)
+            .unwrap()
+    };
+    assert_eq!(arg("agent-cmd")["requires"]["execution-mode"], "live");
+    assert_eq!(arg("agent-cmd")["related"][0], "mock-dir");
+    assert!(arg("mock-dir")["description"]
+        .as_str()
+        .unwrap()
+        .contains("tool results"));
+    let brief = call(dir.path(), &["commands", "eval", "--brief"], true);
+    assert!(brief["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(Value::is_string));
+}

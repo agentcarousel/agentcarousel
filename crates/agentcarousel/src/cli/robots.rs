@@ -149,6 +149,19 @@ fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
                 "required": a.is_required_set(),
                 "takes_value": a.get_action().takes_values(),
             });
+            if cmd.get_name() == "eval" {
+                match a.get_long() {
+                    Some("agent-cmd") => {
+                        info["description"] = json!("Run a trusted local agc-agent/1 program over stdio. AGC needs no generator model. The program can use its own services.");
+                        info["requires"] = json!({"execution-mode":"live"});
+                        info["related"] = json!(["mock-dir"]);
+                    }
+                    Some("mock-dir") => {
+                        info["description"] = json!("Supply tool results for agent-cmd or agent-url, or recorded replies in mock mode.");
+                    }
+                    _ => {}
+                }
+            }
             let values = a.get_possible_values();
             let choices: Vec<_> = values
                 .iter()
