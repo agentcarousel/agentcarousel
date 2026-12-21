@@ -11,6 +11,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Check source ranges", "map"),
             ("Inspect available commands", "commands"),
         ],
+        "agc robots probe-ack" => [
+            ("Delay confirmation", "delay.json -- ./agent"),
+            ("Return a rejection", "reject.json -- ./agent"),
+            ("Withhold the reply", "missing.json -- python3 agent.py"),
+        ],
         "agc robots results" => [
             ("Summarize a run", "RUN_ID"),
             ("Find cases to review", "RUN_ID --review"),

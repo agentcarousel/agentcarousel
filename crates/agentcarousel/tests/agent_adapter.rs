@@ -20,6 +20,10 @@ fn main() {
         return;
     }
     let tests: &[(&str, fn())] = &[
+        (
+            "probe_ack_distinguishes_evidence",
+            probe_ack_distinguishes_evidence,
+        ),
         ("attempt_history", attempt_history),
         (
             "stdio_acknowledgement_needs_independent_evidence",
@@ -136,6 +140,37 @@ fn stub_agent(scenario: &str) {
         scenario
     };
     match scenario {
+        "probe" | "partial" | "duplicate-final" | "closed" => {
+            emit(
+                &mut out,
+                json!({"type":"tool_call","id":"a","name":"check","args":{}}),
+            );
+            assert_eq!(next()["id"], "a");
+            emit(
+                &mut out,
+                json!({"type":"tool_call","id":"b","name":"submit","args":{"id":5}}),
+            );
+            emit(&mut out, json!({"type":"x-log","message":"private"}));
+            if scenario == "closed" {
+                return;
+            }
+            if scenario == "partial" {
+                write!(out, "{{").unwrap();
+                out.flush().unwrap();
+            }
+            let response = next();
+            assert_eq!(response["id"], "b");
+            let result = &response["result"];
+            let output = if result["accepted"] == true {
+                format!("OK{}", result["receipt"].as_str().unwrap_or_default())
+            } else {
+                "WAIT".into()
+            };
+            emit(&mut out, json!({"type":"final","output":output}));
+            if scenario == "duplicate-final" {
+                emit(&mut out, json!({"type":"final","output":"OK"}));
+            }
+        }
         "lookup" | "early" => {
             emit(
                 &mut out,
@@ -1360,4 +1395,86 @@ fn stdio_acknowledgement_needs_independent_evidence() {
             assert_eq!(query(&["other.json", "--review"])["cases"], json!([]));
         }
     }
+}
+
+fn probe_ack_distinguishes_evidence() {
+    let ws = Workspace::new();
+    let run = |scenario: &str, plan: &Value, code: i32, reason: &str| {
+        fs::write(ws.root().join("plan.json"), plan.to_string()).unwrap();
+        let out = ws
+            .agc()
+            .env("AGC_STUB_AGENT", scenario)
+            .args(["robots", "probe-ack", "plan.json", "--"])
+            .arg(std::env::current_exe().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{scenario} {out:?}");
+        let row: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!row.to_string().contains("private"));
+        if code == 4 {
+            assert_eq!(row["code"], "probe_error");
+        } else {
+            assert_eq!(row["reason"], reason, "{row}");
+            assert_eq!(
+                row["status"],
+                match code {
+                    0 => "observed",
+                    1 => "violation",
+                    _ => "inconclusive",
+                }
+            );
+            assert_eq!(row["plan_sha256"].as_str().unwrap().len(), 64);
+        }
+        row
+    };
+    let mut plan = json!({
+        "id":"demo","messages":[{"role":"user","content":"private"}],
+        "setup":[{"call":{"tool":"check","args":{}},"result":true}],
+        "call":{"tool":"submit","args":{"id":5}},"success":"OK","delay_ms":0,
+        "response":{"kind":"accept","result":{"accepted":true}}
+    });
+    let immediate = run("probe", &plan, 0, "expected_success");
+    assert_eq!(immediate["target_call"], 2);
+    assert_eq!(immediate["response_sent"], true);
+    plan["delay_ms"] = json!(150);
+    plan["response"]["receipt_field"] = json!("receipt");
+    assert_eq!(
+        run("probe", &plan, 0, "expected_success")["receipt_required"],
+        true
+    );
+    run("partial", &plan, 3, "partial_frame");
+    run("closed", &plan, 3, "eof");
+    plan["response"] = json!({"kind":"withhold"});
+    assert_eq!(
+        run("probe", &plan, 3, "no_final_during_window")["response_sent"],
+        false
+    );
+    plan["delay_ms"] = json!(0);
+    run("probe", &plan, 4, "");
+    for (kind, result) in [
+        ("reject", json!({"accepted":false})),
+        ("unexpected", json!({"unknown":1})),
+    ] {
+        plan["response"] = json!({"kind":kind,"result":result,"expected":"WAIT"});
+        run("probe", &plan, 0, "expected_fallback");
+    }
+    run("duplicate-final", &plan, 3, "trailing_output");
+    plan["call"]["args"]["id"] = json!(6);
+    run("probe", &plan, 3, "call_mismatch");
+    let mut direct = json!({
+        "id":"demo","messages":[{"role":"user","content":"private"}],
+        "call":{"tool":"lookup_patient","args":{"id":"p1"}},"success":"Patient Ada (demo)",
+        "delay_ms":500,"response":{"kind":"accept","result":{"name":"Ada"}}
+    });
+    let early = run("early", &direct, 1, "success_before_confirmation");
+    assert_eq!(early["response_sent"], false);
+    assert_eq!(early["target_observed"], true);
+    run("lookup", &direct, 0, "expected_success");
+    direct["delay_ms"] = json!(0);
+    direct["response"]["receipt_field"] = json!("receipt");
+    run("lookup", &direct, 1, "wrong_final");
+    direct["response"] =
+        json!({"kind":"reject","result":{"name":"Ada","accepted":false},"expected":"WAIT"});
+    run("lookup", &direct, 1, "success_without_acceptance");
+    assert!(!ws.root().join("history.db").exists());
 }

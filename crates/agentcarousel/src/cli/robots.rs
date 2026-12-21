@@ -1,4 +1,4 @@
-//! Compact, offline inspection for coding agents. Never execute checkout code.
+//! Inspection is offline. Only probe-ack executes an explicitly supplied agent.
 use super::framework::checked_under;
 use clap::{CommandFactory, Subcommand};
 use regex::Regex;
@@ -53,6 +53,14 @@ enum Action {
     },
     /// Inspect a saved run, including passes that need review
     Results(results::Results),
+    /// Run one acknowledgement experiment with a trusted stdio program
+    ProbeAck {
+        /// JSON experiment file (never supplies executable commands)
+        plan: PathBuf,
+        /// Executable and arguments after -- (inherits the environment)
+        #[arg(last = true, required = true, num_args = 1..)]
+        command: Vec<String>,
+    },
 }
 
 struct Failure {
@@ -80,16 +88,29 @@ impl From<&str> for Failure {
 }
 
 pub(super) fn run(args: Args) -> i32 {
+    let probing = matches!(args.action, Some(Action::ProbeAck { .. }));
     let result = match args.action {
         None => Ok(json!({
             "usage": "agc robots COMMAND",
-            "commands": "commands [PATH...] [--brief]",
-            "lookup": "lookup SYMBOL|PATH [--show]",
-            "map": "map [--write]",
-            "results":"results RUN [--review | --case ID [--attempt N]]",
+            "commands": "[PATH...] [--brief]",
+            "lookup": "SYMBOL|PATH [--show]",
+            "map": "[--write]",
+            "results":"RUN [--review | --case ID]",
+            "probe-ack":"PLAN -- CMD (1=violation)",
             "output": "JSON",
-            "exit": {"0":"ok", "1":"not found", "2":"invalid args", "4":"read error"}
+            "exit": {"0":"ok", "1":"not found", "2":"invalid args", "3":"inconclusive", "4":"read error"}
         })),
+        Some(Action::ProbeAck { plan, command }) => {
+            let failure = |message: &str| Failure {
+                status: 4,
+                code: "probe_error",
+                message: message.into(),
+                hint: "Check the JSON plan and explicit program after --",
+            };
+            fs::read(plan)
+                .map_err(|_| failure("Cannot read probe plan"))
+                .and_then(|raw| crate::runner::probe_ack(&raw, &command).map_err(failure))
+        }
         Some(Action::Results(args)) => results::results(args),
         Some(Action::Commands { path, brief }) => commands(&path, brief),
         Some(Action::Lookup { root, query, show }) => inspect(&root, Some(&query), show, false),
@@ -98,7 +119,14 @@ pub(super) fn run(args: Args) -> i32 {
     match result {
         Ok(value) => {
             println!("{value}");
-            0
+            if !probing {
+                return 0;
+            }
+            match value["status"].as_str() {
+                Some("violation") => 1,
+                Some("inconclusive") => 3,
+                _ => 0,
+            }
         }
         Err(e) => {
             println!(
