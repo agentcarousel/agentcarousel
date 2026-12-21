@@ -2,13 +2,19 @@
 
 AgentCarousel runs the same test tasks against an AI agent so you can see what changes from one version to the next. This page lists what changed in each release.
 
-## Unreleased
+## 0.17.0 — 2026-12-21
 
-**0.17.0 is in development.**
-
-The development build redesigns the CLI around four commands. Run `agc init`, `agc discover`
+This release redesigns the CLI around four commands. Run `agc init`, `agc discover`
 and `agc review` to establish the tests. Run `agc carousel` after each change to
 repeat them, compare compatible runs and verify the evidence.
+
+### Upgrading from 0.16
+
+Review existing checks before relying on a pass. A matching identifier cannot
+establish that a reply truthfully reported a rejected action. A matching pair
+of ordered calls can leave an earlier unauthorized attempt unchecked. Review
+the full trace and require human judgment for duties the checks cannot verify.
+[See the assurance guide](docs/assurance.md) for examples and limits.
 
 ### Changed
 

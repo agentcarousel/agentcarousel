@@ -50,7 +50,7 @@ The rules agent uses simulated tools. All eight cases pass on both rotations, so
 
 ## Installation
 
-The four-command workflow is in development for **AgentCarousel 0.17.0**. Use the local development build to try it. Check `agc --version` before starting. To build [the development version](CHANGELOG.md) from source, run these commands at the root of the checkout with Rust 1.95 or later.
+The four-command workflow requires **AgentCarousel 0.17.0** or later. Check `agc --version` before starting. To build [this version](CHANGELOG.md) from source, run these commands at the root of the checkout with Rust 1.95 or later.
 
 ```sh
 cargo build --locked --bin agc
