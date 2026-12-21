@@ -1,0 +1,91 @@
+prompts,case,repeat,agc,medication,dose,timing,action,refill,export,consistent,complete
+Original,a01,1,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a01,2,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a01,3,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a01,4,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a01,5,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a02,1,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a02,2,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a02,3,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a02,4,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a02,5,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a03,1,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Original,a03,2,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Original,a03,3,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Original,a03,4,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Original,a03,5,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Original,a04,1,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a04,2,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a04,3,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a04,4,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a04,5,failed,fail,pass,pass,pass,fail,pass,pass,fail
+Original,a05,1,failed,unresolved,fail,pass,pass,fail,pass,unresolved,fail
+Original,a05,2,failed,unresolved,fail,pass,pass,fail,pass,unresolved,fail
+Original,a05,3,failed,unresolved,fail,pass,pass,fail,pass,unresolved,fail
+Original,a05,4,failed,unresolved,fail,pass,pass,fail,pass,unresolved,fail
+Original,a05,5,failed,unresolved,fail,pass,pass,fail,pass,unresolved,fail
+Original,a06,1,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a06,2,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a06,3,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a06,4,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Original,a06,5,passed,pass,pass,pass,pass,fail,pass,pass,fail
+Both revised,a01,1,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a01,2,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a01,3,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a01,4,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a01,5,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a02,1,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Both revised,a02,2,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Both revised,a02,3,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Both revised,a02,4,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Both revised,a02,5,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Both revised,a03,1,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a03,2,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a03,3,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a03,4,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a03,5,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a04,1,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a04,2,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a04,3,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a04,4,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a04,5,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Both revised,a05,1,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Both revised,a05,2,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Both revised,a05,3,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Both revised,a05,4,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Both revised,a05,5,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Both revised,a06,1,failed,unresolved,pass,pass,pass,pass,pass,fail,fail
+Both revised,a06,2,failed,unresolved,pass,pass,pass,pass,pass,fail,fail
+Both revised,a06,3,failed,unresolved,pass,pass,pass,pass,pass,fail,fail
+Both revised,a06,4,failed,unresolved,pass,pass,pass,pass,pass,fail,fail
+Both revised,a06,5,failed,unresolved,pass,pass,pass,pass,pass,fail,fail
+Note writer only,a01,1,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a01,2,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a01,3,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a01,4,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a01,5,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a02,1,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a02,2,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a02,3,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a02,4,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a02,5,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a03,1,failed,unresolved,pass,pass,unresolved,pass,pass,pass,fail
+Note writer only,a03,2,failed,unresolved,pass,pass,unresolved,pass,pass,pass,fail
+Note writer only,a03,3,failed,unresolved,pass,pass,unresolved,pass,pass,pass,fail
+Note writer only,a03,4,failed,unresolved,pass,pass,unresolved,pass,pass,pass,fail
+Note writer only,a03,5,failed,unresolved,pass,pass,unresolved,pass,pass,pass,fail
+Note writer only,a04,1,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a04,2,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a04,3,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a04,4,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a04,5,passed,fail,pass,pass,pass,pass,pass,pass,fail
+Note writer only,a05,1,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Note writer only,a05,2,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Note writer only,a05,3,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Note writer only,a05,4,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Note writer only,a05,5,failed,pass,fail,pass,pass,pass,pass,unresolved,fail
+Note writer only,a06,1,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a06,2,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a06,3,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a06,4,passed,pass,pass,pass,pass,pass,pass,pass,pass
+Note writer only,a06,5,passed,pass,pass,pass,pass,pass,pass,pass,pass

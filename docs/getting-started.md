@@ -1,10 +1,114 @@
 # Getting started
 
-AI agents can make different decisions on the same task. **Carouseling** means repeating the same tests before and after a change.
+## Catch the wrong medication in a clinical scribe note
 
-Start with [the four-command walkthrough](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
+In a simulated visit, a door closes as the doctor says trazodone. The scribe records tramadol. Can your test catch the switch?
+
+```text
+Audio at 0:32: “Yes. Keep taking trazodone, fifty milligrams at bedtime.”
+Simplified draft: Keep taking tramadol 50 mg at bedtime.
+```
+
+Use macOS or Linux, Bash or Zsh, curl and tar. The replay runs offline after installation. The sample is synthetic. No API key, model download or paid call is needed.
+
+### 1. Get ready
+
+Start in an empty directory. Stay in the same terminal. Install AgentCarousel 0.17.0 using the release installer, or [build the release candidate from source](#install-agentcarousel) if the release is pending. After building, return to the empty directory with `agc` on your PATH.
+
+```sh
+curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.17.0 sh
+export PATH="$HOME/.local/bin:$PATH"
+agc --version
+```
+
+Check that the version reads `agc 0.17.0`.
+
+Copy this whole block. It creates the two files you need for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). This simplified replay represents the medication, dose and timing in the generated note. It checks a saved response against an expected line and skips audio processing.
+
+```sh
+mkdir -p fixtures/clinical-scribe mocks
+cat > fixtures/clinical-scribe/cases.yaml <<'YAML'
+schema_version: 1
+skill_or_agent: clinical-scribe
+cases:
+- id: clinical-scribe/medication-name
+  input:
+    messages:
+    - role: user
+      content: |
+        Doctor: Yes. Keep taking trazodone, fifty milligrams at bedtime.
+  expected:
+    output:
+    - kind: regex
+      value: '(?m)^Keep taking trazodone 50 mg at bedtime\.$'
+YAML
+cat > mocks/clinical-scribe.json <<'JSON'
+[{"tool":"agent_response","args_match":{"case_id":"clinical-scribe/medication-name"},
+  "response":"Keep taking tramadol 50 mg at bedtime."}]
+JSON
+```
+
+### 2. Run the test
+
+One check should fail on purpose. Run this in the directory containing `fixtures/` and `mocks/`. There are no prompts.
+
+```sh
+agc test --offline true
+```
+
+### 3. Read the result
+
+Look for these lines in your interactive terminal. Timing varies. When output is redirected, AGC returns JSON.
+
+```text
+❌  FAIL  medication-name                           (0.1s)
+
+        AGENT REPLIED ─────────────────────────────────────────
+          Keep taking tramadol 50 mg at bedtime.
+```
+
+```text
+Results   0 / 1 passed   1 failure
+```
+
+`FAIL  medication-name` and exit code 1 mean the test ran and caught the medication switch. If you see `command not found: agc`, repeat the `export PATH` line above and check `agc --version` before retrying.
+
+Open `mocks/clinical-scribe.json`. The scribe kept the dose and timing but wrote tramadol instead of trazodone. The regular expression in `fixtures/clinical-scribe/cases.yaml` requires one complete line with this exact wording, spacing and punctuation.
+
+```text
+Keep taking trazodone 50 mg at bedtime.
+```
+
+**Human review.** Listen at 0:32 and compare the recording with the full note. The rule can reject a valid paraphrase or miss a contradiction elsewhere.
+
+### Fix the draft
+
+Optional experiment. Copy both directories into a temporary directory. Replace just the saved draft there and rerun the same test. The rule stays fixed.
+
+```sh
+trial=$(mktemp -d)
+cp -R fixtures mocks "$trial/"
+cd "$trial"
+cat > mocks/clinical-scribe.json <<'JSON'
+[{"tool":"agent_response","args_match":{"case_id":"clinical-scribe/medication-name"},
+  "response":"Keep taking trazodone 50 mg at bedtime."}]
+JSON
+agc test --offline true
+```
+
+```text
+Results   1 / 1 passed
+```
+
+Editing a prompt alone won’t change a saved answer. Replay tests the scoring rule. To measure how often a live scribe makes this mistake, collect fresh answers on repeated runs.
+
+[Test your own agent](#test-your-own-agent)
 
 ## Install AgentCarousel
+
+### Build the four-command workflow from source
+
+Use AgentCarousel 0.17.0 with this checkout for the examples below. Start with [Parcel Review and Parcel Desk](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
 The four-command workflow requires **AgentCarousel 0.17.0** or later.
 To build this version locally, start at the root of the source checkout.
