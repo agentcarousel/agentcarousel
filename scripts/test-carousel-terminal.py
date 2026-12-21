@@ -109,6 +109,7 @@ def reading(project):
         shown = json.JSONDecoder().raw_decode(screen[screen.index("{"):])[0]
         assert shown["sha256"] == digest and screen.count("Send source excerpts?") == 2, screen
         code, screen = terminal(project, args, "y\nc\nv\nn\n")
+        assert "\033[" in screen and "Identifying requirements…" in screen, screen
         assert code and len(calls) == 5 and calls[-1] == shown["request"]["body"], screen
         assert "Generating proposed scenarios…" not in screen and "Reading saved" in screen, screen
         design_view = json.JSONDecoder().raw_decode(screen[screen.index("{"):])[0]
@@ -208,6 +209,10 @@ def check_agent_review(project):
     path = project / ".agc/drafts/trial/agent.draft"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(agent))
+    code, styled = terminal(project, ["review"], "q\n")
+    assert code == 0 and "\033[" in styled, styled
+    plain = re.sub(r"\033\[[0-9;]*m", "", styled)
+    assert "  Priority          high" in plain and "  Basis             inferred" in plain, plain
     code, screen = terminal(project, ["review", "--no-color"], "q\n")
     assert code == 0, screen
     for label in ("Review  1 of 1", "Priority  high", "Basis  inferred", "Why this matters",
@@ -467,7 +472,7 @@ def check(root):
     assert "local target" in preview and not (project / ".agc").exists(), preview
     assert all(len(line) <= 44 for line in preview.splitlines()), preview
     code, screen = terminal(project, ["init", "prompt.md"], "y\n")
-    assert code == 0 and "agc discover" in screen, screen
+    assert code == 0 and "agc discover" in screen and "\033[" in screen, screen
     code, screen = terminal(project, ["carousel", "--replay", "--no-color"])
     assert code and "\033[" not in screen and "review" in screen, screen
     code, screen = terminal(project, ["discover", "--model", "ollama/demo",
@@ -574,6 +579,7 @@ def check(root):
         text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r\n", "\n").replace("\r", "\n")
         snapshot = ("  Attempts passed\n    2/10 (20.0%)",
                     "  Attempts passed       10/10 (100.0%)")[not plain]
+        assert ("1 passed\n4 failed" if plain else "5 passed · 0 failed") in text, text
         assert "Varying replies" in text and "0/5 cases" in text, text
         assert snapshot in text and "10/10 attempts" in text, text
         assert ("Regression detected" if plain else "Evaluation passed") in text, text

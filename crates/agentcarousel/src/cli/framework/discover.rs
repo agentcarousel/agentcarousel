@@ -648,15 +648,22 @@ fn discover(
             reader::show_gaps(reg);
         }
     }
+    use super::super::view::{detail, prompt};
     let progress = interactive && !args.preview;
     if progress {
-        eprintln!("  ✓ Read source excerpts");
+        super::super::view::heading("Discover");
+        detail("Model", prompt(super::super::view::safe(&model)).magenta());
+        eprintln!("  {}", prompt("✓ Read source excerpts").green());
         eprintln!(
-            "  ✓ Checked existing coverage · {} reviewed scenarios",
+            "  {} · {} reviewed scenarios",
+            prompt("✓ Checked existing coverage").green(),
             existing.len()
         );
         if register.is_some() {
-            eprintln!("  ✓ Checked saved reading against current sources and configuration");
+            eprintln!(
+                "  {}",
+                prompt("✓ Checked saved reading against current sources and configuration").green()
+            );
         }
     }
     *saved = args.resume.clone();
@@ -807,7 +814,7 @@ fn discover(
                 return Err("review --preview and pass its exact --approve-sha256 digest".into());
             }
             use super::super::view::{heading, safe, wrap};
-            heading("Discover");
+            heading("Review request");
             let subject = if framework == "skill" {
                 "Skill"
             } else {
@@ -831,7 +838,7 @@ fn discover(
                     "  ⚠ Remote HTTP sends source excerpts without encryption.",
                     console::Term::stderr().size().1 as usize,
                 );
-                eprintln!("{}", console::style(warning).yellow());
+                eprintln!("{}", prompt(warning).yellow());
             }
             loop {
                 match ask("Send source excerpts? [Y]es [V]iew request [N]o")?
@@ -852,11 +859,12 @@ fn discover(
         if progress {
             eprintln!(
                 "{}",
-                if reading {
+                prompt(if reading {
                     "  ◌ Identifying requirements…"
                 } else {
                     "  ◌ Generating proposed scenarios…"
-                }
+                })
+                .cyan()
             );
         } else if !json_mode && !quiet {
             eprintln!(
@@ -881,12 +889,16 @@ fn discover(
         if !json_mode && !quiet {
             if progress {
                 eprintln!(
-                    "  ✓ Saved reading · {} requirements",
+                    "  {} · {} requirements",
+                    prompt("✓ Saved reading").green(),
                     reg["requirements"].as_array().unwrap().len()
                 );
             }
             reader::show(&reg);
-            eprintln!("Saved {id}. Resume with agc discover --resume {id}")
+            eprintln!(
+                "Saved {id}. Resume with {}",
+                prompt(format!("agc discover --resume {id}")).cyan()
+            )
         }
         let mut stop = args.read_only || (!interactive && profile::remote(url));
         if interactive && !stop {
@@ -1341,7 +1353,8 @@ fn show_summary(summary: DiscoverySummary<'_>) {
         skipped,
         rejected
     );
-    eprintln!("\n  Coverage");
+    use super::super::view::prompt;
+    eprintln!("\n  {}", prompt("Coverage").cyan().bold());
     eprintln!("    {reviewed_count} reviewed · {pending_count} previously pending");
     eprintln!(
         "    {} of {} requirements with a draft or possible reviewed match",
@@ -1356,11 +1369,15 @@ fn show_summary(summary: DiscoverySummary<'_>) {
     }
     for (label, count) in concerns {
         if *count > 0 {
-            eprintln!("  {} {label}  {count}", console::style("⚠").yellow());
+            eprintln!("  {} {label}  {count}", prompt("⚠").yellow());
         }
     }
     if count + pending_count > 0 {
-        eprintln!("\n  Next step\n    agc review");
+        eprintln!(
+            "\n  {}\n    {}",
+            prompt("Next step").bold(),
+            prompt("agc review").cyan()
+        );
     } else {
         eprintln!("\n  No pending scenarios. Check the instructions and existing tests.");
     }
