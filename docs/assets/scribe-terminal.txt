@@ -1,0 +1,74 @@
++ agc --version
+agc 0.17.0
++ exec agc carousel --runs 5 --capture-responses
+AgentCarousel  ›  Carousel
+Carousel  agent · Cases 6 · Rotations 5 · Attempts 30
+Warning: Full response capture enabled. Individual replies will be saved in local history.
+Scrubbing may miss sensitive data. Automatic and ordinary exports omit additional replies.
+Review them before using agc export --include-responses.
+Cases pending  6
+[            ] 0/30 attempts  Running  service/a01
+[            ] 1/30 attempts  Running  service/a01
+[            ] 2/30 attempts  Running  service/a01
+[=           ] 3/30 attempts  Running  service/a01
+[=           ] 4/30 attempts  Running  service/a01
+[==          ] 5/30 attempts  5/5 passed  service/a01
+[==          ] 5/30 attempts  Running  service/a02
+[==          ] 6/30 attempts  Running  service/a02
+[==          ] 7/30 attempts  Running  service/a02
+[===         ] 8/30 attempts  Running  service/a02
+[===         ] 9/30 attempts  Running  service/a02
+[====        ] 10/30 attempts  5/5 passed  service/a02
+[====        ] 10/30 attempts  Running  service/a03
+[====        ] 11/30 attempts  Running  service/a03
+[====        ] 12/30 attempts  Running  service/a03
+[=====       ] 13/30 attempts  Running  service/a03
+[=====       ] 14/30 attempts  Running  service/a03
+[======      ] 15/30 attempts  5/5 passed  service/a03
+[======      ] 15/30 attempts  Running  service/a04
+[======      ] 16/30 attempts  Running  service/a04
+[======      ] 17/30 attempts  Running  service/a04
+[=======     ] 18/30 attempts  Running  service/a04
+[=======     ] 19/30 attempts  Running  service/a04
+[========    ] 20/30 attempts  5/5 passed  service/a04
+[========    ] 20/30 attempts  Running  service/a05
+[========    ] 21/30 attempts  Running  service/a05
+[========    ] 22/30 attempts  Running  service/a05
+[=========   ] 23/30 attempts  Running  service/a05
+[=========   ] 24/30 attempts  Running  service/a05
+[==========  ] 25/30 attempts  0/5 passed  service/a05
+[==========  ] 25/30 attempts  Running  service/a06
+[==========  ] 26/30 attempts  Running  service/a06
+[==========  ] 27/30 attempts  Running  service/a06
+[=========== ] 28/30 attempts  Running  service/a06
+[=========== ] 29/30 attempts  Running  service/a06
+[============] 30/30 attempts  0/5 passed  service/a06
+No requirement mappings for 6 cases
+Evaluation failed
+Run 01MACY4B2NCB3BM90FW56H9G0Y · agent · unknown
+  Attempts passed       20/30 (66.7%)
+  Correct decisions     Unavailable
+  Output checks passed  Unavailable
+  Completed executions  30/30 (100.0%)
+  Mixed outcomes        0/6 cases
+  Varying replies       6/6 cases
+  Varying decisions     Unavailable
+  Varying actions       0/6 cases
+  Reply variation alone does not fail a check.
+  Failed attempts       10
+  unknown               10 attempts
+6 cases · 4 passed · 2 failed · 0 inconsistent
+Consistently passed 4 · Consistently failed 2
+  service/a01  passed  5/5 passed
+  service/a02  passed  5/5 passed
+  service/a03  passed  5/5 passed
+  service/a04  passed  5/5 passed
+  service/a05  failed  0/5 passed
+  service/a06  failed  0/5 passed
+No baseline saved.
+This mode has no passing reference yet. Some required checks failed or were incomplete.
+Inspect the report and correct the implementation or expectation.
+The first fully passing run becomes the baseline.
+Then rerun  agc carousel
+Evidence integrity verified (unsigned)  .agc/evidence/01MACY4B2NCB3BM90FW56H9G0Y/run.tar.gz
+Next  agc report show 01MACY4B2NCB3BM90FW56H9G0Y
