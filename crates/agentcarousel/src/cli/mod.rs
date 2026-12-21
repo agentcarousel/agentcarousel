@@ -278,7 +278,7 @@ pub fn run() -> i32 {
             framework::init(a, json_mode, globals.verbose > 0),
             json_mode,
         ),
-        Command::Discover(a) => framework::discover::run(a, json_mode, globals.quiet),
+        Command::Discover(a) => framework::discover::run(a, &globals),
         Command::Review(a) => framework::finish(framework::review::run(a, json_mode), json_mode),
         Command::Trust(a) => framework::finish(framework::trust::run(a, json_mode), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),

@@ -25,6 +25,8 @@ In the [parcel example](../examples/conflicting-instructions/modified/prompt.md)
 
 [`agc discover`](reference.md#agc-discover) first asks a model to read the instructions, then asks it to design scenarios. AGC independently checks references and recognizes some conflicting output instructions. A model can miss the conflict. The code can also miss unfamiliar wording or an omitted rule. Compare the register with the source, including exceptions, boundaries and who has authority to act.
 
+The discovery summary counts saved proposals. A tag such as `boundary` describes a proposed scenario. Several tags can describe the same draft. To check a possible requirement match, read the linked test and ask what failure it would catch.
+
 ### 2. Resolve a shared question once
 
 Suppose the same conflict affects 15 drafts. In [`agc review`](reference.md#agc-review), inspect the cited instructions and decide which contract the application consumes. Choosing the exact code keeps each scenario's own label. Choosing repetition requires the complete format, including every separator and punctuation mark. Leave the question open if you lack authority to decide.
