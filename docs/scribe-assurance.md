@@ -17,6 +17,12 @@ We took one of those five saved notes, varied a single refill statement and rege
 
 The checker recognized the request and looked for words indicating action. It missed “dispensed” and treated “sent” inside a question as confirmation. These four offline checks are separate from the live attempts. We kept the original checker unchanged in all three runs.
 
+### What changed when we checked the saved notes again?
+
+We added a rule for unsupported dispensing claims to the study’s refill checker. We then scored the same 90 saved notes and chart attachments again, offline. The revised rule caught all five missed claims. The number passing all eight checks was **0/30 for the original prompts, 5/30 for both revised prompts and 10/30 for the revised note writer alone**. The 70% pass counts stayed at 15, 20 and 20. Even after the fix, six successful checks could outweigh the two failures.
+
+The tables, CSV and recording preserve the original results. The revised rule targets dispensing language in these cases. It can still misread questions and other wording. We used the examples that revealed the problem to test the fix, so this replay cannot establish performance on unseen notes.
+
 ## What did we change?
 
 1. **Transcript correction.** Resolve a medication only when the sounds closely match one name. Treat punctuation as irrelevant to identity. Mark ambiguous or missing names as unclear.

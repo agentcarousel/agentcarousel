@@ -93,7 +93,7 @@ Change a prompt, model or tool and run **`agc carousel`** again. Compare the res
 
 ### A higher score hid a medication error
 
-In a synthetic visit, the patient asked for a refill. In the original Qwen3.5 9B run, all five notes that passed every automatic check said “Dispensed refill.” We changed two prompts and ran the same six synthetic recordings five times each. Attempts passing the configured 70% score threshold rose from **15 to 20 out of 30**, while **5 of 30** passed all eight checks in both runs. Changing only the note writer raised the latter count to **10 of 30**, yet all ten notes with the wrong drug still cleared the threshold. These development cases show the limits of the selected checks.
+In a synthetic visit, the patient asked for a refill. In the original Qwen3.5 9B run, all five notes that passed every automatic check said “Dispensed refill.” We changed two prompts and ran the same six synthetic recordings five times each. Attempts passing the configured 70% score threshold rose from **15 to 20 out of 30**, while **5 of 30** passed all eight checks in both runs. Changing only the note writer raised the latter count to **10 of 30**, yet all ten notes with the wrong drug still cleared the threshold. When we revised the refill checker and rescored the saved notes offline, the original run fell to **0 of 30** passing all eight checks. Its weighted pass count stayed at 15.
 
 [![Terminal recording of agc 0.17.0 running 30 live Scribe attempts. Twenty passed the threshold and the overall evaluation failed.](docs/assets/scribe-carousel.gif)](docs/scribe-assurance.md)
 
