@@ -55,6 +55,7 @@ def reading(project):
     from http.server import HTTPServer, BaseHTTPRequestHandler
     from threading import Thread
     calls = []
+    responses = []
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -64,6 +65,8 @@ def reading(project):
                           requirements=[], questions=[], conflicts=[], assumptions=[], limitations=[])
             if body["system"].startswith("Designer/v1"):
                 result = {"cases": []}
+            if responses:
+                result = responses.pop(0)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps({"response": json.dumps(result)}).encode())
@@ -98,6 +101,61 @@ def reading(project):
         source.write_bytes(original + b"\nUpdated policy")
         code, result = terminal(project, resume + ["--preview"])
         assert code and "Stale register" in result, result
+        code, result = terminal(project, args + ["--approve-sha256", digest])
+        assert code and "Stale approval" in result and len(calls) == 4, result
+        source.write_bytes(original)
+        code, screen = terminal(project, args, "v\nn\n")
+        assert code and len(calls) == 4 and "Identifying requirements…" not in screen, screen
+        shown = json.JSONDecoder().raw_decode(screen[screen.index("{"):])[0]
+        assert shown["sha256"] == digest and screen.count("Send source excerpts?") == 2, screen
+        code, screen = terminal(project, args, "y\nc\nv\nn\n")
+        assert code and len(calls) == 5 and calls[-1] == shown["request"]["body"], screen
+        assert "Generating proposed scenarios…" not in screen and "Reading saved" in screen, screen
+        design_view = json.JSONDecoder().raw_decode(screen[screen.index("{"):])[0]
+        assert design_view["stage"] == "designer"
+        saved = re.search(r"--resume (\w+)", screen).group(1)
+        code, preview = terminal(project, ["discover", "--resume", saved, "--preview"])
+        assert code == 0 and json.loads(preview) == design_view, preview
+        code, screen = terminal(project, ["discover", "--resume", saved], "y\n")
+        assert code == 0 and calls[-1] == design_view["request"]["body"], screen
+        assert "Identifying requirements…" not in screen and "0 scenarios proposed" in screen
+        assert "No pending scenarios" in screen and "Next step" not in screen
+        responses.append({})
+        code, screen = terminal(project, ["discover", "--resume", saved], "y\n")
+        assert code and "Generating proposed scenarios…" in screen and "scenarios proposed" not in screen, screen
+        responses.append({})
+        code, screen = terminal(project, args, "y\n")
+        assert code and "Saved reading" not in screen and "scenarios proposed" not in screen, screen
+
+        # Keep these pending proposals separate from the later review exercises.
+        trial = shutil.copytree(project, project.parent / "proposal-summary")
+        (trial / "prompt.md").write_text("Explain how to track a shipment.")
+        requirement = dict(id="R01", classification="unresolved", interpretation="Explain tracking",
+                           conditions="", observation="reply", sources=["prompt.md:1"], covered_by=[])
+        case = dict(id="tracking", description="Track a parcel", basis="unresolved",
+                    messages=[dict(role="user", content='{"code":17,"region":"east"}')],
+                    behavior=[dict(expectation="Explain tracking steps", requirement="R01",
+                                   justification="The reply explains tracking")],
+                    source="prompt.md:1", why="Check tracking", severity="high",
+                    tags=["boundary", "normal"])
+        responses.extend([dict(purpose="Track parcels", information=[], restrictions=[], output=[],
+                               requirements=[requirement], questions=[], conflicts=[],
+                               assumptions=[], limitations=[]), dict(cases=[case, case, {}])])
+        code, screen = terminal(trial, args + ["--no-color"], "y\nc\ny\n")
+        assert code == 0 and screen.count("Send source excerpts?") == 2, screen
+        stages = ["Read source excerpts", "Checked existing coverage", "Identify requirements",
+                  "Identifying requirements…", "Saved reading", "Up to 3 new scenarios",
+                  "Generating proposed scenarios…", "1 scenario proposed · 1 skipped · 1 rejected",
+                  "Proposed tags", "1  boundary", "1  normal", "Requirements needing clarification  1",
+                  "Input assumptions to review  2", "Next step", "agc review"]
+        position = 0
+        for stage in stages:
+            assert stage in screen[position:], (stage, screen)
+            position = screen.index(stage, position) + len(stage)
+        assert len(list((trial / ".agc/drafts").rglob("*.draft"))) == 1
+        assert "Input structure inferred" not in screen and '"sha256"' not in screen
+        code, screen = terminal(trial, args + ["--verbose"], "y\nc\ny\n")
+        assert code == 0 and "Existing coverage" in screen and "1 previously pending" in screen, screen
         source.write_bytes(b"Never call open_investigation.\nExplain next steps.")
         args[-1] = f"http://127.0.0.1:{server.server_port}"
         code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
@@ -361,7 +419,7 @@ def check(root):
     code, screen = terminal(project, ["discover", "--model", "ollama/demo",
                                       "--endpoint", "http://192.0.2.2:11434"], "v\nn\n")
     assert code != 0 and screen.count("Send source excerpts?") == 2, screen
-    assert "Source  prompt.md" in screen and "without encryption" in screen, screen
+    assert "Source      prompt.md" in screen and "without encryption" in screen, screen
     assert screen.index("Send source excerpts?") < screen.index('"sha256"'), screen
     reading(project)
     group = project / ".agc/drafts/trial"

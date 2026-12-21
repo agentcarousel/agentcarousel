@@ -132,6 +132,8 @@ agc discover --model ollama/qwen2.5:7b --limit 4
 | `--preview` | Inspect the reader request, destination and digest. Add `--resume ID` to inspect the designer request instead. |
 | `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive discovery outside loopback, including LAN servers. |
 
+At each remote prompt, press `V` to see the complete request and digest. AGC asks again before sending anything. Press `N` to cancel or `Y` to send that request. Continuing after the reading still requires separate approval for design. If you decline design, you can resume from the saved reading.
+
 Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Each remote request needs its own approval. The second digest depends on the first response. For automation, inspect both previews before supplying their respective digests. Replace the uppercase placeholders with values from your own project.
 
 ```sh
@@ -147,6 +149,11 @@ Run `agc discover` again to look for gaps. The summary counts reviewed scenarios
 pending drafts, new proposals and skipped duplicates. A requirement with a
 possible reviewed match still needs a person to check what the fixture tests.
 Pending drafts do not count as reviewed coverage.
+
+The terminal summary counts saved proposals separately from skipped and rejected cases.
+A scenario can have several tags or none. The requirement count includes possible matches
+that still need review. Use `--verbose` during discovery for individual matches, assumptions
+and conflicts. Use `agc review --list` to inspect pending drafts without another model call.
 
 AGC compares proposals locally with the selected agent’s reviewed fixtures,
 pending drafts and earlier proposals in the batch. The model receives a summary

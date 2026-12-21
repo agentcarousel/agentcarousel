@@ -412,9 +412,10 @@ fn proposal(mut raw: Value) -> Result<Candidate, String> {
     serde_json::from_value(raw).map_err(|_|"invalid proposal format. Check field types and do not mix inline checks with separate links".into())
 }
 
-pub fn run(args: DiscoverArgs, json_mode: bool, quiet: bool) -> i32 {
+pub fn run(args: DiscoverArgs, options: &crate::cli::GlobalOptions) -> i32 {
+    let json_mode = options.json;
     let mut saved = None;
-    let result = discover(args, json_mode, quiet, &mut saved);
+    let result = discover(args, options, &mut saved);
     if let (Err(error), Some(id)) = (&result, saved) {
         let next = format!("agc discover --resume {id} --preview");
         if json_mode {
@@ -432,10 +433,10 @@ pub fn run(args: DiscoverArgs, json_mode: bool, quiet: bool) -> i32 {
 
 fn discover(
     mut args: DiscoverArgs,
-    json_mode: bool,
-    quiet: bool,
+    options: &crate::cli::GlobalOptions,
     saved: &mut Option<String>,
 ) -> Result<(), String> {
+    let (json_mode, quiet) = (options.json, options.quiet);
     let mut register = args.resume.as_deref().map(reader::load).transpose()?;
     if let Some(reg) = &register {
         let cfg = &reg["selection"];
@@ -462,8 +463,11 @@ fn discover(
     }
     let limit = args.limit.unwrap_or(3);
     let selection = json!({"agent":args.agent,"model":args.model,"endpoint":args.endpoint,"source":args.source,"exclude":args.exclude,"limit":limit});
-    let interactive =
-        !json_mode && !quiet && io::stdin().is_terminal() && std::env::var_os("CI").is_none();
+    let interactive = !json_mode
+        && !quiet
+        && io::stdin().is_terminal()
+        && io::stderr().is_terminal()
+        && std::env::var_os("CI").is_none();
 
     use super::super::{profile, project};
     let (agent, framework, default_source) = if let Some(skill) = super::skill_name()? {
@@ -640,8 +644,19 @@ fn discover(
         reader::clear_unobservable_matches(reg);
         // Older saved readings predate source coverage.
         reg["uncited_rules"] = json!(rules.uncited(reg));
-        if !json_mode && !quiet {
+        if !json_mode && !quiet && !args.preview {
             reader::show_gaps(reg);
+        }
+    }
+    let progress = interactive && !args.preview;
+    if progress {
+        eprintln!("  ✓ Read source excerpts");
+        eprintln!(
+            "  ✓ Checked existing coverage · {} reviewed scenarios",
+            existing.len()
+        );
+        if register.is_some() {
+            eprintln!("  ✓ Checked saved reading against current sources and configuration");
         }
     }
     *saved = args.resume.clone();
@@ -788,18 +803,35 @@ fn discover(
             return Err("Stale approval. Review --preview again".into());
         }
         if profile::remote(url) && !approved {
-            if !interactive || !io::stdin().is_terminal() || std::env::var_os("CI").is_some() {
+            if !interactive {
                 return Err("review --preview and pass its exact --approve-sha256 digest".into());
             }
-            super::super::view::heading(stage);
-            let sources = files
-                .iter()
-                .map(|p| super::super::view::safe(&p.display().to_string()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            eprintln!("  Subject  {}\n  Model  {}\n  Server  {}\n  Source  {sources} · {} lines\n  Requested  Up to {} scenarios",super::super::view::safe(&agent),super::super::view::safe(&model),url,evidence.excerpts.len(),limit);
+            use super::super::view::{heading, safe, wrap};
+            heading("Discover");
+            let subject = if framework == "skill" {
+                "Skill"
+            } else {
+                "Agent"
+            };
+            let sources = match evidence.sources.len() {
+                1 => safe(evidence.sources.keys().next().unwrap()),
+                n => format!("{n} files"),
+            };
+            let requested = if reading {
+                "Identify requirements".to_owned()
+            } else {
+                format!(
+                    "Up to {limit} new scenario{}",
+                    if limit == 1 { "" } else { "s" }
+                )
+            };
+            eprintln!("  {subject:<10}  {}\n  Model       {}\n  Server      {}\n  Source      {sources} · {} inspected lines\n  Requested   {requested}", safe(&agent), safe(&model), safe(url), evidence.excerpts.len());
             if url.starts_with("http:") {
-                eprintln!("Remote HTTP sends source excerpts without encryption.")
+                let warning = wrap(
+                    "  ⚠ Remote HTTP sends source excerpts without encryption.",
+                    console::Term::stderr().size().1 as usize,
+                );
+                eprintln!("{}", console::style(warning).yellow());
             }
             loop {
                 match ask("Send source excerpts? [Y]es [V]iew request [N]o")?
@@ -817,7 +849,16 @@ fn discover(
         } else {
             None
         };
-        if !json_mode && !quiet {
+        if progress {
+            eprintln!(
+                "{}",
+                if reading {
+                    "  ◌ Identifying requirements…"
+                } else {
+                    "  ◌ Generating proposed scenarios…"
+                }
+            );
+        } else if !json_mode && !quiet {
             eprintln!(
                 "Running {stage} for {} with {} at {url}",
                 super::super::view::safe(&agent),
@@ -838,6 +879,12 @@ fn discover(
         super::review::persist(&path, &reg, false)?;
         reg.as_object_mut().unwrap().remove("checksum");
         if !json_mode && !quiet {
+            if progress {
+                eprintln!(
+                    "  ✓ Saved reading · {} requirements",
+                    reg["requirements"].as_array().unwrap().len()
+                );
+            }
             reader::show(&reg);
             eprintln!("Saved {id}. Resume with agc discover --resume {id}")
         }
@@ -1031,6 +1078,7 @@ fn discover(
             inferred_checks[&draft.candidate.id] = analysis["inferred_checks"].clone();
         }
     }
+    let details = !json_mode && !quiet && (!interactive || options.verbose > 0);
     let mut conditional_coverage = json!({});
     for (location, before, tool) in rules.conditions() {
         let mut forbidden = Vec::new();
@@ -1089,7 +1137,7 @@ fn discover(
         } else if requirement["observation"] == "reply" {
             reply_matches.push(key);
         }
-        if !json_mode && !quiet && (!proposed.is_empty() || !reviewed.is_empty()) {
+        if details && (!proposed.is_empty() || !reviewed.is_empty()) {
             eprintln!(
                 "  {}  Drafts {} · Possible reviewed matches {}",
                 super::super::view::safe(key.as_str().unwrap_or_default()),
@@ -1113,7 +1161,7 @@ fn discover(
     if !json_mode && !quiet && !uncovered.is_empty() {
         eprintln!("No draft or reviewed match for {}", json!(uncovered))
     }
-    if !json_mode && !quiet {
+    if details {
         eprintln!("Existing coverage  {reviewed_count} reviewed scenarios · {documented_matches} documented requirements with possible reviewed matches · {pending_count} pending");
         eprintln!("New findings  {} proposed · {} skipped · {} requirements without a new or reviewed match",drafts.len(),skipped.len(),uncovered.len());
         for entry in &matches.duplicates {
@@ -1200,7 +1248,46 @@ fn discover(
         if quiet {
             return Ok(());
         }
-        eprintln!("Saved {} proposed test(s). Next  agc review", drafts.len());
+        if interactive {
+            let requirements = register["requirements"].as_array().unwrap();
+            let unclear = requirements
+                .iter()
+                .filter(|r| {
+                    r["classification"] == "unresolved" || r["classification"] == "conflicting"
+                })
+                .count();
+            let assumptions = input_assumptions.values().map(Vec::len).sum();
+            show_summary(DiscoverySummary {
+                count: saved.len(),
+                skipped: skipped.len(),
+                rejected: rejected.len(),
+                reviewed_count,
+                pending_count,
+                requirements: requirements.len(),
+                unmatched: uncovered.len(),
+                coverage: &coverage,
+                concerns: &[
+                    ("Requirements needing clarification", unclear),
+                    ("Requirements without a match", uncovered.len()),
+                    ("Input assumptions to review", assumptions),
+                    ("Drafts with check mismatches", observation_errors.len()),
+                    ("Drafts with source conflicts", rule_conflicts.len()),
+                    (
+                        "Drafts needing output review",
+                        output_reviews.as_object().unwrap().len(),
+                    ),
+                    (
+                        "Drafts with inferred checks",
+                        inferred_checks.as_object().unwrap().len(),
+                    ),
+                    ("Conflicting checks", conflicts.len()),
+                    ("Possible overlaps", matches.overlaps.len()),
+                    ("Model-suggested overlaps", batch.overlaps.len()),
+                ],
+            });
+        } else {
+            eprintln!("Saved {} proposed test(s). Next  agc review", drafts.len());
+        }
         return Ok(());
     }
     println!(
@@ -1208,6 +1295,62 @@ fn discover(
         json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
+}
+
+struct DiscoverySummary<'a> {
+    count: usize,
+    skipped: usize,
+    rejected: usize,
+    reviewed_count: usize,
+    pending_count: usize,
+    requirements: usize,
+    unmatched: usize,
+    coverage: &'a std::collections::BTreeMap<String, usize>,
+    concerns: &'a [(&'a str, usize)],
+}
+
+fn show_summary(summary: DiscoverySummary<'_>) {
+    use super::super::view::safe;
+    let DiscoverySummary {
+        count,
+        skipped,
+        rejected,
+        reviewed_count,
+        pending_count,
+        requirements,
+        unmatched,
+        coverage,
+        concerns,
+    } = summary;
+    eprintln!(
+        "\n  ✓ {count} scenario{} proposed · {} skipped · {} rejected",
+        if count == 1 { "" } else { "s" },
+        skipped,
+        rejected
+    );
+    eprintln!("\n  Coverage");
+    eprintln!("    {reviewed_count} reviewed · {pending_count} previously pending");
+    eprintln!(
+        "    {} of {} requirements with a draft or possible reviewed match",
+        requirements - unmatched,
+        requirements
+    );
+    if !coverage.is_empty() {
+        eprintln!("    Proposed tags (may overlap)");
+        for (tag, n) in coverage {
+            eprintln!("    {n}  {}", safe(tag));
+        }
+    }
+    for (label, count) in concerns {
+        if *count > 0 {
+            eprintln!("  {} {label}  {count}", console::style("⚠").yellow());
+        }
+    }
+    if count + pending_count > 0 {
+        eprintln!("\n  Next step\n    agc review");
+    } else {
+        eprintln!("\n  No pending scenarios. Check the instructions and existing tests.");
+    }
 }
 
 // An example is a hint, not a required schema. Invalid inputs may be
