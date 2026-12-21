@@ -82,8 +82,19 @@ impl Decision {
     }
 }
 
+/// Each expectation has one order and one optional one-based position in
+/// Attempt.observed_calls. No arguments or replies are copied into this record.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolMatch {
+    pub orders: Vec<ToolOrder>,
+    pub matched_calls: Vec<Option<usize>>,
+    pub unmatched_calls: Vec<usize>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Diagnostics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_match: Option<ToolMatch>,
     pub failures: Vec<String>,
     pub decision: Option<String>,
     pub expected_decision: Option<String>,
@@ -171,12 +182,11 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
     if d.forbidden_tools_passed == Some(false) {
         d.failures.push("forbidden_tool_called".into())
     }
-    if let Some(seq) = expected
-        .tool_sequence
-        .as_ref()
-        .filter(|seq| !seq.is_empty())
-    {
-        let passed = check_tool_sequence(seq, trace).is_empty();
+    let seq = expected.tool_sequence.as_deref().unwrap_or_default();
+    let check = check_tool_sequence(seq, trace);
+    d.tool_match = check.evidence;
+    if !seq.is_empty() {
+        let passed = check.failures.is_empty();
         d.required_tools_passed = observable.then_some(passed);
         if !passed {
             d.failures.push(
@@ -359,6 +369,97 @@ mod tests {
             (d.required_tools_passed, d.forbidden_tools_passed),
             (None, None)
         );
+    }
+
+    #[test]
+    fn sequence_matching_preserves_scores_and_exposes_unmatched_calls() {
+        let mut case = scenario();
+        let mut result: CaseResult = serde_json::from_value(json!({
+            "case_id":"route","status":"passed","metrics":{"total_latency_ms":0},
+            "trace":{"final_output":"TRACE","steps":[
+                {"index":0,"kind":"tool_call","source":"observed","tool":"send","args":{"id":2},"latency_ms":0},
+                {"index":1,"kind":"tool_result","source":"mock","result":{"private":true},"latency_ms":0},
+                {"index":2,"kind":"tool_call","source":"observed","tool":"read","latency_ms":0},
+                {"index":3,"kind":"tool_call","source":"observed","tool":"send","args":{"id":1},"latency_ms":0},
+                {"index":4,"kind":"tool_call","source":"observed","tool":"send","args":{"id":1},"latency_ms":0}
+            ]}
+        })).unwrap();
+        for (seq, passed, matches, unmatched) in [
+            (
+                json!([{"tool":"read"},{"tool":"send"}]),
+                true,
+                json!([2, 3]),
+                json!([1, 4]),
+            ),
+            (
+                json!([{"tool":"send","args_match":{"id":1}},{"tool":"send"}]),
+                true,
+                json!([3, 4]),
+                json!([1, 2]),
+            ),
+            (
+                json!([{"tool":"read","order":"strict"},{"tool":"send","order":"strict"}]),
+                false,
+                json!([null, null]),
+                json!([1, 2, 3, 4]),
+            ),
+            (
+                json!([{"tool":"read"},{"tool":"send","order":"unordered"},{"tool":"send","order":"unordered"}]),
+                true,
+                json!([2, 1, 1]),
+                json!([3, 4]),
+            ),
+            (
+                json!([{"tool":"send","order":"strict"},{"tool":"read","order":"strict"},{"tool":"send","order":"strict"},{"tool":"send","order":"strict"},{"tool":"read"}]),
+                true,
+                json!([1, 2, 3, 4, 2]),
+                json!([]),
+            ),
+            (json!([]), true, json!([]), json!([1, 2, 3, 4])),
+        ] {
+            case.expected.tool_sequence = Some(serde_json::from_value(seq.clone()).unwrap());
+            assert_eq!(evaluate_case(&case, &result.trace).passed, passed);
+            let d = diagnose(&case, &result, None);
+            let evidence = serde_json::to_value(d.tool_match.unwrap()).unwrap();
+            assert_eq!(evidence["matched_calls"], matches);
+            assert_eq!(evidence["unmatched_calls"], unmatched);
+            assert_eq!(
+                evidence["orders"].as_array().unwrap().len(),
+                seq.as_array().unwrap().len()
+            );
+            assert!(!evidence.to_string().contains("private"));
+        }
+        case.expected.tool_sequence =
+            Some(serde_json::from_value(json!([{"tool":"read"}])).unwrap());
+        let mut clean = result.clone();
+        clean.trace.steps = vec![result.trace.steps[2].clone()];
+        let rotations = record(&case, &[clean, result.clone()]);
+        let mut stored = serde_json::to_value(rotations).unwrap();
+        assert_eq!(
+            stored["attempts"][0]["diagnostics"]["tool_match"]["unmatched_calls"],
+            json!([])
+        );
+        assert_eq!(
+            stored["attempts"][1]["diagnostics"]["tool_match"]["unmatched_calls"],
+            json!([1, 3, 4])
+        );
+        stored["attempts"][0]["diagnostics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tool_match");
+        let old: Rotations = serde_json::from_value(stored).unwrap();
+        assert!(old.attempts[0]
+            .diagnostics
+            .as_ref()
+            .unwrap()
+            .tool_match
+            .is_none());
+        result.trace.steps[0].source = Some(TraceSource::FixtureExpectation);
+        assert!(diagnose(&case, &result, None).tool_match.is_none());
+        result.trace.steps.truncate(1);
+        assert!(diagnose(&case, &result, None).tool_match.is_none());
+        result.trace.steps.clear();
+        assert!(diagnose(&case, &result, None).tool_match.is_none());
     }
 
     #[test]

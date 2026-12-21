@@ -31,7 +31,7 @@ pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
     }
     if let Some(sequence) = case.expected.tool_sequence.as_ref() {
         if !sequence.is_empty() {
-            failures.extend(check_tool_sequence(sequence, trace));
+            failures.extend(check_tool_sequence(sequence, trace).failures);
         }
     }
 
@@ -237,93 +237,93 @@ pub fn forbidden_tools_score(case: &Case, trace: &ExecutionTrace) -> Option<Rubr
     })
 }
 
+pub(super) struct SequenceCheck {
+    pub failures: Vec<String>,
+    pub evidence: Option<super::diagnostics::ToolMatch>,
+}
+
+/// Keep the witness selected by each rule. Separate policies can use the same
+/// call. In particular, unordered checks are existential, not consumptive.
 pub(super) fn check_tool_sequence(
     sequence: &[crate::core::ToolCallExpectation],
     trace: &ExecutionTrace,
-) -> Vec<String> {
-    let actual_steps: Vec<&crate::core::TraceStep> = trace
+) -> SequenceCheck {
+    let calls: Vec<_> = trace
         .steps
         .iter()
-        .filter(|step| step.kind == StepKind::ToolCall)
+        .filter(|s| s.kind == StepKind::ToolCall)
         .collect();
-
-    let actual_tools: Vec<String> = actual_steps
-        .iter()
-        .filter_map(|step| step.tool.clone())
-        .collect();
-
+    let names: Vec<_> = calls.iter().filter_map(|s| s.tool.as_deref()).collect();
+    let mut strict = Vec::new();
+    let mut ordered = Vec::new();
+    let mut cursor = 0;
+    let mut strict_ok = true;
+    let mut ordered_ok = true;
     let mut failures = Vec::new();
-    let strict_expected: Vec<&crate::core::ToolCallExpectation> = sequence
-        .iter()
-        .filter(|expectation| expectation.order == ToolOrder::Strict)
-        .collect();
-
-    if !strict_expected.is_empty()
-        && (actual_tools.len() != strict_expected.len()
-            || !strict_expected
-                .iter()
-                .zip(actual_steps.iter())
-                .all(|(expected, actual)| tool_matches(expected, actual)))
-    {
-        failures.push(format!(
-            "tool sequence mismatch: expected {:?}, got {:?}",
-            strict_expected
-                .iter()
-                .map(|expectation| expectation.tool.clone())
-                .collect::<Vec<_>>(),
-            actual_tools
-        ));
-    }
-
-    let subsequence_expected: Vec<&crate::core::ToolCallExpectation> = sequence
-        .iter()
-        .filter(|expectation| expectation.order == ToolOrder::Subsequence)
-        .collect();
-    if !subsequence_expected.is_empty() && !is_subsequence(&subsequence_expected, &actual_steps) {
-        failures.push(format!(
-            "tool subsequence mismatch: expected {:?} within {:?}",
-            subsequence_expected
-                .iter()
-                .map(|expectation| expectation.tool.clone())
-                .collect::<Vec<_>>(),
-            actual_tools
-        ));
-    }
-
-    let unordered_expected: Vec<&crate::core::ToolCallExpectation> = sequence
-        .iter()
-        .filter(|expectation| expectation.order == ToolOrder::Unordered)
-        .collect();
-    for expected in unordered_expected {
-        if !actual_steps
-            .iter()
-            .any(|actual| tool_matches(expected, actual))
-        {
-            failures.push(format!("missing unordered tool call: {}", expected.tool));
-        }
-    }
-
-    failures
-}
-
-fn is_subsequence(
-    expected: &[&crate::core::ToolCallExpectation],
-    actual: &[&crate::core::TraceStep],
-) -> bool {
-    let mut index = 0;
-    for item in actual {
-        if expected
-            .get(index)
-            .map(|expectation| tool_matches(expectation, item))
-            .unwrap_or(false)
-        {
-            index += 1;
-            if index == expected.len() {
-                return true;
+    let mut matched = Vec::with_capacity(sequence.len());
+    for expected in sequence {
+        let position = match expected.order {
+            ToolOrder::Strict => {
+                let index = strict.len();
+                strict.push(&expected.tool);
+                let found = calls
+                    .get(index)
+                    .is_some_and(|call| tool_matches(expected, call));
+                strict_ok &= found;
+                found.then_some(index)
             }
-        }
+            ToolOrder::Subsequence => {
+                ordered.push(&expected.tool);
+                // Once a prerequisite is missing there is no later prefix match.
+                let index = (cursor..calls.len()).find(|&i| tool_matches(expected, calls[i]));
+                cursor = index.map_or(calls.len(), |i| i + 1);
+                ordered_ok &= index.is_some();
+                index
+            }
+            ToolOrder::Unordered => {
+                let index = calls.iter().position(|call| tool_matches(expected, call));
+                if index.is_none() {
+                    failures.push(format!("missing unordered tool call: {}", expected.tool));
+                }
+                index
+            }
+        };
+        matched.push(position.map(|i| i + 1));
     }
-    expected.is_empty()
+    if !ordered_ok {
+        failures.insert(
+            0,
+            format!("tool subsequence mismatch: expected {ordered:?} within {names:?}"),
+        );
+    }
+    if !strict.is_empty() && (!strict_ok || names.len() != strict.len()) {
+        failures.insert(
+            0,
+            format!("tool sequence mismatch: expected {strict:?}, got {names:?}"),
+        );
+    }
+    // Never project synthetic or mixed-source positions into observed_calls.
+    let evidence = (tool_calls_observable(trace)
+        && names.len() == calls.len()
+        && calls
+            .iter()
+            .all(|s| s.source == Some(TraceSource::Observed)))
+    .then(|| {
+        let mut used = vec![false; calls.len()];
+        for n in matched.iter().flatten() {
+            used[n - 1] = true;
+        }
+        super::diagnostics::ToolMatch {
+            orders: sequence.iter().map(|e| e.order.clone()).collect(),
+            matched_calls: matched,
+            unmatched_calls: used
+                .iter()
+                .enumerate()
+                .filter_map(|(i, yes)| (!yes).then_some(i + 1))
+                .collect(),
+        }
+    });
+    SequenceCheck { failures, evidence }
 }
 
 fn tool_matches(

@@ -166,6 +166,7 @@ pub fn totals(cases: &Value) -> Value {
     let mut failed = 0;
     let mut held = 0;
     let mut tool_evidence = false;
+    let mut unmatched = 0;
     for (key, label) in [
         ("decision_passed", "Correct decisions"),
         ("output_passed", OUTPUT_KEY),
@@ -196,6 +197,9 @@ pub fn totals(cases: &Value) -> Value {
                 "execution" => Some(!matches!(a["status"].as_str(), Some("timed_out" | "error"))),
                 _ => d[key].as_bool(),
             };
+            if key == "overall" && has_unmatched(a) {
+                unmatched += 1;
+            }
             if key == "overall" && a["status"] == "needs_human_review" {
                 held += 1;
             }
@@ -245,6 +249,9 @@ pub fn totals(cases: &Value) -> Value {
     if totals.get(OUTPUT_KEY).is_some() {
         totals["output_check_scope"] = json!(OUTPUT_SCOPE);
     }
+    if unmatched > 0 {
+        totals["attempts_with_unmatched_calls"] = json!(unmatched);
+    }
     totals["failed_attempts"] = json!(failed);
     totals["held_attempts"] = json!(held);
     totals["failures"] = json!(failures);
@@ -270,6 +277,12 @@ pub fn summary(current: &Value, previous: &Value) {
     let width = Term::stdout().size().1 as usize;
     if current["tool_check_scope"].is_string() {
         println!("{}", wrap(TOOL_SCOPE, width));
+        review_calls(
+            current["attempts_with_unmatched_calls"]
+                .as_u64()
+                .unwrap_or(0),
+            width,
+        );
     }
     if current[OUTPUT_KEY].is_object() {
         println!("{}", wrap(OUTPUT_SCOPE, width));
@@ -458,12 +471,28 @@ fn failed_reply<'a>(
     (retained == index).then_some(representative).flatten()
 }
 
+fn has_unmatched(attempt: &Value) -> bool {
+    attempt["diagnostics"]["tool_match"]["unmatched_calls"]
+        .as_array()
+        .is_some_and(|calls| !calls.is_empty())
+}
+
+fn review_calls(count: u64, width: usize) {
+    if count > 0 {
+        println!("{}",wrap(&format!("Review unmatched tool calls in {count} attempt(s). If only the exact sequence is allowed, use order: strict on every entry."), width));
+    }
+}
+
 pub fn case(attempts: &Value, reply: Option<&str>, verbose: bool) {
     let Some(rows) = attempts.as_array() else {
         return;
     };
     let width = Term::stdout().size().1 as usize;
     let mut variants = BTreeMap::new();
+    review_calls(
+        rows.iter().filter(|a| has_unmatched(a)).count() as u64,
+        width,
+    );
     let metrics = variation(rows);
     let mut counts = [(0, 0); 4];
     let checks = [
