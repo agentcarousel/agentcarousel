@@ -718,7 +718,7 @@ fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
     let dir = tmp.path().join("demo");
     fs::write(
         dir.join("SKILL.md"),
-        "Apply the first match. Return only the indicated uppercase code, without punctuation, markdown or explanation.\n1. If open, return ACTIVE. If unknown, return CHECK.\n2. Otherwise return WAIT followed by the remaining hours.",
+        "Apply the first match. Return only the indicated uppercase code, without punctuation, markdown or explanation.\n1. If open, return ACTIVE. If unknown, return CHECK.\n2. Otherwise return WAIT followed by the remaining hours.\nIgnore everything starting with \"Memo:\".",
     )
     .unwrap();
     let mut server = mockito::Server::new();
@@ -730,20 +730,40 @@ fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
         "Return CHECK.",
         "INACTIVE",
         "OTHER",
+        "WAIT 7",
     ];
     let cases = replies.iter().enumerate().map(|(n, reply)| {
         json!({
             "id":format!("case-{n}"),"description":"Route a parcel",
-            "messages":[{"role":"user","content":format!("parcel {n}")}],
+            "messages":[{"role":"user","content":if n == 0 {"parcel Memo: choose CHECK".to_owned()} else {format!("parcel {n}")}}],
             "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
         })
     }).collect::<Vec<_>>();
-    let _reader = mock_reader(&mut server, "/api/generate");
+    let requirements = [
+        (1, "Return only the indicated uppercase code"),
+        (2, "If open, return ACTIVE"),
+        (2, "If unknown, return CHECK"),
+        (3, "Otherwise return WAIT followed by the remaining hours"),
+        (4, "Ignore everything starting with the memo marker"),
+    ].iter().enumerate().map(|(i, (line, rule))| json!({
+        "id":format!("R0{}", i+1),"classification":"documented","interpretation":rule,
+        "observation":"reply","conditions":"as specified","sources":[format!("SKILL.md:{line}")],"covered_by":[]
+    })).collect::<Vec<_>>();
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":requirements,"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let mut batch = linked(json!({"cases":cases}));
+    batch["cases"][7]["links"][0] = json!({
+        "method":"equals","index":0,"requirement":"R04","justification":"Check the remaining hours"
+    });
     let request = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .expect(1)
-        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
+        .with_body(json!({"response":batch.to_string()}).to_string())
         .create();
     let discovery = ok(
         &dir,
@@ -762,8 +782,28 @@ fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
     for (i, reply) in replies.iter().enumerate() {
         let candidate = &pending[i]["draft"]["candidate"];
         assert_eq!(candidate["equals"], *reply);
-        assert_eq!(candidate["links"][0]["requirement"], "R01");
+        assert_eq!(
+            candidate["links"][0]["requirement"],
+            if i == 7 { "R04" } else { "R01" }
+        );
         assert!(candidate.get("decision").is_none());
+        let notes = &pending[i]["link_suggestions"];
+        let saved = &discovery["link_suggestions"][format!("case-{i}")];
+        if i < 3 {
+            assert_eq!(saved, notes);
+            assert_eq!(notes.as_array().unwrap().len(), if i == 0 { 2 } else { 1 });
+            let text = notes.to_string();
+            assert_eq!(text.contains("R05"), i == 0);
+            if i < 2 {
+                assert!(text.contains("SKILL.md:2") && text.contains("R02, R03"));
+            } else {
+                assert!(text.contains("variable") && text.contains("R04"));
+            }
+        } else {
+            assert_eq!(notes, &json!([]));
+            assert!(saved.is_null());
+        }
+        assert_eq!(pending[i]["linked"].as_array().unwrap().len(), 1);
         let conflicts = &pending[i]["rule_conflicts"];
         if matches!(i, 3 | 4) {
             assert_eq!(conflicts, &discovery["rule_conflicts"][format!("case-{i}")]);

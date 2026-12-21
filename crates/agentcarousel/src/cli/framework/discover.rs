@@ -1047,6 +1047,7 @@ fn discover(
     }
     let mut observation_errors = std::collections::BTreeMap::new();
     let mut input_assumptions = std::collections::BTreeMap::new();
+    let mut link_suggestions = std::collections::BTreeMap::new();
     let mut rule_conflicts = std::collections::BTreeMap::new();
     for draft in &drafts {
         let errors = draft.observation_errors();
@@ -1057,7 +1058,11 @@ fn discover(
         if !notes.is_empty() {
             input_assumptions.insert(draft.candidate.id.clone(), notes);
         }
-        let issues = draft.rule_conflicts()?;
+        let mut suggestions = Vec::new();
+        let issues = draft.review_rules(false, &mut suggestions)?;
+        if !suggestions.is_empty() {
+            link_suggestions.insert(draft.candidate.id.clone(), suggestions);
+        }
         if !issues.is_empty() {
             rule_conflicts.insert(draft.candidate.id.clone(), issues);
         }
@@ -1200,6 +1205,14 @@ fn discover(
                 );
             }
         }
+        for (case, suggestions) in &link_suggestions {
+            for suggestion in suggestions {
+                eprintln!(
+                    "  Review links  {case:?}  {}",
+                    super::super::view::safe(suggestion)
+                );
+            }
+        }
         for (case, issues) in &rule_conflicts {
             for issue in issues {
                 eprintln!(
@@ -1292,7 +1305,7 @@ fn discover(
     }
     println!(
         "{}",
-        json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"link_suggestions":link_suggestions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
     );
     Ok(())
 }
@@ -1550,22 +1563,23 @@ pub(super) fn bare_labels(lines: &[String]) -> Option<(String, Vec<String>)> {
     None
 }
 
+pub(super) static CODE_FORMAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^return only (?:the )?(?:indicated )?(?:uppercase )?(?:decision )?code",
+        r"(?:, without punctuation, markdown or explanation)?\.?$"
+    ))
+    .unwrap()
+});
+pub(super) static CODE_BRANCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+            r"^(?:\d+\.\s+)?(?i:(?:if|when|at) .+, return|otherwise return) ([A-Z][A-Z0-9_]*)((?i: followed by) .+)?\.?$",
+        )
+        .unwrap()
+});
+
 // Conditional returns are evidence for individual bare codes. Other branches
 // can require parameters, so these codes never form a decision vocabulary.
 pub(super) fn conditional_code_conflicts(lines: &[String], reply: &str) -> Vec<String> {
-    static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?i)^return only (?:the )?(?:indicated )?(?:uppercase )?(?:decision )?code",
-            r"(?:, without punctuation, markdown or explanation)?\.?$"
-        ))
-        .unwrap()
-    });
-    static BRANCH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"^(?:\d+\.\s+)?(?i:(?:if|when|at) .+, return|otherwise return) ([A-Z][A-Z0-9_]*)\.?$",
-        )
-        .unwrap()
-    });
     let words: BTreeSet<_> = reply
         .split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|word| !word.is_empty() && *word != reply)
@@ -1577,9 +1591,13 @@ pub(super) fn conditional_code_conflicts(lines: &[String], reply: &str) -> Vec<S
     let mut branches = std::collections::BTreeMap::<&str, BTreeSet<&str>>::new();
     for (loc, text) in lines.iter().filter_map(|line| line.split_once(' ')) {
         for sentence in text.split(". ").map(str::trim) {
-            if FORMAT.is_match(sentence) {
+            if CODE_FORMAT.is_match(sentence) {
                 format = Some(loc);
-            } else if let Some(code) = BRANCH.captures(sentence).and_then(|m| m.get(1)) {
+            } else if let Some(code) = CODE_BRANCH
+                .captures(sentence)
+                .filter(|m| m.get(2).is_none())
+                .and_then(|m| m.get(1))
+            {
                 if words.contains(code.as_str()) {
                     branches.entry(code.as_str()).or_default().insert(loc);
                 }

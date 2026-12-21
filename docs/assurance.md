@@ -29,6 +29,10 @@ The discovery summary counts saved proposals. A tag such as `boundary` describes
 
 When a policy requires only a code and says “If open, return ACTIVE,” an exact expectation of “The answer is ACTIVE.” would reject a correct reply. Review flags surrounding text for recognized conditional codes and points to the source lines. Check which condition actually applies and whether the proposal links to it. A bare code can still be wrong.
 
+Before relying on a proposed test, ask three questions. Does the situation exercise a responsibility the agent has? Would a compliant reply pass and the intended violation fail? Which original instruction justifies the expected reply for this input?
+
+For example, a rule about uppercase letters cannot tell you why an open case should return `ACTIVE`. If the exact check cites the format rule, look for `link_suggestions` in review. Compare each suggested requirement with the input and the original wording. Two conditions can share one source line. For a test of routing, edit the link and explain why the condition applies. For a test of formatting alone, keep the format link and limit your claim to formatting.
+
 ### 2. Resolve a shared question once
 
 Suppose the same conflict affects 15 drafts. In [`agc review`](reference.md#agc-review), inspect the cited instructions and decide which contract the application consumes. Choosing the exact code keeps each scenario's own label. Choosing repetition requires the complete format, including every separator and punctuation mark. Leave the question open if you lack authority to decide.
