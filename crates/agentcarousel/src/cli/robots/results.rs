@@ -210,6 +210,68 @@ fn case_details(
     Ok(item)
 }
 
+// A protocol name alone identifies neither the program nor the suite.
+fn outcome_identity(subject: &crate::core::RunSubject) -> bool {
+    let digest = |s: &str| {
+        s.strip_prefix("sha256:")
+            .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+    };
+    let Some(adapter) = &subject.agent_adapter else {
+        return false;
+    };
+    adapter.protocol == crate::runner::AGENT_PROTOCOL
+        && !subject.fixture_files.is_empty()
+        && subject
+            .fixture_files
+            .iter()
+            .chain(&adapter.files)
+            .all(|f| !f.path.trim().is_empty() && digest(&f.sha256))
+        && match &adapter.endpoint_sha256 {
+            Some(endpoint) => {
+                adapter.command.is_empty() && adapter.files.is_empty() && digest(endpoint)
+            }
+            None => adapter
+                .command
+                .first()
+                .is_some_and(|cmd| !cmd.trim().is_empty()),
+        }
+}
+
+// An aggregate pass cannot override a failed rule or a missing reply.
+fn recorded_pass(case: &CaseResult) -> bool {
+    let (Some(scores), Some(rows)) = (&case.eval_scores, &case.metrics.rotations_v1) else {
+        return false;
+    };
+    if !scores.passed
+        || !scores.rubric_scores.iter().any(|s| {
+            s.rubric_id == crate::evaluators::RULES_RUBRIC_ID
+                && s.source == Some(crate::core::ScoreSource::Deterministic)
+                && s.score == 1.0
+        })
+        || scores
+            .rubric_scores
+            .iter()
+            .any(|s| s.auto_check_passed == Some(false))
+    {
+        return false;
+    }
+    if let Some(counts) = &rows.variant_counts {
+        let mut observed = vec![0usize; counts.len()];
+        for row in &rows.attempts {
+            let id = row.diagnostics.as_ref().and_then(|d| d.variant);
+            let Some(n) = id
+                .and_then(|id| id.checked_sub(1))
+                .and_then(|i| observed.get_mut(i))
+            else {
+                return false;
+            };
+            *n += 1;
+        }
+        return observed == *counts;
+    }
+    true
+}
+
 /// This is a coverage gate on recorded observations, never an approval of
 /// external side effects or proof that the process waited for confirmation.
 fn outcome_gate(run: &Run, summary: Option<&crate::core::OutcomeSummary>) -> Value {
@@ -240,10 +302,7 @@ fn outcome_gate(run: &Run, summary: Option<&crate::core::OutcomeSummary>) -> Val
     if !run.subject.as_ref().is_some_and(|sub| {
         sub.suite_case_count as usize == run.cases.len()
             && sub.generation_mode.as_deref() == Some("live")
-            && sub
-                .agent_adapter
-                .as_ref()
-                .is_some_and(|a| a.protocol == crate::runner::AGENT_PROTOCOL)
+            && outcome_identity(sub)
     }) {
         reasons.insert("missing_adapter_or_suite_identity");
     }
@@ -276,6 +335,9 @@ fn outcome_gate(run: &Run, summary: Option<&crate::core::OutcomeSummary>) -> Val
         reasons.insert("suite_not_passed");
     }
     for case in &run.cases {
+        if case.status == CaseStatus::Passed && !recorded_pass(case) {
+            reasons.insert("inconsistent_records");
+        }
         for attempt in case.metrics.rotations_v1.iter().flat_map(|r| &r.attempts) {
             if let Some(d) = &attempt.diagnostics {
                 for check in &d.rubric_checks {

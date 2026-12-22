@@ -1618,6 +1618,18 @@ fn outcome_gate_tracks_scope_and_support() {
     // An internally inconsistent pass is not evidence. Keep the aggregate
     // pass status and change only one underlying observation at a time.
     for (path, replacement) in [
+        ("/subject/fixture_files", json!([])),
+        ("/subject/fixture_files/0/sha256", json!("")),
+        ("/subject/agent_adapter/command", json!([])),
+        ("/subject/agent_adapter/command", json!([" "])),
+        ("/cases/0/eval_scores", Value::Null),
+        ("/cases/0/eval_scores/passed", json!(false)),
+        ("/cases/0/eval_scores/rubric_scores/0/score", json!(0.0)),
+        ("/cases/0/metrics/rotations_v1/variant_counts", json!([0])),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/variant",
+            Value::Null,
+        ),
         ("/summary/failed", json!(1)),
         (
             "/cases/1/metrics/rotations_v1/attempts/1/diagnostics/outcome/receipt_matched",
