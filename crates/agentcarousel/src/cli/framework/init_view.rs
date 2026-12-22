@@ -1,14 +1,9 @@
 //! Shared terminal presentation for discovery, previews and interactive setup.
-use console::style;
+use super::super::view::prompt as style;
 use std::path::Path;
 
 pub(super) fn heading(title: &str) -> String {
-    format!(
-        "{}  {}  {}",
-        style("AgentCarousel").bold().cyan(),
-        style("›").dim(),
-        style(title).bold()
-    )
+    super::super::view::title(title)
 }
 
 pub(super) fn section(title: &str) {
@@ -36,7 +31,7 @@ pub(super) fn planned_file(path: &Path, new: bool, conflict: bool) -> String {
         style("Keep    ").dim()
     };
     let purpose = match path.to_str() {
-        Some(".agc/project.toml") => "Agent entry and local target",
+        Some(".agc/project.toml") => "Skill instructions or agent entry and local target",
         Some(".agc/.gitignore") => "Ignore drafts and temporary files",
         Some("agent.py") => "Calendar example",
         Some("requirements.txt") => "Python dependencies",
@@ -44,10 +39,13 @@ pub(super) fn planned_file(path: &Path, new: bool, conflict: bool) -> String {
         Some(".agc/mocks/calendar.json") => "Simulated tool results",
         _ => "Connect the agent to AgentCarousel",
     };
+    let width = console::Term::stderr().size().1 as usize;
+    let indent = if width < 60 { "    " } else { "            " };
+    let description = super::super::view::wrap(&format!("{indent}{purpose}"), width);
     format!(
-        "  {status}  {}\n            {}",
+        "  {status}  {}\n{}",
         style(path.display()).bold(),
-        style(purpose).dim()
+        style(description).dim()
     )
 }
 

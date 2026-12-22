@@ -1,3 +1,4 @@
+use crate::cli::view::safe;
 use crate::core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
 use console::style;
 use serde_json::Value;
@@ -67,16 +68,6 @@ fn fmt_duration(ms: f64) -> String {
     } else {
         format!("{:.1}s", ms / 1000.0)
     }
-}
-
-fn cli_binary_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "agc".to_string())
 }
 
 /// Collapse whitespace and cap length with an ellipsis (character-aware).
@@ -151,7 +142,7 @@ fn print_eval_failure_rationale(scores: &EvalScores) {
                         print_section_header_yellow("RULES");
                         println!(
                             "        {}",
-                            style(truncate_human(rat, HUMAN_ERROR_MAX)).dim()
+                            style(safe(&truncate_human(rat, HUMAN_ERROR_MAX))).dim()
                         );
                     }
                     break;
@@ -186,9 +177,9 @@ fn print_eval_failure_rationale(scores: &EvalScores) {
                 };
                 println!(
                     "        {} ({})  {}",
-                    style(format!("· {}", rs.rubric_id)).bold(),
+                    style(format!("· {}", safe(&rs.rubric_id))).bold(),
                     score_styled,
-                    style(snippet).dim()
+                    style(safe(snippet)).dim()
                 );
             }
             if failing.is_empty() && !scores.passed {
@@ -213,7 +204,7 @@ fn judge_overall_summary_line(judge_rationale: Option<&str>) -> Option<String> {
 
 fn print_judge_failure_summary(scores: &EvalScores) {
     if let Some(line) = judge_overall_summary_line(scores.judge_rationale.as_deref()) {
-        println!("        {}", line);
+        println!("        {}", safe(&line));
     }
 
     let mut low: Vec<&RubricScore> = scores
@@ -244,9 +235,9 @@ fn print_judge_failure_summary(scores: &EvalScores) {
         };
         println!(
             "        {} ({})  {}",
-            style(format!("· {}", rs.rubric_id)).bold(),
+            style(format!("· {}", safe(&rs.rubric_id))).bold(),
             score_styled,
-            style(snippet).dim()
+            style(safe(snippet)).dim()
         );
     }
 
@@ -303,18 +294,25 @@ fn print_case_details(case: &CaseResult) {
             let role = role_label(&msg.role);
             println!("        {}", style(format!("[{}]", role)).bold());
             for line in msg.content.trim().lines() {
-                println!("          {}", style(line).dim());
+                println!("          {}", style(safe(line)).dim());
             }
         }
         println!();
     }
 
-    if let Some(out) = case.trace.final_output.as_ref() {
+    let output_example = case.metrics.rotations_v1.as_ref().is_some_and(|r| {
+        r.attempts.iter().any(|a| {
+            a.diagnostics
+                .as_ref()
+                .is_some_and(|d| d.output_passed == Some(false) && d.expected_output.is_some())
+        })
+    });
+    if let Some(out) = case.trace.final_output.as_ref().filter(|_| !output_example) {
         let out = out.trim();
         if !out.is_empty() {
             print_section_header_cyan("AGENT REPLIED");
             for line in out.lines() {
-                println!("          {}", line);
+                println!("          {}", safe(line));
             }
             println!();
         }
@@ -325,10 +323,19 @@ fn print_case_details(case: &CaseResult) {
     }
 
     if let Some(err) = case.error.as_ref() {
-        if !err.is_empty() {
+        let repeated = case.eval_scores.as_ref().is_some_and(|scores| {
+            scores.evaluator == "rules"
+                && scores.rubric_scores.iter().any(|rs| {
+                    rs.rubric_id == "rules"
+                        && rs.rationale.as_deref()
+                            == err.strip_prefix("deterministic checks failed: ")
+                        && rs.rationale.is_some()
+                })
+        });
+        if !err.is_empty() && !repeated {
             let human = humanize_error_line(err);
             if !human.is_empty() {
-                println!("        {}", style(human).bold().red());
+                println!("        {}", style(safe(&human)).bold().red());
             }
         }
     }
@@ -337,7 +344,7 @@ fn print_case_details(case: &CaseResult) {
 
 /// Full terminal report (eval/test/report): banner, case rows, summary, run id hint.
 pub fn print_terminal(run: &Run, verbose: bool) {
-    let skill = header_skill_label(run);
+    let skill = safe(&header_skill_label(run));
     let n = run.summary.total;
     println!(
         "🎠 AgentCarousel v{} · {} · {}",
@@ -346,7 +353,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         count(n as usize, "case", "cases")
     );
     println!();
-    println!("{}", run_subtitle(run));
+    println!("{}", safe(&run_subtitle(run)));
     print_rotation_summary(run);
     println!();
 
@@ -367,7 +374,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         if case.status == CaseStatus::Skipped && !verbose {
             continue;
         }
-        let label = case_label(&case.case_id.0);
+        let label = safe(case_label(&case.case_id.0));
         let secs = case_duration_secs(case);
         let pad = col_w.saturating_sub(label.chars().count());
         let padding = " ".repeat(pad);
@@ -425,8 +432,33 @@ pub fn print_terminal(run: &Run, verbose: bool) {
             print_case_details(case);
         }
 
+        if case.status == CaseStatus::NeedsHumanReview {
+            if let Some(scores) = &case.eval_scores {
+                for item in scores
+                    .rubric_scores
+                    .iter()
+                    .filter(|r| r.needs_human_review())
+                {
+                    println!("    Review criterion  {}", safe(&item.rubric_id));
+                }
+            }
+            if let Some(reply) = &case.trace.final_output {
+                println!("    Representative reply  {reply:?}");
+            }
+        }
+        if let Some(severity) = case.severity {
+            println!("    Severity  {severity:?}");
+        }
+        if case.metrics.rotations_v1.is_none() {
+            println!("    Diagnostics  Not recorded by this run")
+        }
         if let Some(r) = &case.metrics.rotations_v1 {
-            print_attempts(r, verbose);
+            print_attempts(r);
+            crate::cli::view::case(
+                &serde_json::json!(r.attempts),
+                case.trace.final_output.as_deref(),
+                verbose,
+            );
         }
 
         if case.metrics.runs_attempted > 1 {
@@ -485,11 +517,11 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         println!("  Results   {} / {} passed", passed, total);
     }
 
-    if let Some(mean) = s.mean_effectiveness_score {
+    if let Some(mean) = s.mean_effectiveness_score.filter(|_| held == 0) {
         println!(
             "  Effectiveness score: {:.2} / 1.00  {}",
             mean,
-            style("(weighted mean of rubric pass rates; 1.0 = perfect)").dim()
+            style("(weighted mean of rubric pass rates)").dim()
         );
     }
 
@@ -537,30 +569,69 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         }
     }
 
-    // A held case is not a pass, so it blocks the certificate like a failure.
+    if verbose
+        && !run
+            .cases
+            .iter()
+            .filter_map(|c| c.metrics.rotations_v1.as_ref())
+            .flat_map(|r| &r.attempts)
+            .any(|a| a.diagnostics.as_ref().is_some_and(|d| d.response.is_some()))
+    {
+        println!("  No individual replies in this report.");
+        if run
+            .cases
+            .iter()
+            .filter_map(|c| c.metrics.rotations_v1.as_ref())
+            .flat_map(|r| &r.attempts)
+            .any(|a| a.diagnostics.is_some())
+        {
+            println!("  See the recorded checks and response variants above.");
+        }
+        println!("  To retain replies locally next time, run agc carousel --capture-responses.");
+    }
+    if run.cases.iter().any(|case| {
+        case.metrics
+            .rotations_v1
+            .iter()
+            .flat_map(|r| &r.attempts)
+            .any(|a| {
+                a.diagnostics
+                    .as_ref()
+                    .is_some_and(|d| d.output_passed.is_some())
+            })
+    }) {
+        println!("  {}", crate::cli::view::OUTPUT_SCOPE);
+    }
+    if run
+        .cases
+        .iter()
+        .flat_map(|case| &case.metrics.rotations_v1)
+        .flat_map(|r| &r.attempts)
+        .any(|a| {
+            !a.observed_calls.is_empty()
+                || a.diagnostics
+                    .as_ref()
+                    .is_some_and(|d| d.required_tools_passed.is_some())
+        })
+    {
+        println!("  {}", crate::cli::view::TOOL_SCOPE);
+    }
     let issues = failed + s.errored + s.timed_out + s.flaky + held;
-    if issues == 0 {
-        println!(
-            "  {}",
-            style("Certificate: ISSUED — all checks passed").green()
-        );
+    if issues == 0 && passed == total && total > 0 {
+        println!("  {}", style("Evaluation passed").green());
     } else {
-        println!(
-            "  {}",
-            style("Certificate: NOT ISSUED — agent quarantined until all cases pass cleanly").red()
-        );
+        println!("  {}", style("Review failed or incomplete checks").red());
     }
 
-    let bin = cli_binary_name();
     let id = run.id.0.as_str();
-    println!("  run id: {}", id);
-    println!("  Next:   {} report show {}", bin, id);
+    println!("  Run  {}", safe(id));
+
     println!("  ──────────────────────────────────────────────────────");
 }
 
 /// Quiet / condensed output: banner + pass-rate line + optional provider errors.
 pub fn print_terminal_summary(run: &Run) {
-    let skill = header_skill_label(run);
+    let skill = safe(&header_skill_label(run));
     println!(
         "🎠 AgentCarousel v{} · {} · {}",
         run.agentcarousel_version,
@@ -663,7 +734,7 @@ fn print_rotation_summary(run: &Run) {
     }
 }
 
-fn print_attempts(r: &crate::core::Rotations, verbose: bool) {
+fn print_attempts(r: &crate::core::Rotations) {
     let n = r.attempts.len();
     let p = r.count(CaseStatus::Passed);
     let mut summary = vec![format!("{p}/{n} passed")];
@@ -684,22 +755,29 @@ fn print_attempts(r: &crate::core::Rotations, verbose: bool) {
     println!("    {}", summary.join(" · "));
     let mut observed = std::collections::BTreeMap::new();
     let mut simulated = 0;
-    for (index, attempt) in r.attempts.iter().enumerate() {
+    for attempt in &r.attempts {
         for name in &attempt.observed_calls {
             *observed.entry(name).or_insert(0usize) += 1;
         }
         simulated += attempt.simulated_results;
-        if verbose {
-            println!(
-                "    Attempt {} · {:?} · observed calls {:?}",
-                index + 1,
-                attempt.status,
-                attempt.observed_calls
-            );
-        }
     }
     if !observed.is_empty() || !r.required.is_empty() || !r.forbidden.is_empty() || simulated > 0 {
         println!("    Required {:?} · forbidden {:?} · observed calls {observed:?} · {simulated} simulated results", r.required, r.forbidden);
+        // Counts alone hide a premature call followed by a valid pair.
+        let mut shown = std::collections::BTreeSet::new();
+        for attempt in &r.attempts {
+            let calls = &attempt.observed_calls;
+            if calls.len() < 2 || !shown.insert(calls) {
+                continue;
+            }
+            if shown.len() > 3 {
+                println!(
+                    "    More call orders recorded. See observed_calls for each attempt in JSON."
+                );
+                break;
+            }
+            println!("    Observed call order  {calls:?}");
+        }
     }
 }
 

@@ -1,10 +1,4 @@
-//! Batch generation infrastructure — foundational types and trait for batch API dispatchers.
-//!
-//! This module defines the scaffolding that Anthropic and OpenAI batch dispatchers
-//! (implemented in downstream tasks internal review and internal review) will plug into.
-//!
-//! Nothing in this module calls an external API — it is purely types, a trait, and
-//! a simple JSON-backed state store for resumability.
+//! Build and submit provider batch requests and retain local state for collection.
 
 use std::{collections::HashMap, fmt};
 
@@ -46,6 +40,61 @@ pub struct CaseBatchItem {
     pub model: String,
     pub max_tokens: u32,
     pub seed: Option<u64>,
+}
+
+impl CaseBatchItem {
+    pub(super) fn from_case(case: &crate::core::Case, model: &str, max_tokens: u32) -> Self {
+        Self {
+            case_id: case.id.clone(),
+            system: super::generator::resolve_system_prompt(case),
+            messages: case.input.messages.clone(),
+            context: case.input.context.clone(),
+            model: model.to_owned(),
+            max_tokens,
+            seed: case.seed,
+        }
+    }
+
+    fn anthropic_request(&self) -> serde_json::Value {
+        let messages: Vec<serde_json::Value> =
+            super::generator::messages_to_turns(&self.messages, self.context.as_ref())
+                .into_iter()
+                .map(|(role, content)| serde_json::json!({"role": role, "content": content}))
+                .collect();
+        let mut params = serde_json::json!({
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "temperature": 0.2,
+            "messages": messages,
+        });
+        if !self.system.is_empty() {
+            params["system"] = serde_json::Value::String(self.system.clone());
+        }
+        serde_json::json!({
+            "custom_id": sanitize_custom_id(&self.case_id.0),
+            "params": params,
+        })
+    }
+
+    fn openai_request(&self) -> serde_json::Value {
+        let mut messages = vec![serde_json::json!({"role": "system", "content": self.system})];
+        messages.extend(
+            super::generator::messages_to_turns(&self.messages, self.context.as_ref())
+                .into_iter()
+                .map(|(role, content)| serde_json::json!({"role": role, "content": content})),
+        );
+        serde_json::json!({
+            "custom_id": sanitize_custom_id(&self.case_id.0),
+            "method": "POST",
+            "url": "/v1/chat/completions",
+            "body": {
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": self.max_tokens
+            }
+        })
+    }
 }
 
 // ── BatchCaseResult ───────────────────────────────────────────────────────────
@@ -205,31 +254,7 @@ impl AnthropicBatch {
             .map(|item| (sanitize_custom_id(&item.case_id.0), item.case_id.clone()))
             .collect();
 
-        let requests: Vec<serde_json::Value> = items
-            .iter()
-            .map(|item| {
-                let messages: Vec<serde_json::Value> =
-                    super::generator::messages_to_turns(&item.messages, item.context.as_ref())
-                        .into_iter()
-                        .map(
-                            |(role, content)| serde_json::json!({"role": role, "content": content}),
-                        )
-                        .collect();
-                let mut params = serde_json::json!({
-                    "model": item.model,
-                    "max_tokens": item.max_tokens,
-                    "temperature": 0.2,
-                    "messages": messages,
-                });
-                if !item.system.is_empty() {
-                    params["system"] = serde_json::Value::String(item.system.clone());
-                }
-                serde_json::json!({
-                    "custom_id": sanitize_custom_id(&item.case_id.0),
-                    "params": params,
-                })
-            })
-            .collect();
+        let requests: Vec<_> = items.iter().map(CaseBatchItem::anthropic_request).collect();
 
         let create_resp = client
             .post("https://api.anthropic.com/v1/messages/batches")
@@ -520,26 +545,7 @@ impl BatchDispatcher for OpenAiBatch {
 
             let mut jsonl = String::new();
             for item in &items {
-                let mut messages =
-                    vec![serde_json::json!({"role": "system", "content": item.system})];
-                messages.extend(
-                    super::generator::messages_to_turns(&item.messages, item.context.as_ref())
-                        .into_iter()
-                        .map(
-                            |(role, content)| serde_json::json!({"role": role, "content": content}),
-                        ),
-                );
-                let line = serde_json::json!({
-                    "custom_id": sanitize_custom_id(&item.case_id.0),
-                    "method": "POST",
-                    "url": "/v1/chat/completions",
-                    "body": {
-                        "model": item.model,
-                        "messages": messages,
-                        "temperature": 0.2,
-                        "max_tokens": item.max_tokens
-                    }
-                });
+                let line = item.openai_request();
                 jsonl.push_str(&line.to_string());
                 jsonl.push('\n');
             }
@@ -795,6 +801,48 @@ impl BatchDispatcher for OpenAiBatch {
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn execution_requests_exclude_evaluator_data() {
+        use serde_json::json;
+        let case: crate::core::Case = serde_json::from_value(json!({
+            "id":"support/case-01arz3ndektsv4rrffq69g5fav",
+            "description":"PRIVATE title", "tags":["PRIVATE-tag"],
+            "input":{"messages":[{"role":"system","content":"Original instructions"},
+                                 {"role":"user","content":"Where is my parcel?"}]},
+            "expected":{"output":[{"kind":"equals","value":"PRIVATE answer"}],
+                        "forbidden_tools":["PRIVATE_tool"],
+                        "rubric":[{"id":"secret","description":"PRIVATE criterion","weight":1.0}]}
+        }))
+        .unwrap();
+        let item = CaseBatchItem::from_case(&case, "demo", 100);
+        let anthropic = item.anthropic_request();
+        let openai = item.openai_request();
+        assert_eq!(anthropic["params"]["system"], "Original instructions");
+        assert_eq!(
+            anthropic["params"]["messages"],
+            json!([case.input.messages[1]])
+        );
+        assert_eq!(openai["body"]["messages"], json!(case.input.messages));
+        let start = json!(crate::runner::agent_adapter::start_message(&case));
+        assert_eq!(start["case"]["id"], case.id.0);
+        let mut requests = vec![anthropic, openai, start];
+        for endpoint in ["/api/chat", "/api/generate", "/v1/chat/completions"] {
+            requests.push(crate::runner::generator::custom_request(
+                endpoint,
+                Some("demo"),
+                &case,
+                Some(100),
+            ));
+        }
+        for request in requests {
+            let text = request.to_string();
+            assert!(text.contains("Original instructions") && text.contains("Where is my parcel?"));
+            assert!(
+                !text.contains("PRIVATE") && !text.contains("rubric") && !text.contains("expected")
+            );
+        }
+    }
 
     #[test]
     fn batch_error_is_fatal() {

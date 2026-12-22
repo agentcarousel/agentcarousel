@@ -246,7 +246,7 @@ fn parcel_desk_discovery_keeps_the_skill_separate_from_the_graph() {
         ok(p, &["init", "--agent", "graph", "--dry-run"])["entry"],
         "agent.agent:graph"
     );
-    let direct = ok(&skill, &["init"]);
+    let direct = ok(&skill, &["init", "--skill", "parcel-review"]);
     assert_eq!(direct["skill"]["instructions"], "SKILL.md");
     assert_eq!(
         direct["skill"]["prompt"],
@@ -275,4 +275,56 @@ fn standalone_skills_are_scoped_and_missing_metadata_is_reported() {
     reject(p, &["init", "--skill", "missing"], "No standalone skill");
     fs::remove_file(p.join("one/SKILL.md")).unwrap();
     reject(&p.join("one"), &["init", "--dry-run"], "fixtures/cases.yml");
+}
+
+#[test]
+fn scan_reports_hyphenated_project_without_importing_it_from_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("agents/parcel-desk");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("agent.py"),
+        "from langgraph.graph import StateGraph\ngraph = builder.compile()\n",
+    )
+    .unwrap();
+    let scan = ok(root, &["scan"]);
+    assert_eq!(scan["candidates"][0]["directory"], "agents/parcel-desk");
+    assert_eq!(scan["candidates"][0]["entry"], "agent:graph");
+    reject(root, &["init", "--yes"], "agc scan");
+    assert!(!root.join(".agc").exists());
+    assert_eq!(
+        ok(root, &["init", "agents/parcel-desk", "--dry-run"])["entry"],
+        "agent:graph"
+    );
+}
+
+#[test]
+fn scan_uses_the_requested_root_and_mixed_subjects_require_selection() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let app = root.join("desk");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("SKILL.md"), "---\nname: parcel\n---\nReview").unwrap();
+    fs::write(
+        app.join("agent.py"),
+        "open('executed', 'w').close()\nfrom agents import Agent\na = Agent()\n",
+    )
+    .unwrap();
+    reject(root, &["init", "desk", "--yes"], "Multiple subjects");
+    assert!(!app.join(".agc").exists());
+    ok(root, &["init", "desk", "--skill", "SKILL.md", "--yes"]);
+    let prompt = root.join("plain");
+    fs::create_dir(&prompt).unwrap();
+    fs::write(prompt.join("prompt.md"), "Instructions").unwrap();
+    ok(root, &["init", "plain", "--yes"]);
+    assert_eq!(
+        ok(root, &["scan"])["initialized"],
+        serde_json::json!(["desk", "plain"])
+    );
+    assert_eq!(
+        ok(root, &["scan", "desk"])["initialized"],
+        serde_json::json!(["."])
+    );
+    assert!(!app.join("executed").exists() && !root.join(".agc").exists());
 }

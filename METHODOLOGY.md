@@ -2,12 +2,24 @@
 
 An AI agent can answer the same task differently each time. AgentCarousel runs a fixed set of tasks and checks the answers, so you can see what changed after updating a prompt, model, or agent. This guide explains how `agc` scores those answers and what its results and evidence can prove. Evidence from this release follows [AgentCarousel Specification 0.2](https://agentcarousel.com/spec). For term definitions see [docs/concepts.md](docs/concepts.md).
 
+## From instructions to evidence
+
+Follow [one requirement from instruction to result](docs/assurance.md) or [find the checks in the code](docs/assurance-code-map.md).
+
+Start with the behavior you want to test. For example, a policy might forbid opening a second investigation while one is active. An observed tool call can show a violation. A reassuring reply alone cannot establish whether the call happened. If the policy only mentions delays after 48 hours, ask what happens at exactly 48 hours and who can authorize an investigation.
+
+[Discovery](docs/reference.md#agc-discover) reads selected sources before proposing tests. The reader can make mistakes even when every citation points to a real line. Review assumptions, conflicting instructions and missing information. Approving a scenario freezes the checks and their requirement links. A proposed test counts as executed only when there is a run.
+
+AgentCarousel keeps these interpretations and scoring instructions out of agent inputs. Local application code can still read files in its workspace. Use a separate execution environment when you need filesystem isolation. Replay checks recorded behavior. It cannot show what the current agent would do independently.
+
+Carousel results include **unsigned local annotations**. They associate retained observations with the reviewed fixture and flag changed sources. A drift warning means the checks still measure the earlier contract. Missing mappings on older fixtures and missing observations limit what you can conclude. A representative response cannot establish what happened on every attempt. The signed run and carousel archives do not attest to these annotations.
+
 ## Scoring
 
 Every case in a fixture is scored against its rubric. Two kinds of check decide the score:
 
 - **Deterministic** — output assertions (`expected.output`) and per-item `auto_check`s: regex, substring, equality or JSON-path checks, with no model involved. Use these for anything unambiguous: "the output contains an escalation alert", "the output never contains a SQL statement".
-- **Judged** — the case input, the agent's whole output, and each rubric item's description go to an LLM judge, which scores 0–1 and writes a rationale. Use this where correctness depends on context, tone, or intent.
+- **Judged** — the case input, the agent's whole output, and each rubric item's description go to an LLM judge, which supplies a score from 0 to 1, a rationale and an observation for each criterion. When available, the judge also receives the relevant approved interpretation. An omitted or inconclusive judgment holds an otherwise passing case for review, even when a keyword check passed. Use this where correctness depends on context, tone, or intent.
 
 When both apply, a deterministic check is necessary but not sufficient:
 

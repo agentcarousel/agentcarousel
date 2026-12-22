@@ -3,6 +3,7 @@
 //! [`JudgeEvaluator`], and the [`Evaluator`] trait.
 
 mod assertions;
+pub mod diagnostics;
 mod golden;
 mod judge;
 mod process;

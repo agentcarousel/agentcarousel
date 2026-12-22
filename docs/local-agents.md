@@ -6,7 +6,7 @@ Run your agent on the same examples several times. AgentCarousel records each ac
 
 ## Find an existing agent or skill
 
-Run `agc init --list` in your project or `agc init --dir path/to/project --list --json` from elsewhere.
+Run `agc scan` in your project or `agc scan path/to/project --json` from elsewhere.
 The list shows Python agent entries and standalone skills with their source locations. Add `--verbose` to see prompts, fixture suites, manifests, possible HTTP services and skipped test modules. This also applies to JSON output. Discovery ignores declarations inside Python strings and comments. To select a test agent deliberately, specify both `--framework` and `--entry`. Scanning reads local files without importing code or contacting services. A service still needs an explicit loopback URL and the HTTP protocol described below.
 
 For example, if `support/bot.py` imports `Agent` from `agents` and defines `helper = Agent(...)`, the entry is `support.bot:helper`. Preview with `agc init --dir path/to/project --dry-run --verbose`. Remove `--dry-run` to create the integration there. Run subsequent commands from the project directory.
@@ -15,11 +15,11 @@ Static detection can miss dynamically constructed agents. Scans skip hidden dire
 
 ### Test a standalone skill
 
-Run `agc init` in a folder containing `SKILL.md`. If the project contains several agents or skills, choose one by number or use `agc init --skill parcel-review` to select a skill by name. Press Enter to leave a menu without running anything.
+Run `agc init` in a folder containing `SKILL.md` to create a project. For legacy checks on an existing suite, use `agc init --skill parcel-review` to select the skill by name. Press Enter to leave a menu without running anything.
 
 AgentCarousel looks for `cases.yaml` or `cases.yml` beside the instructions, in `fixtures/`, or in `fixtures/<skill-name>/`. Choose validation to check the cases. When `mocks/responses.json` is present, you can also replay the recorded answers for five rotations. Replay checks scoring with fixed answers. It does not execute the skill instructions or call a model.
 
-Use `--dry-run` to preview commands. Selecting a skill by name leaves the directory unchanged during discovery. To create a [portable project](projects.md#add-a-skill), pass an instruction file such as `agc init --skill SKILL.md`. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
+Use `--dry-run` to preview commands. Selecting a skill by name leaves the directory unchanged during discovery. To create a [portable project](projects.md#add-a-skill), pass an instruction file such as `agc init`. In JSON listings, `skills` and `candidates` are separate lists and paths are relative to the scan directory.
 
 ## Try a starter
 
@@ -87,7 +87,7 @@ agc trust --target local
 agc eval --target local --runs 5 --run-id original
 ```
 
-Initialization leaves application files intact. Discovery uses a separate model and reads selected static excerpts. It can miss dynamic tools or instructions. Narrow the input using `--source` and `--exclude`. Prefer a synthetic description for sensitive projects. Inspect the preview yourself because secret detection is heuristic. For hosted generation choose `--model openai/gpt-4o-mini`, set `OPENAI_API_KEY` and review the exact outgoing request. This sends data to OpenAI and may incur charges. Automation must pass the reviewed digest with `--approve-sha256`.
+Initialization leaves application files intact. Discovery uses a separate model and reads selected static excerpts. It can miss dynamic tools or instructions. Narrow the input using `--source` and `--exclude`. Prefer a synthetic description for sensitive projects. Inspect the preview yourself because secret detection is heuristic. For hosted generation choose `--model openai/gpt-4o-mini`, set `OPENAI_API_KEY` and review the exact outgoing request. This sends data to OpenAI and may incur charges. Automation must approve the reader and designer requests separately. Follow the [two previews](reference.md#agc-discover) and pass each reviewed digest with `--approve-sha256`.
 
 In review, check messages, tool names, expected outcomes and proposed mock responses. Edit with an executable selected by `EDITOR`, reject, skip or quit and resume later. Resolve ambiguous requirements before acceptance. Use `agc review --list` and repeat `--accept ID` or `--reject ID` for automation. Accepted files go into `.agc/fixtures` and `.agc/mocks`. Inspect these directories before running a suite from another person. Drafts stay inactive. A missing mock returns a tool error. Add [mock responses](fixture-format.md#mock-files) for supported actions.
 

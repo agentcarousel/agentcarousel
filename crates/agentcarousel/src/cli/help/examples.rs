@@ -2,15 +2,60 @@
 pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
     match path {
         "agc" => [
-            ("Connect a Google ADK agent", "init --framework google-adk"),
+            ("Initialize this project", "init"),
+            ("Propose test cases, then run agc review", "discover"),
+            ("Run reviewed tests and check evidence", "carousel"),
+        ],
+        "agc robots" => [
+            ("Find a check", "lookup gate_on_rules"),
+            ("Check source ranges", "map"),
+            ("Inspect available commands", "commands"),
+        ],
+        "agc robots probe-ack" => [
+            ("Delay confirmation", "delay.json -- ./agent"),
+            ("Return a rejection", "reject.json -- ./agent"),
+            ("Withhold the reply", "missing.json -- python3 agent.py"),
+        ],
+        "agc robots results" => [
+            ("Summarize a run", "RUN_ID"),
+            ("Find cases to review", "RUN_ID --review"),
             (
-                "Propose tests with a local model",
-                "discover --model ollama/qwen2.5:7b",
+                "Inspect a recorded attempt",
+                "RUN_ID --case routing/check --attempt 2",
             ),
-            ("Check the proposed tests before accepting them", "review"),
+        ],
+        "agc robots lookup" => [
+            ("Find a function", "gate_on_rules"),
+            ("Read the matching lines", "discover.binding --show"),
+            ("Select a file and function", "cli/verify.rs:verify --show"),
+        ],
+        "agc robots map" => [
+            ("Check the current checkout", ""),
+            ("Check another checkout", "--root ../agentcarousel"),
+            ("Refresh source ranges", "--write"),
+        ],
+        "agc robots commands" => [
+            ("List commands", ""),
+            ("Inspect review flags", "review"),
+            ("Inspect lookup flags", "robots lookup"),
+        ],
+        "agc config" => [
+            ("Set a model", "--model ollama/qwen2.5:7b"),
+            ("Inspect defaults", "--show"),
+            ("Check connection", "--test"),
+        ],
+        "agc scan" => [
+            ("Current directory", "."),
+            ("Another directory", "skills"),
+            ("Machine readable", "--json"),
+        ],
+        "agc carousel" => [
+            ("Run five rotations", "--runs 5"),
+            ("Use saved responses", "--replay"),
+            ("Compare with a tag", "--baseline stable"),
         ],
         "agc init" => [
-            ("Preview skill setup", "--skill SKILL.md --dry-run"),
+            ("Preview skill setup", "--dry-run"),
             (
                 "Add an existing agent",
                 "--framework google-adk --entry agent:root_agent",
@@ -18,8 +63,8 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Create a calendar agent", "--starter --framework langgraph"),
         ],
         "agc discover" => [
-            ("Inspect the request", "--model ollama/qwen2.5:7b --preview"),
-            ("Propose three tests", "--model ollama/qwen2.5:7b --limit 3"),
+            ("Inspect the request", "--preview"),
+            ("Propose three tests", "--limit 3"),
             (
                 "Preview a hosted request",
                 "--model openai/gpt-4o-mini --preview",

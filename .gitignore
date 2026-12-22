@@ -15,3 +15,6 @@ __pycache__/
 # Local AgentCarousel settings and exported bundles
 agentcarousel.local.toml
 bundle_packs/
+
+# Local carousel evidence
+**/.agc/evidence/

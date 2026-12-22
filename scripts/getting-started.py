@@ -77,7 +77,7 @@ def walkthrough(project):
     print("This copy has only SKILL.md and the policy it links to, prompt.md.")
     print("agc init connects the policy to a new test project in .agc/.")
     ask("Initialize the copy? [Enter]")
-    run(project, "init", "--skill", "prompt.md", "--yes")
+    run(project, "init", "prompt.md", "--yes")
     print((project / ".agc/project.toml").read_text().strip())
 
     print(paint("\n2/4  Predict a decision"))
@@ -128,7 +128,7 @@ def walkthrough(project):
     print("you can see whether a prompt change helps or a model sometimes slips.")
     print("Live runs can send inputs to a provider and cost money.")
     print("\nReplay the unchanged sample with all six correct answers using")
-    print(paint("  agc eval skills/parcel-review --runs 5"))
+    print(paint("  cd skills/parcel-review && agc carousel --replay"))
     print("For a live run with a local model, see skills/parcel-review/README.md.\n")
 
 
@@ -136,8 +136,8 @@ if __name__ == "__main__":
     if not AGC:
         raise SystemExit("Add agc to PATH. See the two-minute walkthrough in README.md.")
     help_text = subprocess.run([AGC, "init", "--help"], capture_output=True, text=True)
-    if "--skill <FILE" not in help_text.stdout + help_text.stderr:
-        raise SystemExit("This tour needs agc init --skill FILE. See the README for setup.")
+    if "[PATH]" not in help_text.stdout + help_text.stderr:
+        raise SystemExit("This tour needs agc init prompt.md. See the README for setup.")
     try:
         with tempfile.TemporaryDirectory(prefix="agc-tour-") as folder:
             walkthrough(Path(folder))

@@ -28,6 +28,10 @@ use super::GlobalOptions;
     after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
 )]
 pub struct EvalArgs {
+    #[arg(long, hide = true)]
+    capture_responses: bool,
+    #[arg(long, hide = true)]
+    progress_events: bool,
     /// Run the trusted local agent live against reviewed .agc/fixtures.
     #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
     pub(super) target: Option<String>,
@@ -174,11 +178,26 @@ fn adapter_reported_model(run: &crate::core::Run) -> Option<String> {
         .map(str::to_string)
 }
 
+pub(super) fn warn_capture() {
+    eprintln!(
+        "Warning: Full response capture enabled. Individual replies will be saved in local history.
+Scrubbing may miss sensitive data. Automatic and ordinary exports omit additional replies.
+Review them before using agc export --include-responses."
+    );
+}
+
 pub fn run_eval_command(
     mut args: EvalArgs,
     config: &ResolvedConfig,
     globals: &GlobalOptions,
 ) -> i32 {
+    if args.capture_responses {
+        warn_capture();
+    }
+    crate::evaluators::diagnostics::CAPTURE
+        .store(args.capture_responses, std::sync::atomic::Ordering::Relaxed);
+    crate::evaluators::diagnostics::PROGRESS
+        .store(args.progress_events, std::sync::atomic::Ordering::Relaxed);
     if globals.verbose >= 2 {
         std::env::set_var("AGENTCAROUSEL_DEBUG_JUDGE", "1");
     }
@@ -193,8 +212,12 @@ pub fn run_eval_command(
     }
     let fixture_paths = collect_fixture_paths(&args.paths);
     if fixture_paths.is_empty() && args.target.is_none() {
-        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
-        return ExitCode::NotFound.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::NotFound,
+            "no fixtures found. Pass a project directory or a fixture file.".into(),
+        );
     }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
@@ -205,8 +228,12 @@ pub fn run_eval_command(
                 fixtures.push(fixture);
             }
             Err(err) => {
-                eprintln!("error: failed to load fixture {}: {err}", path.display());
-                return ExitCode::ConfigError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "eval",
+                    ExitCode::ConfigError,
+                    format!("failed to load fixture {}: {err}", path.display()),
+                );
             }
         }
     }
@@ -242,8 +269,12 @@ pub fn run_eval_command(
     }
     let judge_selected = is_judge_selected(&args, &fixtures);
     if judge_selected && !args.judge {
-        eprintln!("error: judge evaluator selected; rerun with --judge");
-        return ExitCode::ConfigError.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            "judge evaluator selected; rerun with --judge".into(),
+        );
     }
     // When --judge is set with the default "rules" evaluator, auto-select the judge
     // evaluator so `agc eval --judge` does what the user expects without also requiring
@@ -263,15 +294,55 @@ pub fn run_eval_command(
         && !matches!(judge_provider, JudgeProvider::Custom)
         && resolve_judge_key(judge_provider).is_none()
     {
-        eprintln!(
-            "error: set one of {} to run --judge for model '{}'\n  tip: {}",
-            judge_key_candidates(judge_provider).join(", "),
-            judge_model,
-            key_example(judge_key_candidates(judge_provider))
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            format!(
+                "set one of {} to run --judge for model '{}'\n  tip: {}",
+                judge_key_candidates(judge_provider).join(", "),
+                judge_model,
+                key_example(judge_key_candidates(judge_provider))
+            ),
         );
-        return ExitCode::ConfigError.as_i32();
     }
     let judge_enabled = args.judge && judge_selected;
+    if judge_enabled {
+        let destination = if matches!(judge_provider, JudgeProvider::Custom) {
+            args.judge_endpoint
+                .as_ref()
+                .or(config.judge.endpoint.as_ref())
+                .and_then(|s| reqwest::Url::parse(s).ok())
+                .map(|url| url.origin().ascii_serialization())
+                .unwrap_or_default()
+        } else {
+            format!("{judge_provider:?}")
+        };
+        eprintln!("Judge at {destination} receives case messages, observed outputs, approved criteria and judge guidance.");
+    }
+    if judge_enabled && effective_evaluator == "judge" {
+        for (fixture, path) in fixtures.iter_mut().zip(&fixture_paths) {
+            if let Some(contract) = std::fs::read(path)
+                .ok()
+                .and_then(|bytes| super::findings::contract(path, &bytes))
+            {
+                let guidance = super::findings::guidance(&contract);
+                for case in &mut fixture.cases {
+                    if case.evaluator_config.is_none() && guidance != serde_json::json!({}) {
+                        case.evaluator_config = Some(crate::core::EvaluatorConfig {
+                            evaluator: "judge".into(),
+                            judge_prompt: Some(guidance.to_string()),
+                            golden_path: None,
+                            golden_threshold: None,
+                            golden_normalize_whitespace: None,
+                            process_cmd: None,
+                            effectiveness_threshold: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
     let plan = if args.target.is_some() {
         match super::framework::trust::authorize() {
             Ok(plan) => Some(plan),
@@ -286,8 +357,12 @@ pub fn run_eval_command(
     ) {
         Ok(adapter) => adapter,
         Err(err) => {
-            eprintln!("error: {err}");
-            return ExitCode::ConfigError.as_i32();
+            return super::output::failure(
+                globals.json,
+                "eval",
+                ExitCode::ConfigError,
+                err.to_string(),
+            );
         }
     };
     let generator_model = args
@@ -299,8 +374,12 @@ pub fn run_eval_command(
         && (matches!(generator_provider, GeneratorProvider::Anthropic)
             || (judge_selected && matches!(judge_provider, JudgeProvider::Anthropic)))
     {
-        eprintln!("error: --disable-max-tokens is not supported with Anthropic models");
-        return ExitCode::ConfigError.as_i32();
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            "--disable-max-tokens is not supported with Anthropic models".into(),
+        );
     }
     if matches!(
         args.execution_mode,
@@ -309,13 +388,17 @@ pub fn run_eval_command(
         && !matches!(generator_provider, GeneratorProvider::Custom)
         && resolve_generator_key(generator_provider).is_none()
     {
-        eprintln!(
-            "error: set one of {} to run live generation for model '{}'\n  tip: {}",
-            generator_key_candidates(generator_provider).join(", "),
-            generator_model,
-            key_example(generator_key_candidates(generator_provider))
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::ConfigError,
+            format!(
+                "set one of {} to run live generation for model '{}'\n  tip: {}",
+                generator_key_candidates(generator_provider).join(", "),
+                generator_model,
+                key_example(generator_key_candidates(generator_provider))
+            ),
         );
-        return ExitCode::ConfigError.as_i32();
     }
     let generation_mode = args.execution_mode;
 
@@ -357,7 +440,8 @@ pub fn run_eval_command(
         );
     }
     let format = config.output.format.clone();
-    let show_progress = !globals.quiet && (format != "json" && stderr().is_terminal());
+    let show_progress =
+        !globals.json && !globals.quiet && (format != "json" && stderr().is_terminal());
     if !globals.quiet && format != "json" && args.judge && !judge_enabled {
         eprintln!(
             "{} --judge is set but no judge evaluator is active (--evaluator is {:?}). \
@@ -455,6 +539,11 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         )) {
             Ok(batch_id) => {
                 let n = cases_for_batch.len();
+                if globals.json {
+                    JsonOutput::ok("eval", serde_json::json!({"batch_id":batch_id,"cases":n}))
+                        .print();
+                    return 0;
+                }
                 eprintln!(
                     "Batch submitted: {} ({})\n  status : agc batch status {}\n  fetch  : agc batch fetch {}",
                     batch_id,
@@ -465,8 +554,12 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
                 return ExitCode::Ok.as_i32();
             }
             Err(e) => {
-                eprintln!("error: batch submit failed: {e}");
-                return ExitCode::RuntimeError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "eval",
+                    ExitCode::RuntimeError,
+                    format!("batch submit failed: {e}"),
+                );
             }
         }
     }
@@ -523,6 +616,10 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     ));
 
     let _ = persist_run(&run);
+    // Only verbose history inspection and explicit exports expose extra replies.
+    if args.capture_responses {
+        crate::reporters::omit_responses(&mut run);
+    }
 
     let format_str = format.as_str();
 

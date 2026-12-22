@@ -74,6 +74,13 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
                         "note: no assurance evidence (evidence.json) in this bundle; spec conformance not checked"
                     ),
                 }
+                if let Some(status) = report["evaluation"].as_str() {
+                    println!(
+                        "Integrity  Verified\nSignature  {}\nEvaluation  {}",
+                        super::view::safe(report["signature"].as_str().unwrap_or("unknown")),
+                        super::view::safe(status)
+                    );
+                }
                 match report["status"].as_str() {
                     Some("verified") => {
                         println!("verified: {files} file(s) match MANIFEST.json; signature valid")
@@ -337,6 +344,15 @@ fn verify<T>(
         "conformance": conformance,
         "spec_version": spec_version,
     });
+    if listed.contains("run.json") {
+        if let Ok(Some(status)) = fs::read(root.join("run.json")).map(|bytes| {
+            serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| v.pointer("/summary/overall_status").cloned())
+        }) {
+            report["evaluation"] = status;
+        }
+    }
     // Files added with `agc export --attach`. Listed only when present, so reports for
     // bundles without attachments keep their shape.
     let prefix = format!("{ATTACHMENTS_DIR}/");
@@ -525,6 +541,35 @@ pub(super) fn carousel_member(path: &Path) -> Result<(Value, Value), String> {
         serde_json::from_slice(&bytes).map_err(|e| VerifyError::Runtime(e.to_string()))
     })
     .map_err(|err| format!("{}: {err:?}", path.display()))
+}
+
+pub(super) fn verified_run(path: &Path) -> Result<crate::core::Run, String> {
+    let args = VerifyArgs {
+        evidence: path.to_owned(),
+        minisign_pubkey: None,
+        minisign_bin: "minisign".into(),
+    };
+    verify(&args, true, |root, listed| {
+        if !listed.contains("run.json") {
+            return Err(VerifyError::Failed(vec!["missing run.json".into()]));
+        }
+        let bytes =
+            fs::read(root.join("run.json")).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        serde_json::from_slice(&bytes).map_err(|e| VerifyError::Runtime(e.to_string()))
+    })
+    .map(|(_, run)| run)
+    .map_err(|err| format!("Verification failed for {}: {err:?}", path.display()))
+}
+
+pub(super) fn check_archive(path: &Path) -> Result<Value, String> {
+    let args = VerifyArgs {
+        evidence: path.to_owned(),
+        minisign_pubkey: None,
+        minisign_bin: "minisign".into(),
+    };
+    verify(&args, true, |_, _| Ok(()))
+        .map(|(report, ())| report)
+        .map_err(|err| format!("Verification failed for {}: {err:?}", path.display()))
 }
 
 #[cfg(test)]

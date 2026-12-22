@@ -1,10 +1,13 @@
+use super::super::view::prompt as style;
 use super::*;
-use console::style;
 use init_view::{field, heading, section};
 use std::{io::Write, path::PathBuf};
 #[derive(Debug, clap::Args)]
 pub struct InitArgs {
-    /// Scan and initialize this project directory.
+    /// Project directory or prompt file. Defaults to the current directory.
+    #[arg(conflicts_with = "dir")]
+    path: Option<PathBuf>,
+    /// Initialize this project directory.
     #[arg(long, default_value = ".")]
     dir: PathBuf,
     /// List agents and standalone skills without writing files. Add --verbose for project clues.
@@ -59,8 +62,20 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         }
     }
     let mut scan = scan::inspect(&args.dir, verbose)?;
+    if !args.list
+        && args.skill.is_none()
+        && args.agent.is_none()
+        && args.framework.is_none()
+        && scan.candidates.iter().any(|c| c.directory.is_some())
+    {
+        return Err(
+            "This workspace contains separate projects. Run agc scan, then agc init <directory>."
+                .into(),
+        );
+    }
     scan.candidates.retain(|c| {
-        args.skill.is_none()
+        (args.list || c.directory.is_none())
+            && args.skill.is_none()
             && args.framework.as_ref().is_none_or(|v| &c.framework == v)
             && args.agent.as_ref().is_none_or(|v| v == &c.name)
             && args.entry.as_ref().is_none_or(|v| v == &c.entry)
@@ -71,7 +86,15 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
             && args.entry.is_none()
             && args.skill.as_ref().is_none_or(|v| v == &s.name)
     });
-    let report = scan.describe();
+    if !args.list && args.skill.is_none() {
+        if scan.candidates.is_empty() && !scan.skills.is_empty() {
+            return Err("This directory contains other skills. Run agc scan, then agc init <skill-directory>.".into());
+        }
+        if !scan.skills.is_empty() {
+            return Err("Multiple subjects. Run agc scan and choose agc init <directory>, --agent or --skill.".into());
+        }
+    }
+    let report = scan.describe(None)?;
     if args.list && !json {
         eprintln!("{report}");
     }
@@ -109,9 +132,7 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
         return Ok(None);
     }
     if let Some(name) = &args.skill {
-        return Err(format!(
-            "No standalone skill named {name}. Run agc init --list."
-        ));
+        return Err(format!("No standalone skill named {name}. Run agc scan."));
     }
     if args.framework.is_none() && args.agent.is_none() && args.entry.is_none() && scan.has_suite {
         let path = command_path(&args.dir.join(&scan.suites[0]))?;
@@ -124,7 +145,89 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
     Err(format!("{report}\n{hint}"))
 }
 
-pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
+pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
+    if let Some(path) = args.path.take() {
+        if path.is_file() {
+            if args.framework.is_some() || args.skill.is_some() || args.agent.is_some() || args.list
+            {
+                return Err("Provide a directory for agent or skill selection".into());
+            }
+            args.skill = Some(
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or("Invalid instruction filename")?
+                    .to_string(),
+            );
+            args.dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .into();
+        } else {
+            args.dir = path;
+        }
+    }
+    if !args.list
+        && args.skill.is_none()
+        && args.framework.is_none()
+        && args.agent.is_none()
+        && args.entry.is_none()
+        && args.dir.is_dir()
+        && !args.dir.is_symlink()
+    {
+        let root = &args.dir;
+        if fs::read_dir(root)
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_none()
+        {
+            return Err("Empty project. Add SKILL.md, use agc init prompt.md or try agc init --starter --framework langgraph".into());
+        }
+        checked_under(root, Path::new(".agc/project.toml"))?;
+        if root.join(".agc/project.toml").exists() && !args.dry_run {
+            std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+            super::super::project::load().map_err(|e|format!("Existing .agc/project.toml is invalid. Preserve it and correct the configuration before retrying: {e}"))?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"directory":root,"create":[],"conflicts":[],"next":"agc discover","initialized":true})
+                )
+            } else {
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                let name = cwd
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| !n.contains(char::is_control))
+                    .unwrap_or("Project");
+                eprintln!("{} {name} is already initialized.", style("✓").green());
+                if root != Path::new(".") {
+                    eprintln!("  cd -- {}", command_path(root)?);
+                }
+                eprintln!("Next  agc discover")
+            }
+            return Ok(());
+        }
+        if root.join("SKILL.md").is_file() {
+            checked_under(root, Path::new("SKILL.md"))?;
+            let inventory = scan::inspect(root, false)?;
+            if !inventory.candidates.is_empty() || inventory.skills.len() > 1 {
+                return Err("Multiple subjects. Run agc scan and choose a directory, --skill SKILL.md or --agent NAME.".into());
+            }
+            let delegated = root.join("prompt.md").is_file()
+                && fs::read_to_string(root.join("SKILL.md"))
+                    .is_ok_and(|s| s.contains("](prompt.md)"));
+            if delegated && !args.yes && !args.dry_run && io::stdin().is_terminal() {
+                confirm("SKILL.md links to prompt.md. Use prompt.md as the instructions?")?;
+            } else if delegated && !args.dry_run {
+                return Err("SKILL.md links to prompt.md. Select the instructions with agc init prompt.md or agc init SKILL.md".into());
+            }
+            args.skill = Some(if delegated { "prompt.md" } else { "SKILL.md" }.into());
+        } else if root.join("prompt.md").is_file()
+            && scan::inspect(root, false)?.candidates.is_empty()
+        {
+            args.skill = Some("prompt.md".into());
+        }
+    }
     let root = &args.dir;
     if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
         return Err(format!(
@@ -135,7 +238,8 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     let mut files = BTreeMap::<PathBuf, String>::new();
     files.insert(
         ".agc/.gitignore".into(),
-        "drafts/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n".into(),
+        "drafts/\nevidence/\n*.tmp\n__pycache__/\nruns/\nreports/\ncache/\ntrust/\nbatch_state/\n"
+            .into(),
     );
     let mut dirs = vec![".agc", ".agc/fixtures", ".agc/mocks"];
     let instructions = args.skill.as_deref().map(Path::new);
@@ -145,13 +249,12 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     let (label, next, mut summary, framework) = if let Some(path) =
         instructions.filter(|p| root.join(p).is_file())
     {
-        if fs::read_to_string(root.join(path))
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .trim()
-            .is_empty()
-        {
+        let source =
+            fs::read_to_string(root.join(path)).map_err(|e| format!("{}: {e}", path.display()))?;
+        if source.trim().is_empty() {
             return Err("Empty skill instructions".into());
         }
+        dirs.push(".agc/drafts");
         let project = super::super::project::Skill {
             version: 1,
             instructions: path.to_owned(),
@@ -161,8 +264,17 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             toml::to_string_pretty(&project).map_err(|e| e.to_string())?,
         );
         (
-            format!("Skill  ·  {}", path.display()),
-            "Add cases to .agc/fixtures and recorded responses to .agc/mocks, then run agc eval.",
+            {
+                let base = root.canonicalize().map_err(|e| e.to_string())?;
+                let name = scan::Skill::read(path, &source, &base).name;
+                format!(
+                    "{} Skill detected\n  Name            {}\n  Instructions    {}",
+                    style("✓").green(),
+                    style(name).bold().magenta(),
+                    style(command_path(path)?).dim()
+                )
+            },
+            "agc discover",
             serde_json::json!({"instructions":path}),
             None,
         )
@@ -217,12 +329,17 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         }
         let next = match (id.as_str(), args.starter) {
             ("http", true) => "Start python agent.py in another terminal, then run agc trust --target local --show.",
-            ("http", false) => "Run agc discover --source description.md --model ollama/qwen2.5:7b --preview.",
+            ("http", false) => "Run agc discover --source description.md.",
             (_, true) => "Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
-            _ => "Check the tested dependencies and run agc discover --model ollama/qwen2.5:7b --preview.",
+            _ => "Check the tested dependencies and run agc discover.",
         };
         (
-            format!("Agent {name}  ·  {}  ·  {entry}", f.display),
+            format!(
+                "Agent  ·  {}\n  Framework       {}\n  Entry           {}",
+                style(&name).bold().magenta(),
+                f.display,
+                style(&entry).dim()
+            ),
             next,
             serde_json::json!({
                 "framework": f.display, "agent": name, "entry": entry,
@@ -240,6 +357,8 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
         let dest = root.join(p);
         if !dest.try_exists().map_err(|e| e.to_string())? {
             new.push(p)
+        } else if p == Path::new(".agc/.gitignore") && dest.is_file() {
+            continue;
         } else if !dest.is_file() || fs::read(dest).map_err(|e| e.to_string())? != data.as_bytes() {
             conflicts.push(p)
         }
@@ -270,9 +389,14 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     summary["dry_run"] = args.dry_run.into();
     summary["next"] = next.into();
     if !json && !verbose {
+        let width = console::Term::stderr().size().1 as usize;
+        let prose = |s: &str| super::super::view::wrap(s, width);
+        eprintln!("{}", heading("Initialize"));
         eprintln!("{label}");
-        eprintln!("Project directory: {}", root.display());
-        section("Integration files");
+        if root != Path::new(".") {
+            field("Directory", command_path(root)?);
+        }
+        section("Create test project");
         for path in files.keys() {
             eprintln!(
                 "{}",
@@ -280,23 +404,42 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
             );
         }
         if missing_dirs > 0 {
-            eprintln!("\n  Directories to create for the local integration  {missing_dirs}");
+            section("Directories to create");
+            for dir in &dirs {
+                if root.join(dir).exists() {
+                    continue;
+                }
+                let purpose = match *dir {
+                    ".agc/fixtures" => "Reviewed tests",
+                    ".agc/drafts" => "Proposed tests",
+                    ".agc/mocks" => "Simulated responses",
+                    ".agc/adapters" => "Agent integration",
+                    _ => continue,
+                };
+                eprintln!("{}", prose(&format!("  {dir}/  {purpose}")));
+            }
         }
         if !conflicts.is_empty() {
             eprintln!(
                 "\n{}",
-                style("Setup blocked. Existing files will be preserved.")
+                style(prose("Setup blocked. Existing files will be preserved."))
                     .red()
                     .bold()
             );
         } else if args.dry_run {
             eprintln!("\n{}", style("Dry run. No files written.").yellow());
             if !new.is_empty() || missing_dirs > 0 {
-                eprintln!("Run again without --dry-run to apply this plan.");
+                eprintln!(
+                    "{}",
+                    prose("Run again without --dry-run to apply this plan.")
+                );
             }
         } else if !new.is_empty() || missing_dirs > 0 {
             eprintln!(
-                "\nOnly missing files and directories will be created. The agent will not run."
+                "\n{}",
+                prose(
+                    "Only missing files and directories will be created. The agent will not run."
+                )
             );
         }
     } else if !args.yes && !args.dry_run {
@@ -310,12 +453,7 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     let changed = !new.is_empty() || missing_dirs > 0;
     if !args.dry_run && changed {
         if !args.yes {
-            confirm(
-                &style("Create missing integration files?")
-                    .bold()
-                    .cyan()
-                    .to_string(),
-            )?
+            confirm(&style("Create these files?").bold().cyan().to_string())?
         }
         let mut created = Vec::new();
         let mut made = Vec::new();
@@ -346,21 +484,21 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     }
     if !json && !args.dry_run {
         let status = if changed {
-            "Integration created"
+            "✓ Project initialized"
         } else {
             "Already initialized"
         };
         eprintln!(
             "\n{}  ·  {}",
             style(status).green().bold(),
-            style(".agc/project.toml").bold()
+            style(".agc/project.toml").dim()
         );
         section("Next steps");
         if root != Path::new(".") {
             eprintln!("  cd -- {}", command_path(root)?);
         }
         let Some(id) = framework else {
-            eprintln!("  {next}");
+            eprintln!("  {}", style(next).cyan());
             return Ok(());
         };
         if args.starter {
@@ -376,22 +514,18 @@ pub fn init(args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
                 );
             }
         }
-        eprintln!("  Inspect the local target before authorizing it");
-        eprintln!("  {}", style("agc trust --target local --show").cyan());
-        if !args.starter {
+        if args.starter {
+            eprintln!("  Inspect the local target before authorizing it");
+            eprintln!("  {}", style("agc trust --target local --show").cyan());
+            eprintln!("  {}", style("agc carousel").cyan());
+        } else {
             let source = if id == "http" {
                 " --source description.md"
             } else {
                 ""
             };
-            eprintln!("  Preview suggested tests with a local model");
-            eprintln!(
-                "  {}",
-                style(format!(
-                    "agc discover{source} --model ollama/qwen2.5:7b --preview"
-                ))
-                .cyan()
-            );
+            eprintln!("  Propose tests using your configured model");
+            eprintln!("  {}", style(format!("agc discover{source}")).cyan());
         }
     }
     if json {
@@ -428,7 +562,7 @@ fn choose(label: &str, count: usize) -> Result<Option<usize>, String> {
     }
 }
 
-fn command_path(path: &Path) -> Result<String, String> {
+pub(super) fn command_path(path: &Path) -> Result<String, String> {
     let s = path
         .to_str()
         .filter(|s| !s.contains(char::is_control))

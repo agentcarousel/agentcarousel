@@ -23,10 +23,10 @@ You should see only [agent.py](../agents/parcel-desk/agent.py) and [requirements
 ### 2. Find the graph
 
 ```sh
-agc init --list
+agc scan
 ```
 
-Look for LangGraph and `agent:graph`. This means the variable `graph` in `agent.py`. Use `agc init --list --verbose` to include project clues.
+Look for LangGraph and `agent:graph`. This means the variable `graph` in `agent.py`. Use `agc scan --verbose` to include project clues.
 
 ### 3. Preview the changes
 

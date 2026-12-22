@@ -1,6 +1,6 @@
 use crate::core::hex_util::hex_lower;
 use crate::core::{CaseStatus, Role, Run};
-use crate::reporters::{fetch_run, list_runs};
+use crate::reporters::{fetch_with_capture, list_runs};
 use chrono::Utc;
 use clap::Parser;
 use flate2::write::GzEncoder;
@@ -25,6 +25,9 @@ use super::GlobalOptions;
 /// agc export packages one or more run records (including results, traces, and cryptographic fingerprints) into a .tar.gz archive with a SHA-256 MANIFEST.json. Pass --sign-key to also sign the manifest with minisign so recipients can check it with `agc verify --minisign-pubkey`.
 #[derive(Debug, Parser)]
 pub struct ExportArgs {
+    /// Include locally captured replies. Review sensitive data before sharing.
+    #[arg(long,conflicts_with_all=["baseline","evidence_dir","evidence"])]
+    include_responses: bool,
     #[command(flatten)]
     crosswalk: super::crosswalk::CrosswalkArgs,
     /// Combine the .tar.gz run archives directly inside this directory.
@@ -84,6 +87,7 @@ pub(crate) struct ExportOptions<'a> {
     pub import_ap: Option<&'a str>,
     /// Disclose system prompts verbatim instead of their digests (spec INV-7).
     pub include_prompt: bool,
+    pub include_responses: bool,
     /// Reviewer mappings to validate against the run and package.
     pub reviewer_mappings: Option<&'a Path>,
     /// Supplementary files to copy under `attachments/` and list in MANIFEST.json.
@@ -101,6 +105,7 @@ const EXPORT_LAST_MAX: usize = 50;
 pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
     let json = globals.json;
     let opts = ExportOptions {
+        include_responses: args.include_responses,
         sign: args.sign_key.as_deref().map(|secret_key| SignOptions {
             secret_key,
             minisign_bin: args.minisign_bin.as_str(),
@@ -262,6 +267,9 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
                     let strs: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
                     JsonOutput::ok("export", serde_json::json!({ "paths": strs })).print();
                 } else {
+                    if paths.is_empty() {
+                        println!("no runs recorded");
+                    }
                     for path in paths {
                         println!("created {}", path.display());
                     }
@@ -306,6 +314,7 @@ fn export_history(args: &ExportArgs, opts: &ExportOptions<'_>) -> Result<PathBuf
     }
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let member = ExportOptions {
+        include_responses: opts.include_responses,
         include_prompt: opts.include_prompt,
         import_ap: opts.import_ap,
         ..Default::default()
@@ -333,7 +342,6 @@ fn export_last_n(
     }
     let listings = list_runs(n).map_err(|e| e.to_string())?;
     if listings.is_empty() {
-        println!("no runs recorded");
         return Ok(Vec::new());
     }
     if listings.len() < n {
@@ -380,17 +388,30 @@ pub(crate) fn export_run_artifact_with(
 ) -> Result<PathBuf, String> {
     // Check attachments before any work, so a bad path fails fast and writes nothing.
     let attachments = attachment_names(opts.attachments)?;
-    let run = fetch_run(run_id).map_err(|err| err.to_string())?;
+    let run = fetch_with_capture(run_id, opts.include_responses).map_err(|err| err.to_string())?;
     let run = if opts.include_prompt {
         run
     } else {
         redact_prompt_material(run)
     };
-    let root = std::env::temp_dir().join(format!("agentcarousel-evidence-{run_id}"));
-    if root.exists() {
-        fs::remove_dir_all(&root).map_err(|err| err.to_string())?;
+    let responses = run
+        .cases
+        .iter()
+        .filter_map(|c| c.metrics.rotations_v1.as_ref())
+        .flat_map(|r| &r.attempts)
+        .filter_map(|a| a.diagnostics.as_ref())
+        .filter(|d| d.response.is_some())
+        .count();
+    if opts.include_responses {
+        if responses == 0 {
+            eprintln!("No captured replies available for this run. To retain them next time, run agc carousel --capture-responses.");
+        } else {
+            eprintln!("Including {responses} captured replies. Scrubbing may miss sensitive data. Review before sharing.");
+        }
     }
-    fs::create_dir_all(&root).map_err(|err| err.to_string())?;
+    // Concurrent exports of the same run may have different disclosure settings.
+    let staging = tempfile::tempdir().map_err(|err| err.to_string())?;
+    let root = staging.path().to_path_buf();
 
     let run_json_path = root.join("run.json");
     write_json(&run_json_path, &run)?;
@@ -447,7 +468,7 @@ pub(crate) fn export_run_artifact_with(
 
     let redaction_path = root.join("REDACTION_POLICY.md");
     let mut file = fs::File::create(&redaction_path).map_err(|err| err.to_string())?;
-    file.write_all(REDACTION_POLICY.as_bytes())
+    writeln!(file, "{REDACTION_POLICY}\nAdditional captured replies included: {responses}. Representative outputs may still contain sensitive data.")
         .map_err(|err| err.to_string())?;
 
     // Compute compliance metrics for this run's skill and embed in the tarball.
@@ -496,16 +517,10 @@ pub(crate) fn export_run_artifact_with(
     let registry = super::compliance_mappings::load_framework_registry();
     // Reviewer determinations are validated before any report is written, so the reports and
     // OSCAL results can show them.
-    let reviewer = match opts.reviewer_mappings {
-        Some(source) => match super::reviewer_mappings::load(source, &root, &run.id.0, &registry) {
-            Ok(loaded) => Some(loaded),
-            Err(err) => {
-                fs::remove_dir_all(&root).ok();
-                return Err(err);
-            }
-        },
-        None => None,
-    };
+    let reviewer = opts
+        .reviewer_mappings
+        .map(|source| super::reviewer_mappings::load(source, &root, &run.id.0, &registry))
+        .transpose()?;
     let determinations = reviewer
         .as_ref()
         .map(super::reviewer_mappings::Loaded::determinations)
@@ -570,16 +585,9 @@ pub(crate) fn export_run_artifact_with(
         .map_err(|err| err.to_string())?;
 
     if let Some(reviewer) = &reviewer {
-        if let Err(err) = reviewer.write(&root, &report_status) {
-            fs::remove_dir_all(&root).ok();
-            return Err(err);
-        }
+        reviewer.write(&root, &report_status)?;
     }
-
-    if let Err(err) = copy_attachments(&root, &attachments) {
-        fs::remove_dir_all(&root).ok();
-        return Err(err);
-    }
+    copy_attachments(&root, &attachments)?;
 
     let manifest_path = root.join("MANIFEST.json");
     let manifest = build_manifest(&root)?;
@@ -592,15 +600,13 @@ pub(crate) fn export_run_artifact_with(
     }
     write_json(&manifest_path, &manifest)?;
     if let Some(sign) = opts.sign.as_ref() {
-        if let Err(err) = super::minisign::sign_file(
+        super::minisign::sign_file(
             sign.minisign_bin,
             sign.secret_key,
             &manifest_path,
             &format!("agentcarousel evidence manifest run_id:{run_id}"),
-        ) {
-            fs::remove_dir_all(&root).ok();
-            return Err(err.to_string());
-        }
+        )
+        .map_err(|err| err.to_string())?;
     }
 
     let out_path = out
@@ -612,7 +618,6 @@ pub(crate) fn export_run_artifact_with(
     tar.append_dir_all(format!("agentcarousel-evidence-{run_id}"), &root)
         .map_err(|err| err.to_string())?;
     tar.finish().map_err(|err| err.to_string())?;
-    fs::remove_dir_all(&root).ok();
     Ok(out_path)
 }
 

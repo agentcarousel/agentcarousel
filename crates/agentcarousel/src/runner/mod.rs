@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+pub(crate) use agent_adapter::probe::probe_ack;
 pub use agent_adapter::{AgentAdapterConfig, PROTOCOL as AGENT_PROTOCOL};
 pub use agent_http::HttpAgentConfig;
 pub use executor::run_case;

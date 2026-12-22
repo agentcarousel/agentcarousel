@@ -14,7 +14,8 @@ const RESET: &str = "\x1b[0m";
 
 pub(super) fn command() -> Command {
     let mut cmd = super::Cli::command();
-    if std::env::args_os().any(|arg| arg == "--no-color") {
+    if std::env::var_os("NO_COLOR").is_some() || std::env::args_os().any(|arg| arg == "--no-color")
+    {
         cmd = cmd.color(clap::ColorChoice::Never);
     }
     cmd.build();
@@ -149,6 +150,9 @@ fn render(cmd: &mut Command) -> String {
     let path = cmd.get_bin_name().unwrap_or(cmd.get_name());
     let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
     let mut out = format!("{BOLD}agc{RESET} — {}\n", wrap(&about, 6));
+    if path == "agc" {
+        out.push_str("\n  Test how reliably your skill or agent behaves.\n  agc init → agc discover → agc review → agc carousel\n");
+    }
     section(&mut out, "Usage");
     out.push_str("  ");
     for token in usage.trim_start_matches("Usage: ").split_whitespace() {
@@ -173,21 +177,45 @@ fn render(cmd: &mut Command) -> String {
             writeln!(out, "\n  {}", wrap(paragraph, 2)).unwrap();
         }
     }
-    table(
-        &mut out,
-        "Commands",
-        cmd.get_subcommands()
-            .filter(|s| !s.is_hide_set())
-            .map(|s| {
-                let desc = if s.get_name() == "help" {
-                    "Show help for a command".to_string()
-                } else {
-                    s.get_about().map(ToString::to_string).unwrap_or_default()
-                };
-                (format!("{NAME}{}{RESET}", s.get_name()), desc, vec![])
-            })
-            .collect(),
-    );
+    let groups: &[&str] = if path == "agc" {
+        &[
+            "Getting started",
+            "Results and evidence",
+            "Advanced commands",
+        ]
+    } else {
+        &["Commands"]
+    };
+    for title in groups {
+        table(
+            &mut out,
+            title,
+            cmd.get_subcommands()
+                .filter(|s| !s.is_hide_set())
+                .filter(|s| {
+                    path != "agc"
+                        || *title
+                            == match s.get_name() {
+                                "init" | "config" | "discover" | "review" | "carousel" => {
+                                    "Getting started"
+                                }
+                                "report" | "compare" | "export" | "verify" => {
+                                    "Results and evidence"
+                                }
+                                _ => "Advanced commands",
+                            }
+                })
+                .map(|s| {
+                    let desc = if s.get_name() == "help" {
+                        "Show help for a command".to_string()
+                    } else {
+                        s.get_about().map(ToString::to_string).unwrap_or_default()
+                    };
+                    (format!("{NAME}{}{RESET}", s.get_name()), desc, vec![])
+                })
+                .collect(),
+        );
+    }
     table(
         &mut out,
         "Arguments",
@@ -291,7 +319,7 @@ mod tests {
             }
             let (body, examples) = plain.split_once("\nExamples\n").unwrap();
             if cmd.get_name() == "agc" {
-                assert!(examples.contains("agc init --framework google-adk"));
+                assert!(examples.contains("agc carousel"));
             }
             if cmd.get_name() == "eval" {
                 assert!(examples.contains("agc eval --target local --runs 5"));

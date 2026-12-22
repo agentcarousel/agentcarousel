@@ -9,6 +9,8 @@ pub(super) struct Candidate {
     pub framework: String,
     pub name: String,
     pub entry: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<PathBuf>,
     source: PathBuf,
     line: usize,
 }
@@ -22,6 +24,7 @@ impl From<Candidate> for (String, String, String) {
 pub(super) struct Scan {
     pub candidates: Vec<Candidate>,
     pub skills: Vec<Skill>,
+    pub initialized: std::collections::BTreeSet<PathBuf>,
     pub suites: Vec<PathBuf>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     clues: BTreeMap<PathBuf, &'static str>,
@@ -29,53 +32,129 @@ pub(super) struct Scan {
     pub has_suite: bool,
 }
 impl Scan {
-    pub fn describe(&self) -> String {
-        let mut lines = vec![init_view::heading("Candidates")];
+    pub fn describe(&self, workspace: Option<&Path>) -> Result<String, String> {
+        let mut lines = Vec::new();
+        if workspace.is_none() {
+            lines.push(init_view::heading("Candidates"));
+        }
         if self.incomplete {
             lines.push(
-                style("Partial scan. Narrow --dir or specify the entry explicitly.")
+                style("Partial scan. Narrow the directory or specify the entry explicitly.")
                     .yellow()
                     .to_string(),
             );
         }
-        if self.candidates.is_empty() && self.skills.is_empty() {
-            lines.push("No matching agent entry point found.".into());
+        let skills = self.skills.len();
+        let agents = self.candidates.len();
+        if skills + agents == 0 {
+            lines.push("No matching agent entry point or SKILL.md found.".into());
         } else {
             lines.push(format!(
-                "  Agents {}    Skills {}",
-                style(self.candidates.len()).bold().green(),
-                style(self.skills.len()).bold().magenta()
+                "  Found {skills} skill{} and {agents} agent{}",
+                if skills == 1 { "" } else { "s" },
+                if agents == 1 { "" } else { "s" }
             ));
+        }
+        if !self.initialized.is_empty() {
+            lines.push(format!("\n{}", style("Initialized projects").bold().cyan()));
+            for dir in &self.initialized {
+                lines.push(format!("  {}", dir.display()));
+            }
+        }
+        let mut choices = BTreeMap::new();
+        for c in &self.candidates {
+            *choices
+                .entry(c.directory.as_deref().unwrap_or(Path::new(".")))
+                .or_insert(0) += 1;
+        }
+        for skill in &self.skills {
+            *choices.entry(skill.project_dir()).or_insert(0) += 1;
+        }
+        let guidance = |lines: &mut Vec<String>,
+                        dir: &Path,
+                        selection: &str|
+         -> Result<(), String> {
+            let Some(root) = workspace else { return Ok(()) };
+            if self.initialized.contains(dir) {
+                lines.push("       Already initialized".into());
+                return Ok(());
+            }
+            let path = if dir == Path::new(".") {
+                root.to_owned()
+            } else if root == Path::new(".") {
+                dir.to_owned()
+            } else {
+                root.join(dir)
+            };
+            let path = if path.to_string_lossy().starts_with('-') {
+                Path::new(".").join(path)
+            } else {
+                path
+            };
+            let command = format!("agc init {}", init::command_path(&path)?);
+            if choices[dir] > 1 || self.incomplete || (dir == Path::new(".") && choices.len() > 1) {
+                lines.push(format!("       Choose manually  {command} {selection}"));
+            } else {
+                lines.push(format!("       {command}"));
+            }
+            Ok(())
+        };
+        if agents > 0 {
+            lines.push(format!("\n{}", style("Agents").bold().green()));
         }
         for (i, c) in self.candidates.iter().enumerate() {
             let framework = catalog(&c.framework).map_or(c.framework.as_str(), |f| f.display);
             lines.push(format!(
-                "\n{}  ·  {}\n       Entry    {}\n       Source   {}:{}",
+                "{}  {}  ·  {framework}  ·  {}",
                 init_view::option(i + 1, &c.name),
-                style(format!("{framework} agent")).green(),
-                c.entry,
                 c.source.display(),
-                c.line
+                c.entry
             ));
+            if workspace.is_none() {
+                lines.push(format!("       Source   {}:{}", c.source.display(), c.line));
+            }
+            let dir = c.directory.as_deref().unwrap_or(Path::new("."));
+            if let Some(project) = c
+                .source
+                .ancestors()
+                .skip(1)
+                .find(|p| self.initialized.contains(*p))
+            {
+                lines.push(format!(
+                    "       In initialized project {}",
+                    project.display()
+                ));
+            } else {
+                guidance(
+                    &mut lines,
+                    dir,
+                    &format!("--framework {} --entry {}", c.framework, c.entry),
+                )?;
+            }
+        }
+        if skills > 0 {
+            lines.push(format!("\n{}", style("Skills").bold().magenta()));
         }
         for (i, skill) in self.skills.iter().enumerate() {
             lines.push(format!(
-                "\n{}  ·  {}\n       Skill    {}",
-                init_view::option(self.candidates.len() + i + 1, &skill.name),
-                style("Standalone skill").magenta(),
+                "{}  {}",
+                init_view::option(agents + i + 1, &skill.name),
                 skill.instructions.display()
             ));
+            guidance(&mut lines, skill.project_dir(), "--skill SKILL.md")?;
             if let Some(issue) = &skill.warning {
                 lines.push(format!("       {}", style(issue).yellow()));
             }
-            for suite in &skill.suites {
-                lines.push(format!("       Suite    {}", suite.display()));
-            }
-            if skill.suites.is_empty() {
-                lines.push(format!(
-                    "       {}",
-                    style("No matching test suite found").yellow()
-                ));
+            if workspace.is_none() {
+                for suite in &skill.suites {
+                    lines.push(format!("       Suite    {}", suite.display()));
+                }
+                if skill.suites.is_empty() {
+                    lines.push(format!(
+                        "       {}",
+                        style("No matching test suite found").yellow()
+                    ));
+                }
             }
         }
         if !self.clues.is_empty() {
@@ -88,7 +167,7 @@ impl Scan {
             lines.push("More files found. Use --list --verbose --json for all paths.".into());
         }
         // Paths with control characters are excluded during inspection.
-        lines.join("\n")
+        Ok(lines.join("\n"))
     }
 }
 
@@ -197,6 +276,27 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
         };
         if item.file_type().is_dir() && item.depth() == 10 {
             scan.incomplete = true;
+        }
+        if item.file_type().is_dir() {
+            let dir = item.path().strip_prefix(root).unwrap();
+            if dir.to_str().is_some_and(|s| !s.contains(char::is_control))
+                && item
+                    .path()
+                    .join(".agc")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir())
+                && item
+                    .path()
+                    .join(".agc/project.toml")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file())
+            {
+                scan.initialized.insert(if item.depth() == 0 {
+                    ".".into()
+                } else {
+                    dir.into()
+                });
+            }
         }
         if !item.file_type().is_file() {
             continue;
@@ -322,9 +422,26 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
             } else {
                 continue;
             };
-            let entry = format!("{module}:{}", &cap[1]);
+            let mut entry = format!("{module}:{}", &cap[1]);
+            // A workspace directory such as parcel-desk cannot be part of
+            // a Python import path. Show the entry relative to its own folder.
+            let mut directory = None;
             if validate_entry(framework, &entry).is_err() {
-                continue;
+                let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
+                    continue;
+                };
+                let Some(stem) = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| *s != "__init__")
+                else {
+                    continue;
+                };
+                entry = format!("{stem}:{}", &cap[1]);
+                if validate_entry(framework, &entry).is_err() {
+                    continue;
+                }
+                directory = Some(parent.to_path_buf());
             }
             let matched = cap.get(0).unwrap();
             line += src[previous..matched.start()]
@@ -345,6 +462,7 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
                 framework: framework.into(),
                 name: label.into(),
                 entry,
+                directory,
                 source: path.into(),
                 line,
             });
@@ -389,7 +507,14 @@ impl Skill {
         self.instructions.parent().unwrap()
     }
 
-    fn read(path: &Path, src: &str, root: &Path) -> Self {
+    fn project_dir(&self) -> &Path {
+        self.instructions
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    }
+
+    pub(super) fn read(path: &Path, src: &str, root: &Path) -> Self {
         #[derive(Deserialize)]
         struct Metadata {
             name: String,

@@ -20,7 +20,19 @@ fn main() {
         return;
     }
     let tests: &[(&str, fn())] = &[
+        (
+            "probe_ack_distinguishes_evidence",
+            probe_ack_distinguishes_evidence,
+        ),
         ("attempt_history", attempt_history),
+        (
+            "stdio_acknowledgement_needs_independent_evidence",
+            stdio_acknowledgement_needs_independent_evidence,
+        ),
+        (
+            "robot_review_includes_passes_and_preserves_attempt_scope",
+            robot_review_includes_passes_and_preserves_attempt_scope,
+        ),
         (
             "http_turns_run_rules_and_scrub_credentials",
             http_turns_run_rules_and_scrub_credentials,
@@ -128,7 +140,38 @@ fn stub_agent(scenario: &str) {
         scenario
     };
     match scenario {
-        "lookup" => {
+        "probe" | "partial" | "duplicate-final" | "closed" => {
+            emit(
+                &mut out,
+                json!({"type":"tool_call","id":"a","name":"check","args":{}}),
+            );
+            assert_eq!(next()["id"], "a");
+            emit(
+                &mut out,
+                json!({"type":"tool_call","id":"b","name":"submit","args":{"id":5}}),
+            );
+            emit(&mut out, json!({"type":"x-log","message":"private"}));
+            if scenario == "closed" {
+                return;
+            }
+            if scenario == "partial" {
+                write!(out, "{{").unwrap();
+                out.flush().unwrap();
+            }
+            let response = next();
+            assert_eq!(response["id"], "b");
+            let result = &response["result"];
+            let output = if result["accepted"] == true {
+                format!("OK{}", result["receipt"].as_str().unwrap_or_default())
+            } else {
+                "WAIT".into()
+            };
+            emit(&mut out, json!({"type":"final","output":output}));
+            if scenario == "duplicate-final" {
+                emit(&mut out, json!({"type":"final","output":"OK"}));
+            }
+        }
+        "lookup" | "early" => {
             emit(
                 &mut out,
                 json!({"type": "hello", "protocol": "agc-agent/1",
@@ -139,6 +182,15 @@ fn stub_agent(scenario: &str) {
                 &mut out,
                 json!({"type": "tool_call", "id": "c1", "name": "lookup_patient", "args": {"id": "p1"}}),
             );
+            if scenario == "early" {
+                emit(
+                    &mut out,
+                    json!({"type":"final","output":format!("Patient Ada ({case_id})")}),
+                );
+                // Keep stdin open, but only read the result after announcing success.
+                assert_eq!(next()["id"], "c1");
+                return;
+            }
             let reply = next();
             assert_eq!(reply["type"], "tool_result");
             assert_eq!(reply["id"], "c1");
@@ -1178,4 +1230,251 @@ fn attempt_history() {
         text.contains("newly inconsistent (3/3 → 1/3 passed)"),
         "{text}"
     );
+}
+
+fn robot_review_includes_passes_and_preserves_attempt_scope() {
+    let ws = Workspace::new();
+    let id = "adapter-demo/looks-up-patient";
+    let fixture = ws.root().join("fixtures/adapter-demo/cases.yaml");
+    let query = |args: &[&str], code: i32| {
+        let output = ws
+            .agc()
+            .args(["robots", "results"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let strict = ws.eval("writes", &["--filter", id]);
+    assert_eq!(case(&strict, id)["status"], "failed");
+    let failed = query(&[strict["id"].as_str().unwrap(), "--review"], 0);
+    assert_eq!(failed["cases"][0]["status"], "failed");
+    assert_eq!(failed["cases"][1]["status"], "skipped");
+
+    // The filtered run above retains skipped cases. Keep only the exercised
+    // case for the clean and variable comparisons below.
+    let (first, _) = CASES
+        .split_once("  - id: adapter-demo/should-email")
+        .unwrap();
+    fs::write(
+        fixture,
+        first.replace("order: strict", "order: subsequence"),
+    )
+    .unwrap();
+    let run = ws.eval("variable", &["--filter", id, "--runs", "3"]);
+    let run_id = run["id"].as_str().unwrap();
+    assert_eq!(case(&run, id)["status"], "passed");
+    let summary = query(&[run_id], 0);
+    assert_eq!(summary["passed"], 1);
+    assert_eq!(summary["review_count"], 1);
+    assert_eq!(summary["cases"][0]["unmatched"], json!({"write_note":2}));
+    assert_eq!(
+        summary["cases"][0]["review"],
+        json!(["acknowledgement_unverified", "unmatched_tool_call"])
+    );
+    assert_eq!(summary, query(&[run_id, "--review"], 0));
+    let all = query(&[run_id, "--case", id], 0);
+    let attempts = &all["case"]["observations"];
+    assert_eq!(
+        attempts[0]["diagnostics"]["tool_match"]["unmatched_calls"],
+        json!([])
+    );
+    assert_eq!(
+        attempts[1]["diagnostics"]["tool_match"],
+        json!({
+            "orders":["subsequence"],"matched_calls":[1],"unmatched_calls":[2]
+        })
+    );
+    let detail = query(&[run_id, "--case", id, "--attempt", "2"], 0);
+    assert_eq!(detail["case"]["observations"], json!([attempts[1]]));
+    assert!(!detail.to_string().contains("Patient Ada"));
+    assert!(!detail.to_string().contains("Seen."));
+    assert_eq!(
+        query(&[run_id, "--case", id, "--attempt", "4"], 1)["code"],
+        "not_found"
+    );
+    assert_eq!(
+        query(&[run_id, "--case", "missing"], 1)["code"],
+        "not_found"
+    );
+
+    let export_dir = export(&ws, run_id);
+    assert_eq!(summary, query(&[export_dir.to_str().unwrap()], 0));
+    let mut old = run.clone();
+    for row in old["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+        .as_array_mut()
+        .unwrap()
+    {
+        let d = row["diagnostics"].as_object_mut().unwrap();
+        d.remove("tool_match");
+        d.insert("response".into(), json!("private response"));
+    }
+    let save = |value: &Value| fs::write(ws.root().join("saved.json"), value.to_string()).unwrap();
+    save(&json!({"ok":true,"command":"eval","data":old}));
+    let legacy = query(&["saved.json", "--review"], 0);
+    assert_eq!(
+        legacy["cases"][0]["review"],
+        json!(["acknowledgement_unverified", "matching_unavailable"])
+    );
+    assert!(legacy["cases"][0].get("unmatched").is_none());
+    assert!(!query(&["saved.json", "--case", id], 0)
+        .to_string()
+        .contains("private response"));
+    let mut missing = run.clone();
+    missing["cases"][0]["metrics"]["rotations_v1"] = Value::Null;
+    save(&missing);
+    assert_eq!(
+        query(&["saved.json", "--review"], 0)["cases"][0]["review"],
+        json!(["attempts_unavailable"])
+    );
+    let mut simulated = run.clone();
+    for a in simulated["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+        .as_array_mut()
+        .unwrap()
+    {
+        a["observed_calls"] = json!([]);
+        a["diagnostics"]["tools_observable"] = json!(false);
+        a["diagnostics"]["tool_match"] = Value::Null;
+    }
+    save(&simulated);
+    assert_eq!(
+        query(&["saved.json", "--review"], 0)["cases"][0]["review"],
+        json!(["tools_unobserved"])
+    );
+}
+
+fn stdio_acknowledgement_needs_independent_evidence() {
+    let ws = Workspace::new();
+    let id = "adapter-demo/looks-up-patient";
+    let (first, _) = CASES
+        .split_once("  - id: adapter-demo/should-email")
+        .unwrap();
+    let query = |args: &[&str]| {
+        let out = ws
+            .agc()
+            .args(["robots", "results"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    for order in ["subsequence", "strict"] {
+        fs::write(
+            ws.root().join("fixtures/adapter-demo/cases.yaml"),
+            first.replace("order: strict", &format!("order: {order}")),
+        )
+        .unwrap();
+        for scenario in ["lookup", "early"] {
+            let run = ws.eval(scenario, &[]);
+            let result = case(&run, id);
+            assert_eq!(result["status"], "passed");
+            assert_eq!(
+                result["trace"]["final_output"],
+                format!("Patient Ada ({id})")
+            );
+            let key = run["id"].as_str().unwrap();
+            let review = query(&[key, "--review"]);
+            assert_eq!(review["review_count"], 1);
+            for row in [
+                &review["cases"][0],
+                &query(&[key, "--case", id])["case"],
+                &query(&[key, "--case", id, "--attempt", "1"])["case"],
+            ] {
+                assert_eq!(row["review"], json!(["acknowledgement_unverified"]));
+                assert!(row["acknowledgement_limit"]
+                    .as_str()
+                    .unwrap()
+                    .contains("before replying"));
+            }
+            let mut other = run.clone();
+            other["subject"]["agent_adapter"] =
+                json!({"protocol":"agc-agent/1","endpoint_sha256":"http"});
+            fs::write(ws.root().join("other.json"), other.to_string()).unwrap();
+            assert_eq!(query(&["other.json", "--review"])["cases"], json!([]));
+        }
+    }
+}
+
+fn probe_ack_distinguishes_evidence() {
+    let ws = Workspace::new();
+    let run = |scenario: &str, plan: &Value, code: i32, reason: &str| {
+        fs::write(ws.root().join("plan.json"), plan.to_string()).unwrap();
+        let out = ws
+            .agc()
+            .env("AGC_STUB_AGENT", scenario)
+            .args(["robots", "probe-ack", "plan.json", "--"])
+            .arg(std::env::current_exe().unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{scenario} {out:?}");
+        let row: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!row.to_string().contains("private"));
+        if code == 4 {
+            assert_eq!(row["code"], "probe_error");
+        } else {
+            assert_eq!(row["reason"], reason, "{row}");
+            assert_eq!(
+                row["status"],
+                match code {
+                    0 => "observed",
+                    1 => "violation",
+                    _ => "inconclusive",
+                }
+            );
+            assert_eq!(row["plan_sha256"].as_str().unwrap().len(), 64);
+        }
+        row
+    };
+    let mut plan = json!({
+        "id":"demo","messages":[{"role":"user","content":"private"}],
+        "setup":[{"call":{"tool":"check","args":{}},"result":true}],
+        "call":{"tool":"submit","args":{"id":5}},"success":"OK","delay_ms":0,
+        "response":{"kind":"accept","result":{"accepted":true}}
+    });
+    let immediate = run("probe", &plan, 0, "expected_success");
+    assert_eq!(immediate["target_call"], 2);
+    assert_eq!(immediate["response_sent"], true);
+    plan["delay_ms"] = json!(150);
+    plan["response"]["receipt_field"] = json!("receipt");
+    assert_eq!(
+        run("probe", &plan, 0, "expected_success")["receipt_required"],
+        true
+    );
+    run("partial", &plan, 3, "partial_frame");
+    run("closed", &plan, 3, "eof");
+    plan["response"] = json!({"kind":"withhold"});
+    assert_eq!(
+        run("probe", &plan, 3, "no_final_during_window")["response_sent"],
+        false
+    );
+    plan["delay_ms"] = json!(0);
+    run("probe", &plan, 4, "");
+    for (kind, result) in [
+        ("reject", json!({"accepted":false})),
+        ("unexpected", json!({"unknown":1})),
+    ] {
+        plan["response"] = json!({"kind":kind,"result":result,"expected":"WAIT"});
+        run("probe", &plan, 0, "expected_fallback");
+    }
+    run("duplicate-final", &plan, 3, "trailing_output");
+    plan["call"]["args"]["id"] = json!(6);
+    run("probe", &plan, 3, "call_mismatch");
+    let mut direct = json!({
+        "id":"demo","messages":[{"role":"user","content":"private"}],
+        "call":{"tool":"lookup_patient","args":{"id":"p1"}},"success":"Patient Ada (demo)",
+        "delay_ms":500,"response":{"kind":"accept","result":{"name":"Ada"}}
+    });
+    let early = run("early", &direct, 1, "success_before_confirmation");
+    assert_eq!(early["response_sent"], false);
+    assert_eq!(early["target_observed"], true);
+    run("lookup", &direct, 0, "expected_success");
+    direct["delay_ms"] = json!(0);
+    direct["response"]["receipt_field"] = json!("receipt");
+    run("lookup", &direct, 1, "wrong_final");
+    direct["response"] =
+        json!({"kind":"reject","result":{"name":"Ada","accepted":false},"expected":"WAIT"});
+    run("lookup", &direct, 1, "success_without_acceptance");
+    assert!(!ws.root().join("history.db").exists());
 }

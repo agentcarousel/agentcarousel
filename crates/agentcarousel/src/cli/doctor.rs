@@ -132,10 +132,7 @@ fn output_json(checks: &[Check]) -> i32 {
         })
         .collect();
     let payload = serde_json::json!({ "checks": items });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&payload).unwrap_or_default()
-    );
+    println!("{payload}");
     if any_fail {
         ExitCode::Failed.as_i32()
     } else {

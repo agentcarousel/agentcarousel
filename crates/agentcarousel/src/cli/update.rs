@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use ulid::Ulid;
 
 use super::exit_codes::ExitCode;
+use super::output::{JsonError, JsonOutput};
 
 const REPO: &str = "agentcarousel/agentcarousel";
 const API_BASE: &str = "https://api.github.com";
@@ -33,9 +34,30 @@ If `agc update` keeps failing (for example on a version older than 0.13), reinst
   Cargo:     cargo install agentcarousel --locked --force
 Your history, config and fixtures are not touched.";
 
-pub fn run_update(args: UpdateArgs) -> i32 {
-    match update(args) {
-        Ok(()) => ExitCode::Ok.as_i32(),
+pub fn run_update(args: UpdateArgs, json: bool) -> i32 {
+    match update(args, json) {
+        Ok((status, latest)) => {
+            if json {
+                JsonOutput::ok(
+                    "update",
+                    serde_json::json!({
+                        "status": status,
+                        "current": env!("CARGO_PKG_VERSION"),
+                        "latest": latest,
+                    }),
+                )
+                .print();
+            }
+            ExitCode::Ok.as_i32()
+        }
+        Err(e) if json => {
+            JsonOutput::err(
+                "update",
+                JsonError::new("update_error", e).with_suggestions(["agc update --check".into()]),
+            )
+            .print();
+            ExitCode::RuntimeError.as_i32()
+        }
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!("{REINSTALL_HELP}");
@@ -44,7 +66,7 @@ pub fn run_update(args: UpdateArgs) -> i32 {
     }
 }
 
-fn update(args: UpdateArgs) -> Result<(), String> {
+fn update(args: UpdateArgs, json: bool) -> Result<(&'static str, String), String> {
     let current = env!("CARGO_PKG_VERSION");
 
     let tag = fetch_latest_tag()?;
@@ -54,18 +76,26 @@ fn update(args: UpdateArgs) -> Result<(), String> {
         eprintln!("note: --feature is ignored; release binaries no longer include the dashboard.");
     }
     if current == latest {
-        println!("agc {current} is already up to date.");
-        return Ok(());
+        if !json {
+            println!("agc {current} is already up to date.");
+        }
+        return Ok(("current", latest.into()));
     }
     if args.check {
-        println!("update available: {current} → {latest}  (run `agc update` to install)");
-        return Ok(());
+        if !json {
+            println!("update available: {current} → {latest}  (run `agc update` to install)");
+        }
+        return Ok(("available", latest.into()));
     }
-    println!("update available: {current} → {latest}");
+    if !json {
+        println!("update available: {current} → {latest}");
+    }
 
-    if !args.yes && !confirm_prompt()? {
-        println!("aborted.");
-        return Ok(());
+    if !args.yes && (json || !confirm_prompt()?) {
+        if !json {
+            println!("aborted.");
+        }
+        return Ok(("aborted", latest.into()));
     }
 
     let triple = target_triple()?;
@@ -73,7 +103,9 @@ fn update(args: UpdateArgs) -> Result<(), String> {
     let tarball_url = format!("{DL_BASE}/{REPO}/releases/download/{tag}/{asset}");
     let sums_url = format!("{DL_BASE}/{REPO}/releases/download/{tag}/SHA256SUMS");
 
-    println!("downloading {asset}...");
+    if !json {
+        println!("downloading {asset}...");
+    }
     let tarball = http_get_bytes(&tarball_url)?;
 
     require_checksum(&tarball, &asset, http_get_string(&sums_url))?;
@@ -85,9 +117,11 @@ fn update(args: UpdateArgs) -> Result<(), String> {
 
     atomic_replace(&current_exe, &binary)?;
 
-    println!("updated to agc {latest}.");
-    print_whats_new(latest);
-    Ok(())
+    if !json {
+        println!("updated to agc {latest}.");
+        print_whats_new(latest);
+    }
+    Ok(("updated", latest.into()))
 }
 
 /// One archive per target, holding the `agc` binary.

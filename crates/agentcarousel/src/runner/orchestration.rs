@@ -256,7 +256,7 @@ pub async fn submit_batch_only(
     judge_model: Option<String>,
 ) -> Result<String, super::batch::BatchError> {
     use super::batch::{AnthropicBatch, BatchStateRecord, BatchStateStore, CaseBatchItem};
-    use super::generator::{resolve_generator_key, resolve_system_prompt, GeneratorProvider};
+    use super::generator::{resolve_generator_key, GeneratorProvider};
 
     let model = config
         .generator_model
@@ -275,15 +275,7 @@ pub async fn submit_batch_only(
     let max_tokens = config.generator_max_tokens.unwrap_or(2048);
     let items: Vec<CaseBatchItem> = cases
         .iter()
-        .map(|case| CaseBatchItem {
-            case_id: case.id.clone(),
-            system: resolve_system_prompt(case),
-            messages: case.input.messages.clone(),
-            context: case.input.context.clone(),
-            model: model.clone(),
-            max_tokens,
-            seed: case.seed,
-        })
+        .map(|case| CaseBatchItem::from_case(case, &model, max_tokens))
         .collect();
 
     let client = crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
@@ -369,7 +361,7 @@ pub(super) async fn run_batch(
     use super::batch::{
         AnthropicBatch, BatchDispatcher, BatchStateStore, CaseBatchItem, OpenAiBatch,
     };
-    use super::generator::{resolve_generator_key, resolve_system_prompt, GeneratorProvider};
+    use super::generator::{resolve_generator_key, GeneratorProvider};
 
     // ── Collect-only path: results from an already-submitted batch ───────────────
     if let Some(ref collect_id) = config.batch_collect_id {
@@ -476,15 +468,7 @@ pub(super) async fn run_batch(
     // Map Case → CaseBatchItem
     let batch_items: Vec<CaseBatchItem> = cases
         .iter()
-        .map(|case| CaseBatchItem {
-            case_id: case.id.clone(),
-            system: resolve_system_prompt(case),
-            messages: case.input.messages.clone(),
-            context: case.input.context.clone(),
-            model: model.clone(),
-            max_tokens,
-            seed: case.seed,
-        })
+        .map(|case| CaseBatchItem::from_case(case, &model, max_tokens))
         .collect();
 
     // Dispatch to the appropriate batch dispatcher
@@ -707,8 +691,15 @@ async fn run_case_eval(
 ) -> CaseResult {
     let runs = std::cmp::max(1, config.runs);
     let mut per_run_results = Vec::new();
+    let mut variants = crate::core::ResponseVariants::default();
     let base_seed = case.seed.unwrap_or(config.seed);
 
+    if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
+        eprintln!(
+            "AGC_EVENT {}",
+            serde_json::json!({"case":case.id.0,"completed":0})
+        );
+    }
     for run_index in 0..runs {
         let mut run_case = case.clone();
         // Only the generator needs the fallback. Keep it out of fixture input,
@@ -734,6 +725,7 @@ async fn run_case_eval(
             mock_engine,
             &config.runner,
             Some(generator_unavailable.clone()),
+            &mut variants,
         )
         .await;
 
@@ -757,6 +749,12 @@ async fn run_case_eval(
         }
 
         super::aggregation::apply_provider_error_metrics(&mut result);
+        if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
+            eprintln!(
+                "AGC_EVENT {}",
+                serde_json::json!({"completed":run_index+1,"case":case.id.0,"status":result.status})
+            );
+        }
         per_run_results.push(result);
     }
 
@@ -765,7 +763,7 @@ async fn run_case_eval(
         .as_ref()
         .and_then(|c| c.effectiveness_threshold)
         .unwrap_or(config.effectiveness_threshold);
-    super::aggregation::aggregate_case_results(&case, &per_run_results, runs, threshold)
+    super::aggregation::aggregate_case_results(&case, &per_run_results, runs, threshold, variants)
 }
 
 async fn evaluate_case_result(
@@ -781,6 +779,9 @@ async fn evaluate_case_result(
         "rules" => return RulesEvaluator.evaluate(case, result),
         "golden" => GoldenEvaluator::from_case(case)?.evaluate(case, result)?,
         "process" => ProcessEvaluator::from_case(case)?.evaluate(case, result)?,
+        "judge" if case.expected.rubric.as_ref().is_none_or(Vec::is_empty) => {
+            return RulesEvaluator.evaluate(case, result)
+        }
         "judge" => judge_scores(case, result, config, run_id, judge_cache).await?,
         other => return Err(EvaluatorError::UnknownEvaluator(other.to_string())),
     };

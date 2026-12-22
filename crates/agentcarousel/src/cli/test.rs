@@ -15,7 +15,7 @@ use super::GlobalOptions;
 /// Run fixtures with mock generation (no API keys required).
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Exit Codes\n  0  all cases passed\n  1  one or more cases failed\n  4  runtime error (IO, network)\n  5  fixture path not found"
+    after_help = "Exit Codes\n  0  all cases passed\n  1  one or more cases failed or need review\n  4  runtime error (IO, network)\n  5  fixture path not found"
 )]
 pub struct TestArgs {
     /// Project or fixture paths. Defaults to the nearest project or fixtures/.
@@ -71,8 +71,12 @@ pub struct TestArgs {
 pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
     let fixture_paths = collect_fixture_paths(&args.paths);
     if fixture_paths.is_empty() {
-        eprintln!("error: no fixtures found. Pass a project directory or a fixture file.");
-        return ExitCode::NotFound.as_i32();
+        return super::output::failure(
+            globals.json,
+            "test",
+            ExitCode::NotFound,
+            "no fixtures found. Pass a project directory or a fixture file.".into(),
+        );
     }
     let mut fixtures = Vec::new();
     for path in &fixture_paths {
@@ -83,8 +87,12 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
                 fixtures.push(fixture);
             }
             Err(err) => {
-                eprintln!("error: failed to load fixture {}: {err}", path.display());
-                return ExitCode::ConfigError.as_i32();
+                return super::output::failure(
+                    globals.json,
+                    "test",
+                    ExitCode::ConfigError,
+                    format!("failed to load fixture {}: {err}", path.display()),
+                );
             }
         }
     }
@@ -139,14 +147,15 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
 
     let _ = persist_run(&run);
 
-    let gate_tally = args.fail_on_severity.map(|gate| {
-        (
-            gate,
-            super::severity::tally(&run.cases, super::severity::is_failed_status),
-        )
-    });
+    let blocks_test = |case: &crate::core::CaseResult| {
+        super::severity::is_failed_status(case)
+            || case.status == crate::core::CaseStatus::NeedsHumanReview
+    };
+    let gate_tally = args
+        .fail_on_severity
+        .map(|gate| (gate, super::severity::tally(&run.cases, blocks_test)));
     let failed = match &gate_tally {
-        None => run.cases.iter().any(super::severity::is_failed_status),
+        None => run.cases.iter().any(blocks_test),
         Some((gate, tally)) => tally.fails_gate(*gate),
     };
 

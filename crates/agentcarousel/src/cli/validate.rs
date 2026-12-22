@@ -89,6 +89,22 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     let format = config.output.format.clone();
     let strict = args.strict || config.validate.strict;
     let inputs = fixture_scan_roots(&args.paths);
+    // A misspelled input must not turn into a successful empty validation.
+    for path in &args.paths {
+        if let Err(err) = path.metadata() {
+            let status = if err.kind() == std::io::ErrorKind::NotFound {
+                ExitCode::NotFound
+            } else {
+                ExitCode::RuntimeError
+            };
+            return super::output::failure(
+                globals.json,
+                "validate",
+                status,
+                format!("cannot read fixture path {}: {err}", path.display()),
+            );
+        }
+    }
     let ignore_file = Path::new(AGENTCAROUSEL_IGNORE)
         .exists()
         .then_some(Path::new(AGENTCAROUSEL_IGNORE));
@@ -137,15 +153,18 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
             atf_summary: &atf_summary,
         };
         if has_errors || (strict && has_warnings) {
-            JsonOutput::err(
+            let mut result = JsonOutput::err(
                 "validate",
                 JsonError::new(
                     "validation_failed",
                     "One or more fixtures failed validation.",
                 )
-                .with_suggestions(vec!["Run 'agc validate' for detailed output.".to_string()]),
-            )
-            .print();
+                .with_suggestions([
+                    "Correct the files listed in data.messages and rerun agc validate.".into(),
+                ]),
+            );
+            result.data = Some(serde_json::json!(body));
+            result.print();
             return ExitCode::ValidationFailed.as_i32();
         }
         JsonOutput::ok("validate", &body).print();

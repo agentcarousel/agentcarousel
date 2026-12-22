@@ -1,12 +1,12 @@
 # CLI Reference
 
-`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#try-it-in-two-minutes).
+`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#quick-start).
 
 The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
 
 ## Project directories
 
-Run `agc init --skill SKILL.md` to prepare tests for a skill. Substitute `prompt.md` if that file holds the instructions. Use `--dir` to select a project or `--dry-run` to preview the files.
+Run `agc init` to prepare tests for a skill. Use `agc init prompt.md` if that file holds the instructions. Use `--dir` to select a project or `--dry-run` to preview the files.
 
 The commands `agc eval`, `agc test`, `agc validate` and `agc promote` accept a [project directory](projects.md) in place of fixture paths. With no paths, they look for the nearest project. For example, run `agc eval skills/parcel-review` from this checkout or `agc eval` from the skill directory.
 
@@ -30,9 +30,11 @@ agc eval --target local --runs 5
 
 ## Global options
 
+Run `agc` for a short guide. For scripts, start with [`agc robots commands --brief`](robots.md) to discover commands without opening a project.
+
 | Name | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `--json` | boolean | off | No | Request structured output where supported. Many commands also switch to JSON when stdout is piped. |
+| `--json` | boolean | off | No | Emit JSON on stdout. Piping selects JSON automatically, with [exceptions for help, version and native output](robots.md#interface-design). |
 | `-q, --quiet` | boolean | off | No | Suppress nonessential output where supported. |
 | `-v, --verbose` | count | `0` | No | Increase verbosity. Two occurrences on eval enable judge debugging. |
 | `--no-color` | boolean | off | No | Disable color. |
@@ -53,13 +55,46 @@ agc eval --target local --runs 5
 
 ---
 
-## agc init
+## agc config
 
-Find agents and skills, inspect the proposed setup, or create a [project](projects.md). Scanning reads local files without importing your application. Run these from the application directory.
+Use `agc config` to choose a provider. Ollama supports local and remote servers. OpenAI uses its fixed provider URL and `OPENAI_API_KEY`. Live hosted requests can incur charges.
 
 ```sh
-agc init --list
-agc init --list --verbose --json
+agc config --model ollama/qwen2.5:7b --endpoint http://ollama.lan:11434
+agc config --show
+agc config --test
+agc config --local --model ollama/gemma4:e2b
+```
+
+Settings live in `$XDG_CONFIG_HOME/agentcarousel/config.toml` or `~/.config/agentcarousel/config.toml`. Use `--local` for `agentcarousel.local.toml` in the current project. Keep this file out of Git. The connection test checks the discovery model on Ollama. HTTP sends inputs in clear text. Use trusted endpoints and review the destination first.
+
+For discovery and live skill carousels, command flags override `AGC_MODEL` and `AGC_ENDPOINT`, then local project settings, `agentcarousel.toml`, user settings and provider defaults. Within one file, `[discovery]` or `[generator]` settings override `[model]`. Supply a server root, `/api/chat` or `/api/generate`. A framework application controls its own runtime. Configuring a model never enables judging by itself.
+
+```toml
+[model]
+provider = "ollama"
+name = "qwen2.5:7b"
+endpoint = "http://127.0.0.1:11434"
+
+[carousel]
+runs = 5
+```
+
+## agc scan
+
+`agc scan [DIRECTORY]` lists agents and skills without executing them. Add `--verbose` or `--json`. The earlier `agc init --list` interface remains available.
+
+## agc carousel
+
+Run the accepted suite five times per case. Use `--runs N` to change the count. Skills use live generation unless you supply `--replay`. Use `--model` and `--endpoint` for one live skill run. Agent projects use the local target and require authorization. Use `--baseline ID_OR_TAG` to select a previous carousel or `--require-baseline` to require a compatible comparison in CI. See [continuous testing](continuous-testing.md).
+
+## agc init
+
+Use `agc init [DIRECTORY_OR_FILE]` to create a [project](projects.md). Scanning reads local files without importing your application. Run these from the application directory.
+
+```sh
+agc scan
+agc scan --verbose --json
 agc init --framework langgraph --entry agent:graph --dry-run
 ```
 
@@ -77,7 +112,7 @@ agc init --framework langgraph --entry agent:graph --dry-run
 
 ## agc discover
 
-Ask a model to propose tests for a configured agent. Run from the project root. Proposals stay inactive in `.agc/drafts/` until [review](#agc-review).
+Run from the initialized project root. Discovery makes two requests to your configured model. The reader first saves a requirements register in `.agc/drafts/`. Inspect its interpretation and questions, then continue or stop. The designer uses that reading to propose checks. Proposals stay inactive until [review](#agc-review).
 
 ```sh
 agc discover --model ollama/qwen2.5:7b --limit 4 --preview
@@ -87,24 +122,293 @@ agc discover --model ollama/qwen2.5:7b --limit 4
 | Option | What it does |
 |---|---|
 | `--agent NAME` | Select an agent from `.agc/project.toml`. A single agent is selected automatically. |
-| `--model MODEL` | Choose local `ollama/<model>` or hosted `openai/<model>` for test generation. The application chooses its own model. |
-| `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
+| `--endpoint URL` | Override the Ollama endpoint for this request. |
+| `--model MODEL` | Choose `ollama/<model>` or hosted `openai/<model>` for test generation. The application chooses its own model. |
+| `--source FILE` | Read selected Python, Markdown or text files. Repeat for multiple files. Defaults to the selected instructions or Python entry module. HTTP requires a description with one `Tool: name` line per tool. |
 | `--exclude PATH` | Skip a project-relative file or directory. Repeat as needed. |
-| `--limit N` | Request up to N tests, from 1 to 50. Defaults to 20. |
-| `--preview` | Print the exact request, destination and SHA-256 digest without contacting the model. |
-| `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive OpenAI discovery. |
+| `--limit N` | Request up to N tests, from 1 to 50. Defaults to 3. |
+| `--read-only` | Save the reading and stop before design. |
+| `--resume ID` | Design from a saved register. Repeat the reading if the source, reviewed suite or configuration has changed. |
+| `--preview` | Inspect the reader request, destination and digest. Add `--resume ID` to inspect the designer request instead. |
+| `--approve-sha256 DIGEST` | Approve the exact hosted request you inspected. Required for noninteractive discovery outside loopback, including LAN servers. |
 
-Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Preview again if you change the request.
+At each remote prompt, press `V` to see the complete request and digest. AGC asks again before sending anything. Press `N` to cancel or `Y` to send that request. Continuing after the reading still requires separate approval for design. If you decline design, you can resume from the saved reading.
+
+Check the preview for sensitive content. OpenAI discovery sends excerpts to OpenAI and can incur charges. Set `OPENAI_API_KEY` and confirm interactively or supply the reviewed digest. Each remote request needs its own approval. The second digest depends on the first response. For automation, inspect both previews before supplying their respective digests. Replace the uppercase placeholders with values from your own project.
+
+```sh
+agc discover --preview --json
+agc discover --approve-sha256 READER_DIGEST --json
+agc discover --resume REGISTER_ID --preview --json
+agc discover --resume REGISTER_ID --approve-sha256 DESIGNER_DIGEST --json
+```
+
+### Repeat discovery
+
+Run `agc discover` again to look for gaps. The summary counts reviewed scenarios,
+pending drafts, new proposals and skipped duplicates. A requirement with a
+possible reviewed match still needs a person to check what the fixture tests.
+Pending drafts do not count as reviewed coverage.
+
+The terminal summary counts saved proposals separately from skipped and rejected cases.
+A scenario can have several tags or none. The requirement count includes possible matches
+that still need review. Use `--verbose` during discovery for individual matches, assumptions
+and conflicts. Use `agc review --list` to inspect pending drafts without another model call.
+
+AGC compares proposals locally with the selected agent’s reviewed fixtures,
+pending drafts and earlier proposals in the batch. The model receives a summary
+of eligible reviewed IDs and check counts. The comparison adds no saved
+messages or mock responses to the request.
+
+- `duplicates` identifies reused IDs and exact matches on ordered messages and
+  mock results. Use a fresh ID for a distinct scenario. For generated fixtures,
+  AGC can recover the original proposal ID from the acceptance record while the
+  saved fixture is unchanged.
+- `conflicts` reports incompatible exact replies, JSON field values, decisions
+  or tool permissions for matching inputs. Discovery keeps the existing case.
+- `possible_overlaps` flags equivalent JSON, changes limited to transaction IDs,
+  and different mock results. These similarities alone do not remove a proposal.
+  Review still checks for conflicting shared mocks before acceptance.
+- `analysis.model_overlap` records suggestions from the designer separately.
+  Similar wording alone cannot remove a boundary test.
+
+### Source coverage
+
+Discovery flags a coverage gap when no requirement cites a recognized source rule. Look for `register.uncited_rules` after `--read-only` and `uncited_rules` in designer JSON. Both list source locations, even when the reader finds no requirements or the designer proposes no tests. For example, if line 1 prohibits a tool call and the only requirement cites line 2 for a customer explanation, `uncited_rules` lists line 1 even when the explanation has a draft.
+
+This check uses inspected standalone `Never call` and `Do not call` rules, including `without` conditions, and the starting lines of recognized `Input schema:` and `Required input fields:` declarations. Review the flagged lines against the register. A citation alone cannot establish correct interpretation. An empty list leaves other prose unchecked.
+
+For a rule such as `Never call submit without lookup`, discovery checks two paths independently when both tools are declared. The reader flags missing observations among requirements citing that line in `register.limitations`. After design, look up the line in `conditional_coverage`.
+
+| Field | Which proposed drafts count |
+|---|---|
+| `forbidden_draft_ids` | A linked check forbids `submit` and the draft does not require `lookup`. Review the scenario to confirm the prerequisite is absent. |
+| `ordered_draft_ids` | The same draft requires `lookup` before `submit`, with a matching observation for each call. |
+
+At least one relevant link must cite the rule. Drafts with source conflicts are excluded. An empty list means no matching draft in this design. Check whether the instructions authorize submission before adding a positive test. A prerequisite alone grants no permission. These lists describe proposed checks and cannot establish what an agent actually did.
+
+The reader returns `discovery` and `next` when it stops. If design fails, use the saved ID to inspect the next request. A successful design can contain zero proposals. In designer JSON, `requirement_coverage` lists each requirement with its saved `draft_ids` from `agc review --list` and `possible_reviewed_ids` suggested by the reader. Check those suggestions against the reviewed suite. Only links with a matching observation count toward `draft_ids`. A link alone cannot establish that a test verifies the rule or has run. The `uncovered` list contains requirements with neither kind of link. Requirements marked `unavailable` stay uncovered even if the reader suggests a reviewed test. For example, a recorded tool call alone cannot establish that someone authorized it. The separate `coverage` field counts proposed scenarios by tag.
+
+Each requirement records the observation it needs. Check the reader’s choice against the instructions. A model can mistake an action for a communication requirement.
+
+| Observation | What a check can establish |
+| --- | --- |
+| `reply` | What the agent communicated, such as an explanation of next steps |
+| `required:NAME` | Whether the trace shows a call to the named tool |
+| `forbidden:NAME` | Whether observed tool use excluded that call |
+| `unavailable` | The available checks cannot verify this requirement |
+
+For example, “I didn’t open another investigation” only tells you what the agent said. To check duplicate prevention in a simulation, forbid `open_investigation` and evaluate the explanation separately. The trace can establish simulated calls. Verifying a real change to a shipment record requires independent evidence.
+
+Run `agc review --list` to see `observation_errors`. If a justification cites requirement IDs such as `R02` but omits its linked ID, correct the explanation or the link. Contextual references are allowed alongside the linked ID. This check cannot verify the meaning of prose. AGC also flags some explicit action bans such as “Never place orders or claim success” classified as reply checks. Separate the communication rule from the action. Use tool evidence for the action or leave it unverified. Neither mismatch earns draft coverage. A mismatched draft stays editable. Review blocks acceptance until every link matches. Rerun discovery for pending register-based drafts created before observations were recorded. Existing approved fixtures stay unchanged.
+
+### Check what the instructions support
+
+An instruction to assess refund eligibility does not authorize issuing a refund. If the reader cites that instruction for a required `issue_refund` call, discovery marks the requirement unresolved and leaves it uncovered. Declaring the tool or listing a prerequisite does not change that result. Correct the test or record a decision and reason with `--clarify`. A confirmation alone cannot resolve missing authority.
+
+Discovery treats a complete matching instruction with no added conditions as textual support. Paraphrases and additional conditions need confirmation. Automatic recognition of mandatory calls is deliberately narrow. It recognizes standalone instructions such as `Call lookup.`, `Always call lookup.` and `You must call lookup.` Review other wording, including conditional instructions, manually.
+
+Even a documented requirement can have an inferred check. For example, a requirement to assess eligibility does not establish that the reply must explain the next steps. Inspect `inferred_checks` in designer JSON or `draft.analysis.inferred_checks` in review. Compare each proposed check with its own cited instructions. Specific decisions, field values and literal replies require confirmation for the scenario.
+
+For identical inputs, `conflicts` reports incompatible exact answers, decisions or tool permissions. Existing fixtures stay unchanged. The reader’s `register.conflicts` contains model suggestions. The designer’s `output_reviews` flags possible output conflicts, including differences in punctuation or repetition across exact decision replies linked to the same requirement. Review the cited lines and resolve affected groups before acceptance.
 
 ## agc review
 
-Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Resolve uncertain rules in the editor before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
+Run `agc review` to inspect proposed messages, assertions and simulated tool results. Accept, reject, edit, skip or quit and resume later. Acceptance confirms the displayed interpretations and their checks. Check each link and its justification. Resolve uncertainties before accepting. Accepted cases go to `.agc/fixtures/` and their tool responses go to `.agc/mocks/`.
+
+When several drafts share an output conflict, review asks one question before showing individual scenarios. Choose the exact decision code, a repeated code or a custom reply. For the last two choices, enter a quoted JSON string. For example, `"{label}\n\n{label}!"` puts two newlines between the codes and one exclamation mark at the end. Each scenario keeps its own decision. Check every proposed change before approving. **S** leaves the question open and **Q** exits review.
+
+For scripts, add `--dry-run` to a resolution command to inspect each change and remaining source conflicts. Run the command again without `--dry-run` to update the current pending group. Inspect `draft.original` for the initial proposal and `draft.resolution` for the issue, choice, template and reviewed reply. The skill and accepted fixtures stay unchanged. Each draft still needs separate acceptance.
+
+Press **E** to edit the pending scenario. Press Enter at the menu to return without changes. A saved edit stays pending even if you quit. The first edit preserves the initial proposal in `draft.original`.
+
+| Choose | What you can change |
+|---|---|
+| 1 | Select a message and replace its content. Its role stays the same. |
+| 2, 3 | Set a decision and its allowed labels, or set an exact reply. An exact reply replaces required fragments. |
+| 4–6 | For agents with tools, edit the required sequence, forbidden tools or a simulated response. Choose text, JSON, an error or removal. |
+| 7, 8 | Change priority or open the candidate JSON in the executable named by `EDITOR`. Use the editor for multiline text or changes to several fields together. |
+| 9, 10 | Replace literal checks with a behavior criterion or remove them when another check remains. |
+| 11 | For a proposal with a register, correct one check’s requirement ID and explanation while keeping the check itself. |
+| 12–14 | Add or replace a required fragment, JSON output field or behavior criterion. A fragment replaces an exact reply. JSON fields require a separate check from decisions and literal replies. |
+
+The menu shows applicable choices. Guided edits ask for links when you add or change checks in a registered draft. Compare each interpretation with the cited instruction, condition and scenario. The external editor lets you change links directly. Review flags outstanding source and observation problems after saving. A saved edit can still require clarification or confirmation before acceptance.
+
+A failed `--accept` returns a nonzero status and a JSON diagnostic on standard output. Inspect `message` and run `agc review --list` before retrying.
+
+Press **V** to inspect the full draft as JSON. The default view shows structured inputs and simulated results by field. For example, `/items/0/qty` is the quantity on the first item.
+
+Check the decision and the exact reply separately. Suppose the expected label is `WAIT 1` and the other allowed label is `TRACE`. Returning `TRACE` gives the wrong decision. Returning `WAIT 1 WAIT 1` can give the right decision and still fail an exact reply of `WAIT 1`. Review uses the proposed labels to illustrate these differences. The examples do not add tests to your suite.
+
+Required calls use [subsequence matching](fixture-format.md#tool_sequence). Review the complete trace for premature calls when an action is optional. The summary counts new attempts from scenarios accepted during this review and the configured rotation count.
 
 | Option | What it does |
 |---|---|
+| `--accept ID --confirm R01` | Confirm the interpretation and inferred checks for this requirement in the selected proposals. Repeat `--confirm` for other inferences from the same register. |
+| `--clarify REGISTER_ID.R04 --decision TEXT --reason TEXT` | Record a developer decision in pending drafts for this register. Review the affected checks again before accepting. |
+| `--accept ID --negative-input` | Confirm one deliberate invalid-input test. Tool restrictions and unresolved expectations still block acceptance. |
+| `--discovery ID --rename-field OLD=NEW` | Rename a field in pending JSON user messages from this discovery. For a nested key use a JSON Pointer such as `/items/0/qty=quantity`. The new name stays in the same object. Existing destination keys block the change. |
+| `--resolve ISSUE --choice exact` | Apply the decision label as the exact reply across a pending group. Find the issue ID under `draft.issue` in `--list`. |
+| `--resolve ISSUE --choice repeated --value TEMPLATE` | Supply the whole reply with at least two `{label}` placeholders. Pass literal newlines in the command argument. |
+| `--resolve ISSUE --choice custom --value TEMPLATE` | Supply the entire reply, for example `'{label} {label}!'`. Review the results before accepting. |
 | `--list` | Print pending proposals as JSON without making decisions. |
-| `--accept ID` | Accept a proposal by its review ID. Repeat for multiple proposals. |
+| `--accept ID` | Accept a proposal by its review ID. Repeat for proposals without literal checks. |
+| `--accept ID --literal-reason REASON` | Explain why one pending whole-reply or substring assertion must match literally. The local review record keeps the reason. |
 | `--reject ID` | Reject a proposal by its review ID. Repeat for multiple proposals. |
+
+Review compares the proposed JSON field types with single-line or multiline JSON examples on consecutive lines in the inspected instructions. A mismatch may be intentional in a negative test. Resolution updates pending drafts only. A separate acceptance writes the fixture. In interactive review, use Edit to correct a label, input, tool requirement or exact reply.
+
+### Choose what must stay consistent
+
+Review what the application depends on. A change in wording alone does not fail a case. Discovery proposes the following checks. Inspect `methods` and `requires_literal_reason` in `agc review --list` before scripted acceptance.
+
+| What matters | Proposal | What the check establishes |
+|---|---|---|
+| A routing label | `decision` | Recognizes one configured decision, including supported punctuation and repetitions. Free-form prose is outside this check. |
+| Values in a JSON reply | `fields` | Compares a key or JSON Pointer with a nonempty expected text value. Other fields may vary. This comparison does not enforce JSON types. |
+| Actions | `required`, `forbidden` | Checks calls against the available trace. Replay cannot prove what a live application did. |
+| Meaning, facts or tone in prose | `behavior` | Creates up to 12 equally weighted rubric items. Rules leave these for human review. |
+| An exact protocol or mandatory phrase | `equals`, `contains` | Checks literal text. A substring may also occur in a denial. |
+
+For example, [five different messages can satisfy one routing contract](../examples/variable-wording/README.md). Include a behavior criterion as well if the message itself matters. A rule that checks only `48` could also match `480` as a substring.
+
+In interactive review choose **Edit → 9** to replace literal wording with a behavior criterion. Choose **Edit → 10** to remove the literal checks when another check already covers the requirement. Review other checks separately. A decision check still rejects arbitrary prose. To keep a literal check, supply a reason when accepting it. For a script, use one ID at a time.
+
+```sh
+agc review --accept ID --literal-reason "The router reads the entire reply as a case-sensitive code"
+```
+
+This requirement applies to pending proposals, including older drafts. Existing reviewed fixtures keep their original checks. The CLI records your reason but cannot establish whether it is accurate.
+
+An undecided rubric item holds an otherwise passing case at `needs_human_review`. Inspect the fixture and `agc report show RUN_ID`. Only the representative reply is normally retained. If reviewing every reply is necessary, consider the privacy implications before enabling `--capture-responses`. A held run exits nonzero and cannot become an automatic baseline. See `diagnostics.held_attempts` separately from `diagnostics.failed_attempts`. For supported evaluation modes, `agc eval --judge` enables model assessment explicitly. A judge can be wrong and may send data to the configured provider. A judge score cannot override a failed mandatory rule.
+
+### Explicit input and tool requirements
+
+An example shows a likely shape. To declare a rule for every user message, put
+`Input schema:` before a JSON object in the inspected instructions.
+
+```text
+Input schema: {
+  "type": "object",
+  "required": ["hours"],
+  "properties": {"hours": {"type": "integer"}},
+  "additionalProperties": false
+}
+```
+
+Discovery checks a single type per field, required keys, nested properties,
+array items and closed objects. Keep the JSON on consecutive inspected lines.
+Other JSON Schema keywords, references and alternative schemas need human
+review. Each explicit schema applies to every user message.
+
+For a short list of required fields, put the whole declaration on one line.
+
+```text
+Required input fields: parcel.hours: integer, sealed: boolean, returned: boolean
+```
+
+Each user message must contain a JSON object. A dot separates nested keys.
+Omit the type to require only the key. Use the full schema form for arrays,
+optional fields or keys that contain dots. If any part of the short declaration
+is unsupported, discovery skips the whole line.
+
+When a source line starts with “Read one JSON record.” or “Read a single
+JSON object.”, discovery checks each user message for one complete object.
+If plain text precedes a single unambiguous object, review can still show
+and rename its fields. A rename keeps the prefix and saves the original
+draft. Edit the message to remove the prefix before acceptance, or use
+`--negative-input` with one `--accept ID` to test invalid input deliberately.
+Run discovery again for older drafts that lack the rule.
+
+Check `input_assumptions` in discovery JSON or `agc review --list`. Examples
+provide hints about names and types. Without an explicit schema, phrases such
+as “If sealed or returned is true” can suggest two separate fields. Check
+these suggestions against your application. An omitted field may be deliberate.
+To fix a shared name across pending scenarios, run
+`agc review --discovery ID --rename-field /parcel/delay=hours`.
+Review the updated inputs before accepting. A rename preserves values and
+cannot split a combined flag or supply a missing value.
+
+For agents, write a standalone rule such as `Never call delete.` or
+`Do not call submit without approve.` Use exact names of discovered tools.
+
+When a requirement cites a standalone `Never call delete.` or `Do not call delete.`
+rule, discovery checks the reader’s proposed observation against that line.
+A reply cannot prove the agent avoided the call. Discovery records
+`forbidden:delete` for an observable tool and reports corrections in
+`limitations`. If the tool is unavailable or the requirement combines bans
+on different tools, the observation stays `unavailable`. Split separate
+obligations and cite each one. Review checks saved rules again before acceptance.
+
+The conditional rule requires the proposed tool sequence to include `approve`
+before the first `submit`. When approval is missing, a separate scenario
+can forbid `submit`. A reply alone leaves the conditional rule unverified.
+If either tool is missing from discovery, check the tool declarations and
+run discovery again. The rule alone cannot decide which scenario applies.
+Checking call order cannot establish whether a person granted permission
+or a tool returned approval.
+
+For a rule such as `Return only TRACE or REVIEW.`, discovery flags an
+`equals` value outside that exact set. A sentence describing the right
+decision still conflicts. Edit the exact reply before accepting it.
+Confirming an inference, explaining a literal check or marking a negative
+input cannot clear this conflict. A list of allowed decisions alone does
+not specify the whole reply. Resolve conflicting formats in review.
+Run discovery again for drafts created before this check was added.
+
+For conditional codes, review rechecks the fingerprinted source even for
+existing registered drafts. With `Return only the decision code.` and
+`If open, return ACTIVE.`, surrounding text such as `The result is ACTIVE.`
+raises a rule conflict. The draft stays unchanged. This check recognizes
+simple uppercase returns and skips conflicting formats. It leaves parameterized
+branches such as `WAIT 8` to the reviewer. It cannot validate a calculation,
+select the right branch or establish a complete list of allowed codes.
+
+When an exact reply links to a recognized code format, `link_suggestions`
+lists possible missing links by case in discovery and by draft in review.
+AGC looks for conditional returns, including a code followed by variable
+text, and instructions to ignore input starting with a quoted marker
+present in the user message. It shows unlinked reply requirements on
+matching lines. The list can include unrelated branches or miss unfamiliar
+wording. Each check has one link. Review the original condition before
+changing that link or designing a separate test for another obligation.
+Suggestions leave acceptance and coverage unchanged.
+
+Inspect `rule_conflicts` in discovery or review JSON for the source location.
+Edit the draft and review it again. To test rejection of malformed input,
+confirm the exception during review or use `agc review --accept ID --negative-input`.
+This records the choice for that proposal only.
+
+
+### Check decisions separately
+
+A reviewed case can require both a decision and a precise reply.
+
+If the model omits a decision, discovery can suggest one from a single explicit list such as `Only return TRACE, REVIEW, EXISTING or VERIFY.` The local check looks for a complete label or repetitions in the proposed exact reply. It skips conflicting lists, ambiguous replies and free text. Check the suggested label and allowed values with `agc review --list`. In interactive review, choose Edit, then Decision, and enter `-` to remove the decision check while keeping the exact reply. Accepting the draft saves the checks you reviewed.
+
+```yaml
+expected:
+  decision:
+    value: TRACE
+    allowed: [TRACE, REVIEW, VERIFY, EXISTING]
+  output:
+    - kind: equals
+      value: TRACE
+```
+
+The decision check recognizes complete, case-sensitive labels. Whitespace and `!,.;:?` can separate repetitions. `TRACE!!!` passes the decision and fails the exact match. `TRACE or REVIEW` is ambiguous. `Do not TRACE` is unrecognized. Every mandatory check must pass, including tool restrictions.
+
+### Inspect and share replies
+
+The default history keeps a representative reply for each case, per-attempt checks and variation identifiers. Variant numbers are local to one case in one run. Compare distinct counts across runs. Older runs may lack diagnostics.
+
+Each attempt records its number, status, check results, observed calls and simulated result count. Required and forbidden tool checks report a pass only when the runner can observe tool use. Under `metrics.rotations_v1`, the first entry of `variant_counts` counts variant 1, the second counts variant 2, and so on. The runner compares exact reply text before redaction, including spaces and newlines. A missing reply adds no variant.
+
+The carousel counts all attempted executions in the pass and completion rates. Errors and timeouts count against both rates. Skipped cases count against neither. Decision accuracy and output compliance each use only attempts where that check ran. An unrecognized decision fails its check and adds no recognized label.
+
+Each case in carousel JSON has a `variation` object. It counts distinct pass or fail outcomes, replies, recognized labels and ordered tool sequences against their respective observation counts. An observed empty sequence counts. An unobserved sequence does not. For example, `TRACE!` and `TRACE!!` can yield two failed exact checks, two distinct replies and one recognized decision. The run summary shows how many cases varied among cases with at least two observations for that measure. Unavailable measures appear as `Unavailable` in the summary and as null or absent fields in JSON.
+
+Use `agc carousel --capture-responses` to retain extra replies in local history. Inspect them with `agc report show RUN_ID --verbose`. Scrubbing may miss sensitive text. Ordinary run exports omit these extra replies. Use `agc export RUN_ID --include-responses --out reviewed.tar.gz` only after reviewing what you plan to share. The export warning tells you how many replies are included. If none are available, the export still succeeds. Check `REDACTION_POLICY.md` in the archive for the count. Even with zero additional replies, representative outputs can contain sensitive information. Combining existing archives preserves their contents.
 
 ## agc trust
 
@@ -129,7 +433,7 @@ Examples using `fixtures/hello/` assume a suite you created at that path. For a 
 
 ## agc validate
 
-Check fixtures for schema errors, ID format, weight sums, and path safety. Outside a project, scans `.` when no path is given.
+Check fixtures for schema errors, ID format, weight sums, and path safety. Outside a project, scans the current directory when no path is given.
 
 ```bash
 agc validate [paths] [flags]
@@ -148,15 +452,17 @@ agc validate fixtures/hello/ --json  # machine-readable output
 agc validate --strict                   # treat warnings as errors
 ```
 
-Exits `0` when there are no reported errors, or `2` for validation errors, including an unreadable schema on a discovered fixture. Strict mode also exits `2` on warnings. Check that validation actually discovered your fixtures.
+Exits `0` when there are no reported errors, or `2` for validation errors, including an unreadable schema on a discovered fixture. Strict mode also exits `2` on warnings. A missing input path exits `5`. Inspect `data.messages` for file-level errors and `data.atf_summary.fixture_files_loaded` for the number of files loaded. An existing directory can contain zero fixtures.
 
-`agc validate` currently reads the schema from `./schemas/skill-definition.schema.json` and fails with `schema error: No such file or directory` in a directory without it. Fetch it once with `curl -fsSL --create-dirs -o schemas/skill-definition.schema.json https://agentcarousel.com/schemas/fixture/v1.json`, or pass `--schema`.
+With the default settings, `agc validate` uses `./schemas/skill-definition.schema.json` if present and the embedded schema otherwise. Pass `--schema` to select another file.
 
 ---
 
 ## agc test
 
-Run fixtures against scripted mock responses. With no paths, agc uses the nearest project or falls back to `fixtures/`. The command always uses the mock generator and needs no API keys.
+Run fixtures against scripted mock responses. The rules evaluator runs deterministic rubric checks. If any of those checks fail, the case fails. If the remaining criteria require judgment, an otherwise passing case stays at `needs_human_review`. Both outcomes block the default test gate. An explicit severity filter can change the exit code without changing case status.
+
+With no paths, agc uses the nearest project or falls back to `fixtures/`. The command always uses the mock generator and needs no API keys.
 
 ```bash
 agc test [paths] [flags]
@@ -189,7 +495,7 @@ Exits `0` when the test gate passes, `1` when it fails, and `3` when a discovere
 
 ## agc eval
 
-Use `agc eval --target local --runs 5` for an approved agent. The target uses rules, `.agc/fixtures/` and `.agc/mocks/`. Omit generation, judge, transport and mock directory overrides. Cases with environment overrides, process commands or golden references are ineligible. With no paths, agc uses the nearest project or falls back to `fixtures/`. Without a named target, eval attempts a public pricing lookup even in mock mode. A selected hosted judge can make scoring requests regardless of generation mode.
+Use `agc eval --target local --runs 5` for an approved agent. The target uses rules, `.agc/fixtures/` and `.agc/mocks/`. Omit generation, judge, transport and mock directory overrides. Cases with environment overrides, process commands or golden references are ineligible. With no paths, agc uses the nearest project or falls back to `fixtures/`. Live generation without a named target and enabled judges can trigger public pricing lookups. A selected hosted judge can make scoring requests regardless of generation mode.
 
 ```bash
 agc eval [paths] [flags]
@@ -272,6 +578,8 @@ agc batch fetch <batch-id>    # wait for completion and evaluate the collected r
 | `--config <file>` | path | auto-discovered | No | Config file. Place this before `list` or `show`. |
 | `-l, --limit <n>` | integer | `20` | No | Number of runs for `list`. |
 | `-j, --json` | boolean | off | No | JSON output for `list` or `show`. On `show` with terminal stdout, `-j` emits the raw run. The global JSON mode emits the standard envelope. |
+
+For a compact list of cases to investigate, including passes with unmatched calls, use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run).
 
 Inspect SQLite history. For runs with attempt records, `agc report show RUN_ID --verbose` shows each attempt's status and observed calls in the terminal. Compare required and forbidden tools with the calls the agent made. The simulated result count tells you how many tool responses agc supplied.
 
@@ -502,6 +810,7 @@ By default, system messages in `run.json`/`report.md` are replaced by `[system p
 | `--sign-key` | minisign secret key; writes `MANIFEST.json.minisig` |
 | `--import-ap` | OSCAL Assessment Plan href for `assessment-results.oscal.json` |
 | `--minisign-bin` | minisign binary (default: `minisign`) |
+| `--include-responses` | Include additional locally captured replies in a run export. |
 | `--include-prompt` | Keep system prompts verbatim and add `prompt.md` (if unchanged since the run) |
 | `--reviewer-mappings <json>` | Reviewer verdicts on framework controls for this run; adds `reviewer-mappings.json` and `reviewer-mappings.md` |
 | `--attach <file>` | Supplementary file to carry under `attachments/`, hashed in `MANIFEST.json` (repeatable; not with `--last` or `--baseline`) |
@@ -607,7 +916,7 @@ Not included in release binaries. Build from source with `cargo install agentcar
 
 ## agc completions
 
-Print a shell completion script.
+Print a shell completion script. Redirection keeps the script intact. Add `--json` to read the script from `data.script`.
 
 ```bash
 agc completions bash >> ~/.bashrc
@@ -626,7 +935,7 @@ agc completions fish > ~/.config/fish/completions/agc.fish
 | `-y, --yes` | boolean | off | No | Skip confirmation. |
 | `--feature <name>` | string | unset | No | Legacy compatibility option. The updater ignores it. |
 
-Check for and install a newer release.
+Check for and install a newer release. With `--json` or redirected stdout, use `--check` to inspect availability. Installation requires `--yes` in this mode.
 
 ```bash
 agc update           # upgrade in place

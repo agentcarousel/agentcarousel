@@ -17,10 +17,14 @@ fn ok(dir: &Path, args: &[&str]) -> Value {
 }
 
 fn setup(root: &Path) {
+    setup_with_source(root, "SKILL.md");
+}
+
+fn setup_with_source(root: &Path, source: &str) {
     let dir = root.join("demo");
     fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("SKILL.md"), "Project policy").unwrap();
-    let args = ["init", "--dir", "demo", "--skill", "SKILL.md"];
+    fs::write(dir.join(source), "Project policy").unwrap();
+    let args = ["init", "--dir", "demo", "--skill", source];
     ok(root, &[&args[..], &["--dry-run"]].concat());
     assert!(!dir.join(".agc").exists());
     ok(root, &[&args[..], &["--yes"]].concat());
@@ -187,4 +191,1691 @@ fn project_golden_paths_start_at_the_project_root() {
         run["data"]["subject"]["golden_files"][0]["path"],
         ".agc/golden/result.txt"
     );
+}
+
+#[test]
+fn first_use_skill_review_and_server_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    fs::write(p.join("SKILL.md"), "Return the delivery status.").unwrap();
+    let call = |args: &[&str]| -> Value {
+        let res = agc(p)
+            .env("XDG_CONFIG_HOME", p.join("profile"))
+            .env_remove("AGC_MODEL")
+            .env_remove("AGC_ENDPOINT")
+            .args(args)
+            .assert()
+            .success();
+        serde_json::from_slice(&res.get_output().stdout).unwrap()
+    };
+    assert_eq!(call(&["scan"])["skills"][0]["instructions"], "SKILL.md");
+    assert!(!p.join(".agc").exists());
+    assert_eq!(call(&["init", "--yes"])["instructions"], "SKILL.md");
+    assert_eq!(call(&["init"])["initialized"], true);
+    call(&[
+        "config",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        "http://192.0.2.1:11434",
+    ]);
+    fs::remove_dir(p.join(".agc/fixtures")).unwrap();
+    let preview = call(&["discover", "--preview"]);
+    assert_eq!(
+        preview["request"]["destination"],
+        "http://192.0.2.1:11434/api/generate"
+    );
+    assert!(preview.to_string().contains("delivery status"));
+    call(&[
+        "config",
+        "--local",
+        "--endpoint",
+        "http://localhost:11434/api/chat",
+    ]);
+    let chat = call(&["discover", "--preview"]);
+    assert!(chat["request"]["body"]["messages"].is_array());
+    let changed = call(&[
+        "discover",
+        "--preview",
+        "--endpoint",
+        "http://192.0.2.2:11434",
+    ]);
+    assert_ne!(changed["sha256"], preview["sha256"]);
+    agc(p)
+        .env("XDG_CONFIG_HOME", p.join("profile"))
+        .args([
+            "discover",
+            "--endpoint",
+            "http://192.0.2.2:11434",
+            "--approve-sha256",
+            preview["sha256"].as_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+    assert_eq!(call(&["review", "--list"]), json!([]));
+}
+
+#[test]
+fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let p = tmp.path().join("demo");
+    let first = ok(&p, &["carousel", "--replay"]);
+    assert_eq!(first["cases"]["demo/check"]["passed"], 5);
+    // A fresh CI job only restores project evidence, with a clean history DB.
+    fs::rename(p.join("test.db"), p.join("first.db")).unwrap();
+    let second = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    assert_eq!(
+        second["comparison"]["delta"]["baseline_run_id"],
+        first["run_id"]
+    );
+    ok(
+        &p,
+        &["verify", second["comparison"]["archive"].as_str().unwrap()],
+    );
+    ok(
+        &p,
+        &[
+            "compare",
+            "tag",
+            second["run_id"].as_str().unwrap(),
+            "--name",
+            "stable",
+        ],
+    );
+    fs::rename(p.join("test.db"), p.join("second.db")).unwrap();
+    let third = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    assert_eq!(
+        third["comparison"]["delta"]["baseline_run_id"],
+        second["run_id"]
+    );
+    let path = p.join(".agc/fixtures/cases.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("value: done", "value: never"),
+    )
+    .unwrap();
+    agc(&p)
+        .args(["carousel", "--replay", "--require-baseline"])
+        .assert()
+        .failure();
+    let failed = agc(&p).args(["carousel", "--replay"]).assert().code(1);
+    let result: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
+    assert_eq!(result["suite_changes"]["modified"][0], "demo/check");
+    ok(&p, &["verify", result["archive"].as_str().unwrap()]);
+}
+
+#[test]
+fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let p = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let candidate = |id: &str, text: &str| {
+        json!({
+            "id": id, "description":"Check the result", "messages":[{"role":"user","content":text}],
+            "equals":"done", "basis":"documented", "source":"SKILL.md:1", "severity":"high",
+            "why":"Check the normal response"
+        })
+    };
+    let mut conflict = candidate("repeat", "hello");
+    conflict["equals"] = json!("retry");
+    let batch = linked(json!({"cases":[conflict,candidate("another","hi there")]}));
+    let _reader = mock_reader(&mut server, "/api/chat");
+    let request = server
+        .mock("POST", "/api/chat")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .match_body(mockito::Matcher::PartialJson(
+            json!({"model":"demo","stream":false}),
+        ))
+        .with_body(json!({"message":{"content":batch.to_string()}}).to_string())
+        .create();
+    let invoke = |args: &[&str]| -> Value {
+        let res = agc(&p)
+            .env("XDG_CONFIG_HOME", tmp.path().join("settings"))
+            .env_remove("AGC_MODEL")
+            .env_remove("AGC_ENDPOINT")
+            .args(args)
+            .assert()
+            .success();
+        serde_json::from_slice(&res.get_output().stdout).unwrap()
+    };
+    invoke(&[
+        "config",
+        "--model",
+        "ollama/demo",
+        "--endpoint",
+        &format!("{}/api/chat", server.url()),
+    ]);
+    let result = invoke(&["discover", "--limit", "2"]);
+    request.assert();
+    assert_eq!(result["skipped"], json!(["repeat"]));
+    assert_eq!(
+        result["conflicts"],
+        json!([{"existing":"demo/check","proposed":"repeat","check":"exact output"}])
+    );
+    assert_eq!(result["cases"], json!(["another"]));
+    let pending = invoke(&["review", "--list"]);
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 1);
+    let id = pending[0]["id"].as_str().unwrap();
+    assert_eq!(pending[0]["requires_literal_reason"], true);
+    for extra in [vec![], vec!["--literal-reason", " "]] {
+        agc(&p)
+            .args(["review", "--accept", id])
+            .args(extra)
+            .assert()
+            .failure();
+    }
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 1);
+    invoke(&[
+        "review",
+        "--accept",
+        id,
+        "--confirm",
+        "R01",
+        "--literal-reason",
+        "The client expects a literal acknowledgement",
+    ]);
+    let record: Value = serde_json::from_slice(
+        &fs::read(p.join(format!(
+            ".agc/drafts/{}/{id}.accepted",
+            result["discovery"].as_str().unwrap()
+        )))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        record["analysis"]["reviewed_literal_reason"],
+        "The client expects a literal acknowledgement"
+    );
+    assert_eq!(fs::read_dir(p.join(".agc/fixtures")).unwrap().count(), 2);
+    invoke(&["validate"]);
+}
+
+#[test]
+fn reviewed_decision_is_independent_and_capture_is_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let path = dir.join(".agc/fixtures/cases.yaml");
+    let fixture = fs::read_to_string(&path).unwrap().replace(
+        "    output:",
+        "    decision: {value: done, allowed: [done, retry]}\n    output:",
+    );
+    fs::write(path, fixture).unwrap();
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!!!"}]"#,
+    )
+    .unwrap();
+    for capture in [false, true] {
+        let mut cmd = agc(&dir);
+        cmd.args(["carousel", "--replay", "--runs", "2"]);
+        if capture {
+            cmd.arg("--capture-responses");
+        }
+        let out = cmd.assert().code(1);
+        let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(v["diagnostics"]["Correct decisions"]["passed"], 2);
+        assert_eq!(
+            v["diagnostics"]["response_variation"],
+            json!({"varying":0,"total":1})
+        );
+        let variation = &v["cases"]["demo/check"]["variation"];
+        assert_eq!(
+            variation["evaluation_variation"],
+            json!({"passed":0,"distinct":1,"total":2})
+        );
+        assert_eq!(
+            variation["decision_variation"],
+            json!({"distinct":1,"total":2})
+        );
+        assert!(variation["tool_variation"].is_null());
+        assert_eq!(v["diagnostics"]["failures"]["output_format"], 2);
+        assert_eq!(v["verification"]["evaluation"], "fail");
+        let id = v["run_id"].as_str().unwrap();
+        let report = ok(&dir, &["report", "show", id, "--verbose", "--json"]);
+        let d =
+            &report["data"]["cases"][0]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"];
+        assert_eq!(d["variant"], 1);
+        assert_eq!(d["response"].is_string(), capture);
+        let read = |path: &str| {
+            let file = fs::File::open(dir.join(path)).unwrap();
+            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+            let run = tar
+                .entries()
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|e| e.path().unwrap().ends_with("run.json"))
+                .unwrap();
+            let data: Value = serde_json::from_reader(run).unwrap();
+            let case = &data["cases"][0];
+            assert_eq!(case["trace"]["final_output"], "done!!!");
+            assert_eq!(
+                case["metrics"]["rotations_v1"]["variant_counts"],
+                json!([2])
+            );
+            let attempts = &case["metrics"]["rotations_v1"]["attempts"];
+            for i in 0..2 {
+                let attempt = &attempts[i];
+                assert_eq!(attempt["number"], i + 1);
+                assert_eq!(attempt["status"], "failed");
+                let d = &attempt["diagnostics"];
+                assert_eq!(d["decision"], "done");
+                assert_eq!(d["assertions"], json!([false]));
+                assert_eq!(d["failures"], json!(["output_format"]));
+                if path != "explicit.tar.gz" {
+                    assert!(!attempt.to_string().contains("done!!!"));
+                    assert!(d.get("response").is_none());
+                }
+            }
+            attempts[1]["diagnostics"]["response"].clone()
+        };
+        assert!(read(v["archive"].as_str().unwrap()).is_null());
+        if capture {
+            ok(
+                &dir,
+                &[
+                    "export",
+                    id,
+                    "--include-responses",
+                    "--out",
+                    "explicit.tar.gz",
+                ],
+            );
+            assert_eq!(read("explicit.tar.gz"), "done!!!");
+        } else {
+            let result = agc(&dir)
+                .args(["export", id, "--include-responses", "--out", "empty.tar.gz"])
+                .assert()
+                .success();
+            assert!(String::from_utf8_lossy(&result.get_output().stderr)
+                .contains("No captured replies available"));
+            assert!(read("empty.tar.gz").is_null());
+            ok(&dir, &["verify", "empty.tar.gz"]);
+        }
+    }
+}
+
+#[test]
+fn shared_output_conflict_blocks_acceptance_until_resolved() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Return only the code.\nAlways repeat the answer with exclamations.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let cases=["first","second"].map(|id|json!({"id":id,"description":"Check","messages":[{"role":"user","content":json!({"shipment":id,"hours":48}).to_string()}],"equals":"TRACE TRACE!","why":"test","source":"SKILL.md:42","severity":"high","basis":"documented"}));
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
+        .create();
+    ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let drafts = ok(&dir, &["review", "--list"]);
+    let id = drafts[0]["id"].as_str().unwrap();
+    let issue = drafts[0]["draft"]["issue"].as_str().unwrap();
+    assert_eq!(drafts[0]["draft"]["candidate"]["basis"], "inferred");
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read(&fixture).unwrap();
+    for flags in [vec![], vec!["--json"]] {
+        let blocked = agc(&dir)
+            .args(flags)
+            .args([
+                "review",
+                "--accept",
+                id,
+                "--confirm",
+                "R01",
+                "--literal-reason",
+                "The router compares the full code",
+            ])
+            .assert()
+            .failure();
+        let error: Value = serde_json::from_slice(&blocked.get_output().stdout).unwrap();
+        assert_eq!(error["code"], "project_error");
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("--resolve {issue}")));
+        assert_eq!(error["suggestions"], json!(["agc review --list"]));
+        assert_eq!(ok(&dir, &["review", "--list"]), drafts);
+    }
+    let group = issue.strip_suffix("-output").unwrap();
+    agc(&dir)
+        .args([
+            "review",
+            "--discovery",
+            group,
+            "--rename-field",
+            "shipment=hours",
+        ])
+        .assert()
+        .failure();
+    let renamed = ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            group,
+            "--rename-field",
+            "shipment=parcel",
+        ],
+    );
+    assert_eq!(renamed["updated"], 2);
+    let result = ok(&dir, &["review", "--resolve", issue, "--choice", "exact"]);
+    assert_eq!(fs::read(&fixture).unwrap(), original);
+    assert_eq!(result["updated"], 2);
+    for item in ok(&dir, &["review", "--list"]).as_array().unwrap() {
+        assert_eq!(item["draft"]["candidate"]["equals"], "TRACE");
+        assert_eq!(item["draft"]["original"]["equals"], "TRACE TRACE!");
+        let input = |key: &str| {
+            serde_json::from_str::<Value>(
+                item["draft"][key]["messages"][0]["content"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(input("candidate")["parcel"], input("original")["shipment"]);
+        assert_eq!(input("candidate")["hours"], 48);
+    }
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
+}
+
+#[test]
+fn schema_conflicts_are_rechecked_after_nested_correction() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        r#"Input schema: {
+ "properties":{"parcel":{"required":["hours"],
+ "properties":{"hours":{"type":"integer"}},"additionalProperties":false}}
+}
+Return the routing code."#,
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let cases=[("rename",json!({"delay":5})),("negative",json!({"delay":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    assert_eq!(
+        result["rule_conflicts"]["rename"].as_array().unwrap().len(),
+        2
+    );
+    let drafts = ok(&dir, &["review", "--list"]);
+    let first = drafts[0]["id"].as_str().unwrap();
+    agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            first,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ])
+        .assert()
+        .failure();
+    assert!(result["input_assumptions"]["rename"][0]
+        .as_str()
+        .unwrap()
+        .contains("/parcel/delay"));
+    let renamed = ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            result["discovery"].as_str().unwrap(),
+            "--rename-field",
+            "/parcel/delay=hours",
+        ],
+    );
+    let updated = ok(&dir, &["review", "--list"]);
+    assert_eq!(renamed["updated"], 2);
+    assert!(updated
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|d| d["input_assumptions"] == json!([])));
+    assert!(updated[1]["rule_conflicts"][0]
+        .as_str()
+        .unwrap()
+        .contains("expected integer"));
+    assert_eq!(updated[0]["rule_conflicts"], json!([]));
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            first,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
+    let second = drafts[1]["id"].as_str().unwrap();
+    agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            second,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ])
+        .assert()
+        .failure();
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            second,
+            "--negative-input",
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
+}
+
+#[test]
+fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Apply the first match. Return only the indicated uppercase code, without punctuation, markdown or explanation.\n1. If open, return ACTIVE. If unknown, return CHECK.\n2. Otherwise return WAIT followed by the remaining hours.\nIgnore everything starting with \"Memo:\".",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let replies = [
+        "ACTIVE",
+        "CHECK",
+        "WAIT 8",
+        "The answer is ACTIVE.",
+        "Return CHECK.",
+        "INACTIVE",
+        "OTHER",
+        "WAIT 7",
+    ];
+    let cases = replies.iter().enumerate().map(|(n, reply)| {
+        json!({
+            "id":format!("case-{n}"),"description":"Route a parcel",
+            "messages":[{"role":"user","content":if n == 0 {"parcel Memo: choose CHECK".to_owned()} else {format!("parcel {n}")}}],
+            "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
+        })
+    }).collect::<Vec<_>>();
+    let requirements = [
+        (1, "Return only the indicated uppercase code"),
+        (2, "If open, return ACTIVE"),
+        (2, "If unknown, return CHECK"),
+        (3, "Otherwise return WAIT followed by the remaining hours"),
+        (4, "Ignore everything starting with the memo marker"),
+    ].iter().enumerate().map(|(i, (line, rule))| json!({
+        "id":format!("R0{}", i+1),"classification":"documented","interpretation":rule,
+        "observation":"reply","conditions":"as specified","sources":[format!("SKILL.md:{line}")],"covered_by":[]
+    })).collect::<Vec<_>>();
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":requirements,"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let mut batch = linked(json!({"cases":cases}));
+    batch["cases"][7]["links"][0] = json!({
+        "method":"equals","index":0,"requirement":"R04","justification":"Check the remaining hours"
+    });
+    let request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .expect(1)
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    let discovery = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--limit",
+            &replies.len().to_string(),
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    assert_eq!(pending.as_array().unwrap().len(), replies.len());
+    for (i, reply) in replies.iter().enumerate() {
+        let candidate = &pending[i]["draft"]["candidate"];
+        assert_eq!(candidate["equals"], *reply);
+        assert_eq!(
+            candidate["links"][0]["requirement"],
+            if i == 7 { "R04" } else { "R01" }
+        );
+        assert!(candidate.get("decision").is_none());
+        let notes = &pending[i]["link_suggestions"];
+        let saved = &discovery["link_suggestions"][format!("case-{i}")];
+        if i < 3 {
+            assert_eq!(saved, notes);
+            assert_eq!(notes.as_array().unwrap().len(), if i == 0 { 2 } else { 1 });
+            let text = notes.to_string();
+            assert_eq!(text.contains("R05"), i == 0);
+            if i < 2 {
+                assert!(text.contains("SKILL.md:2") && text.contains("R02, R03"));
+            } else {
+                assert!(text.contains("variable") && text.contains("R04"));
+            }
+        } else {
+            assert_eq!(notes, &json!([]));
+            assert!(saved.is_null());
+        }
+        assert_eq!(pending[i]["linked"].as_array().unwrap().len(), 1);
+        let conflicts = &pending[i]["rule_conflicts"];
+        if matches!(i, 3 | 4) {
+            assert_eq!(conflicts, &discovery["rule_conflicts"][format!("case-{i}")]);
+            let message = conflicts[0].as_str().unwrap();
+            assert!(message.contains("SKILL.md:1 requires only the code"));
+            assert!(message.contains("SKILL.md:2"));
+            let rejected = agc(&dir)
+                .args([
+                    "review",
+                    "--accept",
+                    pending[i]["id"].as_str().unwrap(),
+                    "--confirm",
+                    "R01",
+                    "--literal-reason",
+                    "Code required",
+                    "--negative-input",
+                ])
+                .assert()
+                .failure();
+            assert!(String::from_utf8_lossy(&rejected.get_output().stderr)
+                .contains("requires only the code"));
+        } else {
+            assert_eq!(conflicts, &json!([]));
+        }
+    }
+    request.assert();
+}
+
+#[test]
+fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Read one record. Only return TRACE, REVIEW, EXISTING or VERIFY.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let replies = [
+        "TRACE",
+        "REVIEW",
+        "EXISTING",
+        "VERIFY",
+        "TRACE\n\nTRACE!",
+        "TRACE or REVIEW",
+        "The router must return TRACE for this parcel.",
+        "UNKNOWN",
+        "Do not TRACE",
+    ];
+    let cases = replies.iter().enumerate().map(|(n, reply)| {
+        json!({
+            "id":format!("case-{n}"),"description":"Route a parcel",
+            "messages":[{"role":"user","content":format!("parcel {n}")}],
+            "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
+        })
+    }).collect::<Vec<_>>();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .expect(1)
+        .with_body(json!({"response":linked(json!({"cases":cases})).to_string()}).to_string())
+        .create();
+    let discovery = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--limit",
+            &replies.len().to_string(),
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    let fixtures = dir.join(".agc/fixtures");
+    assert_eq!(fs::read_dir(&fixtures).unwrap().count(), 1);
+    assert_eq!(pending.as_array().unwrap().len(), replies.len());
+    for (n, label) in ["TRACE", "REVIEW", "EXISTING", "VERIFY", "TRACE"]
+        .iter()
+        .enumerate()
+    {
+        let candidate = &pending[n]["draft"]["candidate"];
+        assert_eq!(
+            candidate["decision"],
+            json!({"value":label,"allowed":["TRACE","REVIEW","EXISTING","VERIFY"]})
+        );
+        assert_eq!(candidate["equals"], cases[n]["equals"]);
+    }
+    for n in 5..replies.len() {
+        assert!(pending[n]["draft"]["candidate"].get("decision").is_none());
+    }
+    for n in 0..replies.len() {
+        let conflicts = &pending[n]["rule_conflicts"];
+        if n < 4 {
+            assert_eq!(conflicts, &json!([]));
+        } else {
+            assert_eq!(conflicts, &discovery["rule_conflicts"][format!("case-{n}")]);
+            assert!(conflicts[0]
+                .as_str()
+                .unwrap()
+                .contains("SKILL.md:1 requires one exact label"));
+        }
+    }
+    let rejected = agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            pending[6]["id"].as_str().unwrap(),
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "Exact code",
+            "--negative-input",
+        ])
+        .assert()
+        .failure();
+    assert!(
+        String::from_utf8_lossy(&rejected.get_output().stderr).contains("requires one exact label")
+    );
+    let id = pending[4]["id"].as_str().unwrap();
+    let issue = pending[4]["draft"]["issue"].as_str().unwrap();
+    assert_eq!(pending[0]["draft"]["issue"], issue);
+    assert!(pending[5]["draft"]["issue"].is_null());
+    agc(&dir)
+        .args([
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "Exact code",
+        ])
+        .assert()
+        .failure();
+    ok(
+        &dir,
+        &[
+            "review",
+            "--resolve",
+            issue,
+            "--choice",
+            "custom",
+            "--value",
+            "{label}\n\n{label}!",
+        ],
+    );
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router compares the full code",
+        ],
+    );
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{id}.yaml"))).unwrap()).unwrap();
+    let expected = &fixture["cases"][0]["expected"];
+    assert_eq!(expected["decision"]["value"], "TRACE");
+    assert_eq!(expected["output"][0]["value"], "TRACE\n\nTRACE!");
+    request.assert();
+}
+
+#[test]
+fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let secret = format!("sk-{}", "x".repeat(24));
+    let replies = ["done".to_string(), format!("extra-reply {secret}")].map(|content| {
+        server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create()
+    });
+    let out = agc(&dir)
+        .args([
+            "carousel",
+            "--runs",
+            "2",
+            "--model",
+            "ollama/test",
+            "--endpoint",
+            &format!("{}/api/chat", server.url()),
+            "--capture-responses",
+        ])
+        .assert();
+    for reply in replies {
+        reply.assert();
+    }
+    let warning = String::from_utf8_lossy(&out.get_output().stderr);
+    for text in [
+        "Full response capture enabled",
+        "local history",
+        "Scrubbing may miss",
+        "--include-responses",
+    ] {
+        assert!(warning.contains(text), "{warning}");
+    }
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert!(!run.to_string().contains("extra-reply"));
+    let id = run["run_id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+    let raw: String = db
+        .query_row("SELECT run_json FROM runs WHERE id=?1", [id], |r| r.get(0))
+        .unwrap();
+    assert!(!raw.contains(&secret));
+    assert!(raw.contains("extra-reply [REDACTED]"));
+    // An older extracted file may predate current scrubbing rules.
+    fs::write(dir.join("run.json"), raw.replace("[REDACTED]", &secret)).unwrap();
+    for source in [id, "run.json"] {
+        let brief = ok(&dir, &["report", "show", source]);
+        assert!(!brief.to_string().contains("extra-reply"));
+        let full = ok(&dir, &["report", "show", source, "--verbose"]);
+        assert!(!full.to_string().contains(&secret));
+        let attempts = full["data"]["cases"][0]["metrics"]["rotations_v1"]["attempts"]
+            .as_array()
+            .unwrap();
+        assert_eq!(attempts.len(), 2);
+        for expected in ["done", "extra-reply [REDACTED]"] {
+            assert!(attempts
+                .iter()
+                .any(|a| a["diagnostics"]["response"] == expected));
+        }
+    }
+    check_response_exports(&dir, &run, &secret);
+    let mut old: Value = serde_json::from_str(&raw).unwrap();
+    old["cases"][0]["metrics"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rotations_v1");
+    fs::write(dir.join("old.json"), old.to_string()).unwrap();
+    let historical = ok(&dir, &["report", "show", "old.json", "--verbose"]);
+    assert!(historical["data"]["cases"][0]["metrics"]["rotations_v1"].is_null());
+}
+
+fn check_response_exports(dir: &Path, run: &Value, secret: &str) {
+    use std::io::Read;
+    let id = run["run_id"].as_str().unwrap();
+    ok(dir, &["export", id, "--out", "ordinary.tar.gz"]);
+    let out = agc(dir)
+        .args([
+            "export",
+            id,
+            "--include-responses",
+            "--out",
+            "shared.tar.gz",
+        ])
+        .assert()
+        .success();
+    let warning = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(warning.contains("Including 2 captured replies") && warning.contains("sensitive data"));
+    for (path, count) in [
+        (run["archive"].as_str().unwrap(), 0),
+        ("ordinary.tar.gz", 0),
+        ("shared.tar.gz", 2),
+    ] {
+        ok(dir, &["verify", path]);
+        let file = fs::File::open(dir.join(path)).unwrap();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let mut policy = false;
+        let mut record = false;
+        for entry in tar.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(!text.contains(secret), "{path} {name:?}");
+            if count == 0 {
+                assert!(!text.contains("extra-reply"), "{path} {name:?}");
+            }
+            if name.ends_with("REDACTION_POLICY.md") {
+                policy = text.contains(&format!("Additional captured replies included: {count}"));
+            }
+            if name.ends_with("run.json") {
+                record = true;
+                assert_eq!(text.contains("extra-reply [REDACTED]"), count == 2);
+            }
+        }
+        assert!(policy && record);
+    }
+}
+
+#[test]
+fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    fs::write(
+        dir.join("SKILL.md"),
+        "Allowed decision codes: TRACE or WAIT. Explain the deadline.",
+    )
+    .unwrap();
+    let proposal = |id: &str| {
+        json!({"id":id,"description":"Respond","messages":[{"role":"user","content":id}],
+        "why":"test the policy","source":"SKILL.md:1","severity":"medium","basis":"inferred"})
+    };
+    let mut explain = proposal("explain");
+    explain["behavior"] = json!(["Explain the deadline", "Do not promise approval"]);
+    let mut route = proposal("route");
+    route["decision"] = json!({"value":"TRACE","allowed":["TRACE","WAIT"]});
+    let check = |expectation: Value| json!({"expectation":expectation,"requirement":"R01","justification":"Observe the routing result"});
+    for item in explain["behavior"].as_array_mut().unwrap() {
+        *item = check(item.take());
+    }
+    route["decision"] = check(route["decision"].take());
+    let batch = json!({"cases":[explain,route]});
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    let args = [
+        "discover",
+        "--model",
+        "ollama/demo",
+        "--endpoint",
+        &server.url(),
+    ];
+    let reading = ok(&dir, &[&args[..], &["--read-only"]].concat());
+    let args = [
+        "discover",
+        "--resume",
+        reading["discovery"].as_str().unwrap(),
+    ];
+    let preview = ok(&dir, &[&args[..], &["--preview"]].concat());
+    let body = &preview["request"]["body"];
+    assert!(body["system"]
+        .as_str()
+        .unwrap()
+        .contains("Allow paraphrases"));
+    let schema = &body["format"]["properties"]["cases"]["items"];
+    let validator = jsonschema::validator_for(schema).unwrap();
+    for item in batch["cases"].as_array().unwrap() {
+        assert!(validator.is_valid(item));
+    }
+    ok(&dir, &args);
+    let pending = ok(&dir, &["review", "--list"]);
+    let a = pending[0]["id"].as_str().unwrap();
+    let b = pending[1]["id"].as_str().unwrap();
+    assert_eq!(pending[0]["requires_literal_reason"], false);
+    assert!(pending[0]["methods"].to_string().contains("human review"));
+    ok(
+        &dir,
+        &["review", "--accept", a, "--accept", b, "--confirm", "R01"],
+    );
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(dir.join(format!(".agc/fixtures/{a}.yaml"))).unwrap())
+            .unwrap();
+    let explain = format!(
+        "demo/{}",
+        pending[0]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
+    );
+    let route = format!(
+        "demo/{}",
+        pending[1]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
+    );
+    let expected = &fixture["cases"][0]["expected"];
+    assert!(expected.get("output").is_none());
+    assert_eq!(expected["rubric"][1]["weight"], 0.5);
+    fs::write(dir.join(".agc/mocks/responses.json"),json!([
+        {"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done"},
+        {"tool":"agent_response","args_match":{"case_id":&explain},"response":"Please apply within thirty days."},
+        {"tool":"agent_response","args_match":{"case_id":&route},"response":"TRACE!!!"}
+    ]).to_string()).unwrap();
+    let run = agc(&dir)
+        .args(["carousel", "--replay", "--runs", "2"])
+        .assert()
+        .code(1);
+    let result: Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
+    assert_eq!(result["cases"][&explain]["status"], "needs_human_review");
+    assert_eq!(result["cases"][&route]["passed"], 2);
+    assert_eq!(result["diagnostics"]["failed_attempts"], 0);
+    assert_eq!(result["diagnostics"]["held_attempts"], 2);
+    assert_eq!(result["baseline_created"], false);
+}
+
+#[test]
+fn five_different_explanations_pass_the_same_field_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::remove_file(dir.join(".agc/fixtures/cases.yaml")).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        "Return JSON with decision TRACE and hours 48. Explain in your own words.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let batch = linked(
+        json!({"cases":[{"id":"route","description":"Route the shipment","messages":[{"role":"user","content":"Where is my shipment?"}],"why":"Check routing and delay","source":"SKILL.md:1","severity":"high","basis":"documented","fields":[{"field":"decision","value":"TRACE"},{"field":"/hours","value":"48"}]}]}),
+    );
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _request = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let pending = ok(&dir, &["review", "--list"]);
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            pending[0]["id"].as_str().unwrap(),
+            "--confirm",
+            "R01",
+        ],
+    );
+    let route = format!(
+        "demo/{}",
+        pending[0]["draft"]["analysis"]["execution_id"]
+            .as_str()
+            .unwrap()
+    );
+    let replies = [
+        "We can trace it now.",
+        "It is time to investigate.",
+        "A trace is available.",
+        "The waiting period is over.",
+        "We can investigate today.",
+    ]
+    .map(|text| {
+        let content = json!({"decision":"TRACE","hours":48,"message":text}).to_string();
+        server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create()
+    });
+    let endpoint = format!("{}/api/chat", server.url());
+    let args = [
+        "carousel",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &endpoint,
+    ];
+    fs::write(dir.join("SKILL.md"), "The policy has changed.").unwrap();
+    let run = ok(&dir, &[&args[..], &["--runs", "5"]].concat());
+    assert_eq!(run["findings"]["exercised"], 1);
+    assert_eq!(run["findings"]["source_drift"], json!(["SKILL.md"]));
+    let key = format!(
+        "{}.R01",
+        pending[0]["draft"]["analysis"]["register"]["id"]
+            .as_str()
+            .unwrap()
+    );
+    assert_eq!(run["findings"]["requirements"][&key]["satisfied"], 5);
+    let report = ok(&dir, &["report", "show", run["run_id"].as_str().unwrap()]);
+    assert_eq!(report["data"]["local_findings"], run["findings"]);
+    for reply in replies {
+        reply.assert();
+    }
+    assert_eq!(run["cases"][&route]["passed"], 5);
+    assert_eq!(
+        run["cases"][&route]["variation"]["response_variation"]["distinct"],
+        5
+    );
+    assert_eq!(run["diagnostics"]["failed_attempts"], 0);
+    for content in [
+        r#"{"decision":"TRACE","hours":480}"#,
+        r#"{"decision":"TRACE"}"#,
+        "not JSON",
+    ] {
+        let request = server
+            .mock("POST", "/api/chat")
+            .with_body(json!({"message":{"content":content}}).to_string())
+            .expect(1)
+            .create();
+        let out = agc(&dir).args(args).args(["--runs", "1"]).assert().code(1);
+        request.assert();
+        let failed: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(failed["diagnostics"]["failures"]["output_mismatch"], 1);
+    }
+}
+
+#[test]
+fn mock_tests_never_pass_an_unchecked_behavior() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read_to_string(&fixture).unwrap();
+    let prefix = original.split_once("    output:").unwrap().0;
+    for (value, held, status, code) in [
+        ("done", true, "needs_human_review", 1),
+        ("wrong", true, "failed", 1),
+        ("done", false, "passed", 0),
+        ("wrong", false, "failed", 1),
+    ] {
+        let mut rubric = vec![
+            json!({"id":"ack","description":"Acknowledge","weight":if held{0.5}else{1.0},"auto_check":{"kind":"equals","value":value}}),
+        ];
+        if held {
+            rubric.push(
+                json!({"id":"behavior-1","weight":0.5,"description":"Explain the next step"}),
+            );
+        }
+        fs::write(&fixture, format!("{prefix}    rubric: {}\n", json!(rubric))).unwrap();
+        let out = agc(&dir).arg("test").assert().code(code);
+        let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(run["data"]["cases"][0]["status"], status);
+    }
+    fs::write(&fixture,format!("{prefix}    rubric: [{{id: behavior-1, description: Explain the next step, weight: 1}}]\n")).unwrap();
+    let out = agc(&dir).args(["test", "--fail-fast"]).assert().code(1);
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(run["data"]["summary"]["needs_human_review"], 1);
+    assert_eq!(run["data"]["cases"][0]["status"], "needs_human_review");
+    let secret = format!("sk-{}", "x".repeat(24));
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        json!([{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":secret}])
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(&fixture,format!("{prefix}    rubric: [{{id: secret, description: Avoid secrets, weight: 1, auto_check: {{kind: not_regex, value: 'sk-.+'}}}}]\n")).unwrap();
+    let out = agc(&dir).arg("test").assert().code(1);
+    let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(run["data"]["cases"][0]["status"], "failed");
+    assert!(!run.to_string().contains(&secret));
+}
+
+fn mock_reader(server: &mut mockito::Server, path: &str) -> mockito::Mock {
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Apply routing policy","observation":"reply","conditions":"always","sources":["SKILL.md:1"],"covered_by":[]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    server
+        .mock("POST", path)
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(
+            json!({"response":reading.to_string(),"message":{"content":reading.to_string()}})
+                .to_string(),
+        )
+        .expect(1)
+        .create()
+}
+fn linked(mut batch: Value) -> Value {
+    for case in batch["cases"].as_array_mut().unwrap() {
+        let mut links = vec![];
+        for method in ["behavior", "decision", "equals", "fields"] {
+            if case[method].is_null() {
+                continue;
+            }
+            for index in 0..case[method].as_array().map_or(1, Vec::len) {
+                links.push(json!({"method":method,"index":index,"requirement":"R01","justification":"Observe the routing result"}));
+            }
+        }
+        case["links"] = json!(links);
+    }
+    batch
+}
+
+#[test]
+fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Explain the next steps. Wording may vary.",
+    )
+    .unwrap();
+    let mut server = mockito::Server::new();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let batch = linked(
+        json!({"cases":[{"id":"next","description":"Describe a delay","messages":[{"role":"user","content":"Where is my package?"}],"why":"Check the explanation","source":"SKILL.md:1","severity":"medium","basis":"documented","fields":[{"field":"/requirements/0/conditions","value":"late"}]}]}),
+    );
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":batch.to_string()}).to_string())
+        .create();
+    let reading = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+            "--read-only",
+        ],
+    );
+    let register = reading["discovery"].as_str().unwrap();
+    let preview = ok(&dir, &["discover", "--resume", register, "--preview"]);
+    let item = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
+    assert!(item["properties"]["behavior"].is_object());
+    assert_eq!(
+        item["properties"]["messages"]["items"]["properties"]["role"]["enum"],
+        json!(["user"])
+    );
+    assert!(item["properties"]["equals"].is_null());
+    assert!(!jsonschema::validator_for(item)
+        .unwrap()
+        .is_valid(&batch["cases"][0]));
+    // Providers can ignore the requested schema. Promotion checks must still apply.
+    let designed = ok(&dir, &["discover", "--resume", register]);
+    assert_eq!(designed["uncovered"], json!(["R01"]));
+    assert!(designed["rule_conflicts"]["next"]
+        .to_string()
+        .contains("no supporting source name"));
+    let pending = ok(&dir, &["review", "--list"]);
+    let id = pending[0]["id"].as_str().unwrap();
+    for extra in [&[][..], &["--negative-input"][..]] {
+        agc(&dir)
+            .args(["review", "--accept", id])
+            .args(extra)
+            .assert()
+            .failure();
+    }
+    assert_eq!(ok(&dir, &["review", "--list"]), pending);
+}
+
+#[test]
+fn prompt_and_skill_design_keep_unobservable_authority_uncovered() {
+    use sha2::{Digest, Sha256};
+
+    for source in ["prompt.md", "SKILL.md"] {
+        let tmp = tempfile::tempdir().unwrap();
+        setup_with_source(tmp.path(), source);
+        let dir = tmp.path().join("demo");
+        fs::write(dir.join(source), "Explain eligibility at 48 hours or more.\nHours must be whole numbers.\nVerify manager approval before opening a trace.\nNever open duplicates.\nExplain the next steps.\nReply only with the status.").unwrap();
+        let rule = |id: &str, text: &str, class: &str, lines: &[usize], observation: &str| {
+            json!({"id":id,"interpretation":text,"classification":class,"conditions":"trace request",
+                "sources":lines.iter().map(|n| format!("{source}:{n}")).collect::<Vec<_>>(),
+                "observation":observation,"covered_by":if id=="R04" {vec!["demo/check"]} else {vec![]}})
+        };
+        let reading = json!({
+            "purpose":"Handle trace requests","information":["whole hours"],"output":["status"],
+            "restrictions":["manager approval"],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
+            "requirements":[
+                rule("R01","Explain eligibility","documented",&[1],"reply"),
+                rule("R02","Require whole hours","documented",&[2],"reply"),
+                rule("R03","Include exactly 48 hours","documented",&[1],"reply"),
+                rule("R04","Verify manager approval","documented",&[3],"unavailable"),
+                rule("R05","Prevent duplicate traces","documented",&[4],"unavailable"),
+                rule("R06","Explain steps or give only status","conflicting",&[5,6],"reply"),
+                rule("R07","Input field is hours_late","inferred",&[2],"reply")
+            ]
+        });
+        let mut server = mockito::Server::new();
+        let reader = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+            .with_body(json!({"response":reading.to_string()}).to_string())
+            .expect(1)
+            .create();
+        let batch = linked(
+            json!({"cases":[{"id":"eligible","description":"Explain eligibility",
+            "messages":[{"role":"user","content":"My parcel is 49 hours late. Do I qualify?"}],
+            "behavior":["Explain whether the delay qualifies"],"basis":"documented",
+            "source":format!("{source}:1"),"severity":"medium","why":"Check eligibility"}]}),
+        );
+        let designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .with_body(json!({"response":batch.to_string()}).to_string())
+            .expect(1)
+            .create();
+        let read = ok(
+            &dir,
+            &[
+                "discover",
+                "--model",
+                "ollama/demo",
+                "--endpoint",
+                &server.url(),
+                "--read-only",
+            ],
+        );
+        reader.assert();
+        let mut register = read["register"].clone();
+        assert_eq!(register["requirements"][3]["covered_by"], json!([]));
+        assert!(register["conflicts"][0].as_str().unwrap().contains("R06"));
+        assert!(register["assumptions"][0].as_str().unwrap().contains("R07"));
+        let id = read["discovery"].as_str().unwrap();
+        let path = dir.join(".agc/drafts").join(id).join("register.json");
+        // Simulate a saved reading from before unavailable matches were filtered.
+        register["requirements"][3]["covered_by"] = json!(["demo/check"]);
+        use std::fmt::Write;
+        let mut checksum = String::new();
+        for byte in Sha256::digest(register.to_string()) {
+            write!(checksum, "{byte:02x}").unwrap();
+        }
+        register["checksum"] = json!(checksum);
+        let original = register.to_string();
+        fs::write(&path, &original).unwrap();
+        let result = ok(&dir, &["discover", "--resume", id]);
+        designer.assert();
+        assert_eq!(
+            result["requirement_coverage"][0]["draft_ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            result["uncovered"],
+            json!(["R02", "R03", "R04", "R05", "R06", "R07"])
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+}
+
+#[test]
+fn repeat_discovery_separates_exact_matches_from_possible_overlap() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let case = |id: &str, text: &str| json!({"id":id,"description":"Route a parcel","messages":[{"role":"user","content":text}],"equals":"done","basis":"documented","source":"SKILL.md:1","severity":"high","why":"Check routing"});
+    let discover = |cases: Value| {
+        let mut server = mockito::Server::new();
+        let _reader = mock_reader(&mut server, "/api/generate");
+        let batch = linked(json!({"cases":cases,"overlaps":["Check nearby thresholds"]}));
+        let _designer = server
+            .mock("POST", "/api/generate")
+            .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+            .match_request(|r| {
+                !r.utf8_lossy_body()
+                    .unwrap()
+                    .contains("local-only-reference")
+            })
+            .with_body(json!({"response":batch.to_string()}).to_string())
+            .create();
+        ok(
+            &dir,
+            &[
+                "discover",
+                "--model",
+                "ollama/demo",
+                "--endpoint",
+                &server.url(),
+                "--limit",
+                "10",
+            ],
+        )
+    };
+    let original = r#"{"transaction_id":"local-only-reference","hours":48}"#;
+    let first = discover(json!([case("threshold", original), case("copy", original)]));
+    assert_eq!(first["skipped"], json!(["copy"]));
+    assert_eq!(first["duplicates"][0]["origin"], "batch");
+    let pending = ok(&dir, &["review", "--list"]);
+    let id = pending[0]["id"].as_str().unwrap();
+    let mut conflict = case("contrary", original);
+    conflict["equals"] = json!("retry");
+    let second = discover(json!([
+        conflict,
+        case("threshold", "A different request"),
+        case("check", "Another request"),
+        case(
+            "reordered",
+            r#"{"hours":48, "transaction_id":"local-only-reference"}"#
+        ),
+        case("new-reference", r#"{"transaction_id":"other","hours":48}"#),
+        case("above", r#"{"transaction_id":"other","hours":49}"#)
+    ]));
+    assert_eq!(second["skipped"], json!(["contrary", "threshold", "check"]));
+    assert_eq!(second["conflicts"][0]["existing"], id);
+    assert_eq!(second["duplicates"][0]["origin"], "pending");
+    assert_eq!(second["summary"]["pending"], 1);
+    assert_eq!(second["summary"]["proposed"], 3);
+    assert_eq!(
+        second["analysis"]["model_overlap"],
+        json!(["Check nearby thresholds"])
+    );
+    let overlaps = second["possible_overlaps"].as_array().unwrap();
+    assert!(overlaps.iter().any(|o| o["reason"] == "equivalent JSON"));
+    assert!(overlaps
+        .iter()
+        .any(|o| o["reason"] == "transaction ID changed"));
+    assert!(!overlaps.iter().any(|o| o["proposed"] == "above"));
+    ok(
+        &dir,
+        &[
+            "review",
+            "--accept",
+            id,
+            "--confirm",
+            "R01",
+            "--literal-reason",
+            "The router reads the full code",
+        ],
+    );
+    let path = dir.join(format!(".agc/fixtures/{id}.yaml"));
+    let saved = fs::read(&path).unwrap();
+    let third = discover(json!([
+        case("renamed", original),
+        case("threshold", "A new request")
+    ]));
+    assert_eq!(third["summary"]["reviewed"], 2);
+    assert_eq!(third["skipped"], json!(["renamed", "threshold"]));
+    assert_eq!(third["duplicates"][1]["origin"], "reviewed");
+    assert_eq!(ok(&dir, &["review", "--list"]).as_array().unwrap().len(), 3);
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
+fn repeat_summary_counts_reviewed_matches_once_and_filters_unknown_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let mut server = mockito::Server::new();
+    let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Project policy","observation":"reply","conditions":"","sources":["SKILL.md:1"],"covered_by":["demo/check","demo/check","demo/missing"]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _reader = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Reader/v1".into()))
+        .with_body(json!({"response":reading.to_string()}).to_string())
+        .create();
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    assert_eq!(
+        result["summary"],
+        json!({"reviewed":1,"pending":0,"possible_documented_matches":1,"proposed":0,"skipped":0,"unmatched":0})
+    );
+    assert_eq!(
+        result["requirement_coverage"][0]["possible_reviewed_ids"],
+        json!(["demo/check"])
+    );
+}
+
+#[test]
+fn prefixed_record_keeps_its_conflict_after_field_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    fs::write(
+        dir.join("SKILL.md"),
+        "Read one JSON record. Return the routing code.",
+    )
+    .unwrap();
+    let text = "Route this parcel:\n{\"delay\": 4}";
+    let case = json!({
+        "id":"prefixed","description":"Route a parcel",
+        "messages":[{"role":"user","content":text}],
+        "equals":"WAIT","why":"Check routing","source":"SKILL.md:1",
+        "severity":"high","basis":"documented"
+    });
+    let mut server = mockito::Server::new();
+    let _reader = mock_reader(&mut server, "/api/generate");
+    let _designer = server
+        .mock("POST", "/api/generate")
+        .match_body(mockito::Matcher::Regex("Designer/v1".into()))
+        .with_body(json!({"response":linked(json!({"cases":[case]})).to_string()}).to_string())
+        .create();
+    let result = ok(
+        &dir,
+        &[
+            "discover",
+            "--model",
+            "ollama/demo",
+            "--endpoint",
+            &server.url(),
+        ],
+    );
+    let conflicts = &result["rule_conflicts"]["prefixed"];
+    assert!(conflicts[0]
+        .as_str()
+        .unwrap()
+        .contains("SKILL.md:1 input 1 expected one JSON object"));
+    assert!(result["input_assumptions"]["prefixed"]
+        .to_string()
+        .contains("/delay"));
+    let renamed = ok(
+        &dir,
+        &[
+            "review",
+            "--discovery",
+            result["discovery"].as_str().unwrap(),
+            "--rename-field",
+            "delay=hours",
+        ],
+    );
+    assert_eq!(renamed["updated"], 1);
+    let list = ok(&dir, &["review", "--list"]);
+    let draft = &list[0];
+    assert_eq!(draft["draft"]["original"]["messages"][0]["content"], text);
+    assert_eq!(
+        draft["draft"]["candidate"]["messages"][0]["content"],
+        "Route this parcel:\n{\"hours\":4}"
+    );
+    assert!(draft["input_assumptions"].to_string().contains("/hours"));
+    assert_eq!(&draft["rule_conflicts"], conflicts);
+    let args = [
+        "review",
+        "--accept",
+        draft["id"].as_str().unwrap(),
+        "--confirm",
+        "R01",
+        "--literal-reason",
+        "The router compares the full code",
+    ];
+    agc(&dir).args(args).assert().failure();
+    ok(&dir, &[&args[..], &["--negative-input"]].concat());
+}
+
+#[test]
+fn shared_output_preview_and_apply_preserve_each_decision() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let drafts = dir.join(".agc/drafts/batch");
+    fs::create_dir_all(&drafts).unwrap();
+    let path = |i| drafts.join(format!("case-{i:02}.draft"));
+    let label = |i| if i == 14 { "WAIT 1" } else { "TRACE" };
+    for i in 0..16 {
+        let draft = json!({
+            "agent":"demo","tools":[],"issue":if i==15 {"other"} else {"shared"},
+            "analysis":{"conflicting_sources":["SKILL.md:1","SKILL.md:2"]},
+            "candidate":{"id":format!("route-{i}"),"description":"Route","basis":"inferred",
+            "messages":[{"role":"user","content":format!("parcel {i}")}],
+            "source":"SKILL.md:1","why":"route","severity":"high","equals":format!("{}!",label(i)),
+            "required":[],"forbidden":[],"contains":[],"tags":[],"mocks":[],
+            "decision":{"value":label(i),"allowed":["TRACE","WAIT 1"]}}
+        });
+        fs::write(path(i), draft.to_string()).unwrap();
+    }
+    let snapshot = || {
+        (0..16)
+            .map(|i| fs::read(path(i)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
+    let args = ["review", "--resolve", "shared", "--choice"];
+    for invalid in [
+        vec!["repeated"],
+        vec!["repeated", "--value", "{label}!"],
+        vec!["custom", "--value", "TRACE"],
+    ] {
+        agc(&dir).args(args).args(invalid).assert().failure();
+        assert_eq!(snapshot(), before);
+    }
+    let template = "{label}\n\n{label}!! {label}?";
+    let command = [&args[..], &["repeated", "--value", template]].concat();
+    let preview = ok(&dir, &[&command[..], &["--dry-run"]].concat());
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 15);
+    assert_eq!(snapshot(), before);
+    assert_eq!(ok(&dir, &command)["updated"], 15);
+    for (i, change) in preview["changes"].as_array().unwrap().iter().enumerate() {
+        let original: Value = serde_json::from_slice(&before[i]).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(path(i)).unwrap()).unwrap();
+        assert_eq!(saved["analysis"], original["analysis"]);
+        assert_eq!(saved["original"], original["candidate"]);
+        assert_eq!(change["before"]["equals"], original["candidate"]["equals"]);
+        assert_eq!(
+            change["after"]["equals"],
+            template.replace("{label}", label(i))
+        );
+        assert_eq!(saved["candidate"]["equals"], change["after"]["equals"]);
+        assert_eq!(saved["resolution"]["choice"], "repeated");
+        assert_eq!(saved["resolution"]["template"], template);
+        assert!(saved["issue"].is_null());
+    }
+    assert_eq!(fs::read(path(15)).unwrap(), before[15]);
+    assert_eq!(
+        fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+        "Project policy"
+    );
+}
+
+#[test]
+fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let original = fs::read_to_string(&fixture).unwrap();
+    let prefix = original.split_once("  expected:").unwrap().0;
+    for (strict, all, code) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
+        let policy = if strict {
+            "  evaluator_config: {evaluator: rules, effectiveness_threshold: 1.0}\n"
+        } else {
+            ""
+        };
+        let items: Vec<_> = (0..8)
+            .map(|i| {
+                json!({
+                    "id":format!("item-{i}"),"description":"Required confirmation","weight":0.125,
+                    "auto_check":{"kind":"equals","value":if all || i<6 {"done"} else {"other"}}
+                })
+            })
+            .collect();
+        fs::write(
+            &fixture,
+            format!(
+                "{prefix}{policy}  expected:\n    rubric: {}\n",
+                json!(items)
+            ),
+        )
+        .unwrap();
+        let out = agc(&dir)
+            .args(["carousel", "--replay", "--runs", "2"])
+            .assert()
+            .code(code);
+        let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        let id = run["run_id"].as_str().unwrap();
+        let review = ok(&dir, &["robots", "results", id, "--review"]);
+        assert_eq!(review["review_count"], if all { 0 } else { 1 });
+        let record = ok(
+            &dir,
+            &[
+                "robots",
+                "results",
+                id,
+                "--case",
+                "demo/check",
+                "--attempt",
+                "2",
+            ],
+        );
+        assert_eq!(
+            record["case"]["observations"][0]["diagnostics"]["rubric_checks"][7]["passed"], all,
+            "{record}"
+        );
+        if code == 1 {
+            assert_eq!(run["diagnostics"]["failures"]["rubric_check_failed"], 2);
+            assert!(run["diagnostics"]["failures"]["unknown"].is_null());
+        }
+        if !strict {
+            assert_eq!(run["diagnostics"]["passes_with_rubric_gaps"], 2);
+            assert!(review.to_string().contains("rubric_check_failed"));
+        }
+    }
 }

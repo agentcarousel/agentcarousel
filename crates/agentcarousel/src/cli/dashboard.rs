@@ -46,11 +46,16 @@ pub fn run_dashboard(args: DashboardArgs, globals: &GlobalOptions) -> i32 {
     let port = args.port;
     let dev = args.dev;
 
-    runtime.block_on(async move {
-        if let Err(e) = serve(port, args.db, dev).await {
-            eprintln!("error: {e}");
-        }
-    });
-
+    if let Err(e) = runtime.block_on(serve(port, args.db, dev)) {
+        return super::output::failure(
+            globals.json,
+            "dashboard",
+            ExitCode::RuntimeError,
+            e.to_string(),
+        );
+    }
+    if globals.json {
+        JsonOutput::ok("dashboard", serde_json::json!({"status":"stopped"})).print();
+    }
     ExitCode::Ok.as_i32()
 }
