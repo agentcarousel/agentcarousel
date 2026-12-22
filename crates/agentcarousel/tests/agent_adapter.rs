@@ -1688,6 +1688,27 @@ fn outcome_gate_tracks_scope_and_support() {
         assert!(!result.to_string().contains("invented"));
     }
 
+    // The first capture must agree with the retained trace. A later
+    // capture sharing that variant must also be the exact same reply.
+    let original = run["cases"][0]["trace"]["final_output"].as_str().unwrap();
+    let wrong = original.replace("L-631", "wrong-receipt");
+    for index in [0usize, 1] {
+        let mut changed = run.clone();
+        changed["cases"][0]["metrics"]["rotations_v1"]["attempts"][index]["diagnostics"]
+            ["response"] = json!(wrong);
+        fs::write(ws.root().join("receipt.json"), changed.to_string()).unwrap();
+        let result = gate("receipt.json", 3);
+        assert_eq!(result["outcome_gate"]["status"], "inconclusive");
+        assert!(!result.to_string().contains("wrong-receipt"));
+    }
+    let mut distinct = run.clone();
+    let rows = &mut distinct["cases"][0]["metrics"]["rotations_v1"];
+    rows["variant_counts"] = json!([1, 1]);
+    rows["attempts"][1]["diagnostics"]["variant"] = json!(2);
+    rows["attempts"][1]["diagnostics"]["response"] = json!(format!(" {original}"));
+    fs::write(ws.root().join("distinct.json"), distinct.to_string()).unwrap();
+    assert_eq!(gate("distinct.json", 0)["outcome_gate"]["status"], "met");
+
     let (single, _) = cases.split_once("  - id: library/timeout").unwrap();
     fs::write(ws.root().join(fixture), single).unwrap();
     let one = ws.eval("outcomes", &["--runs", "1"]);

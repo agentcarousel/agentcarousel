@@ -267,23 +267,33 @@ fn recorded_pass(case: &CaseResult) -> bool {
         return false;
     };
     let mut observed = vec![0usize; counts.len()];
+    let mut replies = vec![None; counts.len()];
     for row in &rows.attempts {
         let Some(d) = &row.diagnostics else {
             return false;
         };
-        if let Some(reply) = &d.response {
-            if !d.outcome.as_ref().is_some_and(|o| o.matches_report(reply)) {
-                return false;
-            }
-        }
-        let Some(n) = d
+        let Some(i) = d
             .variant
             .and_then(|id| id.checked_sub(1))
-            .and_then(|i| observed.get_mut(i))
+            .filter(|&i| i < counts.len())
         else {
             return false;
         };
-        *n += 1;
+        // On an all-pass case the trace belongs to attempt one. Only
+        // replies with the same variant ID must have identical text.
+        if row.number == Some(1) {
+            replies[i] = case.trace.final_output.as_deref();
+        }
+        if let Some(reply) = d.response.as_deref() {
+            if !d.outcome.as_ref().is_some_and(|o| o.matches_report(reply))
+                || replies[i]
+                    .replace(reply)
+                    .is_some_and(|prior| prior != reply)
+            {
+                return false;
+            }
+        }
+        observed[i] += 1;
     }
     observed == *counts
 }
