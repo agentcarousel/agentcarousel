@@ -22,6 +22,7 @@ pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfi
         .rubric
         .as_ref()
         .is_some_and(|items| !items.is_empty());
+    let outcome_case = case.expected.outcome().ok().flatten().map(|_| case.clone());
     let mut result = if rubric {
         let mut result = run_case_inner(case.clone(), mock_engine, config, false, None).await;
         if result.status == CaseStatus::Passed {
@@ -60,6 +61,15 @@ pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfi
         run_case_inner(case, mock_engine, config, true, None).await
     };
     Tracer::new(SecretScrubber).scrub_trace(&mut result.trace);
+    if let Some(case) = outcome_case {
+        let mut variants = crate::core::ResponseVariants::default();
+        variants.observe(result.trace.final_output.as_deref());
+        result.metrics.rotations_v1 = Some(crate::core::Rotations::record(
+            &case,
+            std::slice::from_ref(&result),
+            variants,
+        ));
+    }
     result
 }
 

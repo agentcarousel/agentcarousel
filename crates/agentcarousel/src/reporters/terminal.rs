@@ -355,6 +355,9 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     println!();
     println!("{}", safe(&run_subtitle(run)));
     print_rotation_summary(run);
+    if let Some(summary) = &run.summary.outcomes {
+        println!("{}", summary.display(run.summary.total));
+    }
     println!();
 
     let col_w = run
@@ -631,6 +634,9 @@ pub fn print_terminal(run: &Run, verbose: bool) {
 
 /// Quiet / condensed output: banner + pass-rate line + optional provider errors.
 pub fn print_terminal_summary(run: &Run) {
+    if let Some(summary) = &run.summary.outcomes {
+        println!("{}", summary.display(run.summary.total));
+    }
     let skill = safe(&header_skill_label(run));
     println!(
         "🎠 AgentCarousel v{} · {} · {}",

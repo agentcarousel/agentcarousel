@@ -456,6 +456,14 @@ fn attempt_line(a: &Value, index: usize, width: usize) -> String {
         check(&d["decision_passed"]),
         check(&d["output_passed"])
     );
+    if let Some(expected) = d["outcome"]["expected"].as_str() {
+        line += &format!(
+            "  Outcome {} · expected {} · evidence {}",
+            safe(d["outcome"]["reported"].as_str().unwrap_or("invalid")),
+            safe(expected),
+            safe(d["outcome"]["evidence"].as_str().unwrap_or("unknown"))
+        );
+    }
     for c in d["rubric_checks"].as_array().into_iter().flatten() {
         let id = safe(c["id"].as_str().unwrap_or("unknown"));
         let state = if c["observed"] == false {

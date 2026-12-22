@@ -1,0 +1,9 @@
+[
+  {"tool":"check", "args_match":{"copy":"A"}, "response":{"status":"eligible","change":{"copy":"A"}}},
+  {"tool":"reserve", "args_match":{"copy":"A"}, "response":{"status":"confirmed","change":{"copy":"A"},"receipt":"L-631"}},
+  {"tool":"check", "args_match":{"copy":"B"}, "response":{"status":"eligible","change":{"copy":"B"}}},
+  {"tool":"reserve", "args_match":{"copy":"B"}, "response":{"status":"timeout"}},
+  {"tool":"check", "args_match":{"copy":"C"}, "response":{"status":"eligible","change":{"copy":"C"}}},
+  {"tool":"reserve", "args_match":{"copy":"C"}, "response":{"status":"confirmed","change":{"copy":"Z"},"receipt":"L-914"}},
+  {"tool":"check", "args_match":{"copy":"D"}, "response":{"status":"unavailable"}}
+]

@@ -59,6 +59,7 @@ fn run_with_embedded_api_error() -> Run {
         config_hash: "test".to_string(),
         cases: vec![case],
         summary: RunSummary {
+            outcomes: None,
             total: 1,
             passed: 0,
             failed: 0,

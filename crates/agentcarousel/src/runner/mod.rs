@@ -118,6 +118,27 @@ pub struct EvalConfig {
     pub progress: bool,
 }
 
+// Take the denominator before filtering, fail-fast or provider errors can
+// remove attempts. Fixture loading has already checked the contracts.
+fn outcome_plans(
+    fixtures: &[FixtureFile],
+    runs: u32,
+) -> std::collections::HashMap<String, crate::core::OutcomePlan> {
+    fixtures
+        .iter()
+        .flat_map(|f| f.cases.iter().chain(&f.excluded_cases))
+        .filter_map(|case| {
+            Some((
+                case.id.0.clone(),
+                crate::core::OutcomePlan {
+                    expected: case.expected.outcome().ok()??,
+                    attempts: runs.max(1),
+                },
+            ))
+        })
+        .collect()
+}
+
 fn planned_case_ids(cases: &[crate::core::Case]) -> Vec<aggregation::PlannedCase> {
     cases
         .iter()
@@ -143,6 +164,7 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);
+    let outcomes = outcome_plans(&fixtures, 1);
     let excluded = orchestration::excluded_cases(&fixtures);
     let cases = orchestration::flatten_cases(fixtures);
     let planned = planned_case_ids(&cases);
@@ -154,6 +176,9 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
     };
     aggregation::mark_critical(&mut results, &planned);
     aggregation::append_not_tested(&mut results, &planned, excluded);
+    for result in &mut results {
+        result.metrics.outcome_plan = outcomes.get(&result.case_id.0).copied();
+    }
     tracer::scrub_case_results(&mut results);
 
     let summary = aggregation::build_summary(&results);
@@ -202,6 +227,7 @@ pub(crate) async fn run_eval_with_prompt(
         .unwrap_or_else(new_run_id);
     let mock_engine = MockEngine::load_dir(&config.runner.mock_dir).unwrap_or_default();
     let skill_or_agent = orchestration::skill_display_label(&fixtures);
+    let outcomes = outcome_plans(&fixtures, config.runs);
     let excluded = orchestration::excluded_cases(&fixtures);
     let cases = orchestration::flatten_cases(fixtures);
     let planned = planned_case_ids(&cases);
@@ -212,6 +238,9 @@ pub(crate) async fn run_eval_with_prompt(
             .await;
     aggregation::mark_critical(&mut results, &planned);
     aggregation::append_not_tested(&mut results, &planned, excluded);
+    for result in &mut results {
+        result.metrics.outcome_plan = outcomes.get(&result.case_id.0).copied();
+    }
     tracer::scrub_case_results(&mut results);
     let summary = aggregation::build_summary(&results);
     let git_sha = git_revision::resolve_git_sha();

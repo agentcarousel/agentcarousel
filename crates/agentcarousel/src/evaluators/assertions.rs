@@ -71,6 +71,9 @@ pub fn check_output(assertion: &OutputAssertion, trace: &ExecutionTrace) -> Resu
                 ))
             }
         }
+        AssertionKind::Outcome => {
+            Err("An outcome requires the case's reviewed tool sequence".into())
+        }
         AssertionKind::GoldenDiff => Err("golden diff evaluator required".to_string()),
     }
 }

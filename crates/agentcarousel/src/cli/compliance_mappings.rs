@@ -584,6 +584,7 @@ mod tests {
             config_hash: "none".to_string(),
             cases,
             summary: RunSummary {
+                outcomes: None,
                 total: 0,
                 passed: 0,
                 failed: 0,

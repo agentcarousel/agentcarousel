@@ -536,6 +536,7 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
     };
 
     RunSummary {
+        outcomes: crate::core::OutcomeSummary::from_cases(results),
         total,
         passed,
         failed,

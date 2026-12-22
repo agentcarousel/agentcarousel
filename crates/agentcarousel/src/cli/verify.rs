@@ -370,6 +370,58 @@ fn verify<T>(
     Ok((report, result))
 }
 
+/// Compare the optional counts and percentage with the individual
+/// attempt records. This does not rerun the agent or authenticate the mocks.
+fn verify_outcome_counts(
+    evidence: &Value,
+    run: Value,
+    metrics: Option<&Value>,
+) -> Result<(), VerifyError> {
+    use super::metrics::{compute_supported_outcomes, SUPPORTED_OUTCOME_RATE};
+    let mut rates = metrics
+        .and_then(|m| m["metrics"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|m| m["id"] == SUPPORTED_OUTCOME_RATE);
+    let rate = rates.next();
+    let extension = evidence.get(assurance::OUTCOME_EXTENSION);
+    let summary = run.pointer("/summary/outcomes");
+    if extension.is_none()
+        && rate.is_none()
+        && summary.is_none()
+        && !run["cases"].as_array().is_some_and(|cases| {
+            cases
+                .iter()
+                .any(|c| c.pointer("/metrics/outcome_plan").is_some())
+        })
+    {
+        return Ok(());
+    }
+    let invalid = || {
+        VerifyError::Nonconformant(vec![
+            "Recorded outcome counts must agree with planned attempts and diagnostics in run.json"
+                .into(),
+        ])
+    };
+    let parsed: crate::core::Run = serde_json::from_value(run).map_err(|_| invalid())?;
+    let measured = compute_supported_outcomes(&parsed).ok_or_else(invalid)?;
+    let rate = rate.ok_or_else(invalid)?;
+    // Parse our own serialized score with the same JSON reader to account
+    // for floating-point decimal round trips.
+    let score: Value =
+        serde_json::from_str(&json!(measured.score_0_to_100).to_string()).map_err(|_| invalid())?;
+    if rates.next().is_some()
+        || json!(parsed.summary.outcomes) != measured.detail["outcomes"]
+        || extension != Some(&measured.detail["outcomes"])
+        || rate["detail"] != measured.detail
+        || rate["sample_size"] != json!(measured.sample_size)
+        || rate["score_0_to_100"] != score
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Spec §5 steps 6-9 on a bundle whose integrity already checked out. Returns
 /// `conformant`, or `not_present` for bundles exported before assurance evidence existed.
 /// Conformance of the bundle's assurance documents, with the spec version they declare.
@@ -397,6 +449,17 @@ fn check_conformance(
     };
     let evidence = read(assurance::EVIDENCE_FILE)?;
     let statement = read(assurance::STATEMENT_FILE)?;
+    if listed.contains("run.json") {
+        let metrics = listed
+            .contains("metrics.json")
+            .then(|| read("metrics.json"))
+            .transpose()?;
+        verify_outcome_counts(&evidence, read("run.json")?, metrics.as_ref())?;
+    } else if evidence.get(assurance::OUTCOME_EXTENSION).is_some() {
+        return Err(VerifyError::Nonconformant(vec![
+            "Outcome counts require run.json".into(),
+        ]));
+    }
     let mut digests = std::collections::BTreeMap::new();
     for path in listed {
         let digest =
@@ -575,6 +638,45 @@ pub(super) fn check_archive(path: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outcome_counts_are_recomputed_from_the_plan() {
+        let mut run = json!({
+            "id":"r", "schema_version":1, "started_at":"2025-01-01T00:00:00Z",
+            "command":"eval", "agentcarousel_version":"test","config_hash":"hash",
+            "cases":[{"case_id":"case","status":"skipped","trace":{"steps":[]},
+                "metrics":{"total_latency_ms":0,"outcome_plan":{"expected":"refused","attempts":2}}}],
+            "summary":{"total":1,"passed":0,"failed":0,"skipped":1,"pass_rate":0.0,"mean_latency_ms":0.0,"overall_status":"fail"}
+        });
+        let tally = json!({"cases":1,"planned":2,"passed":0,"failed":0,"unverified":0,"skipped":2,"unsupported_completions":0});
+        let mut evidence = json!({});
+        let key = assurance::OUTCOME_EXTENSION;
+        evidence[key] = json!({"total":tally,"by_expected":{"refused":tally}});
+        run["summary"]["outcomes"] = evidence[key].clone();
+        let metrics = json!({"metrics":[{
+            "id":"supported_outcome_rate", "score_0_to_100":0.0, "sample_size":2,
+            "detail":{"run":"r","suite_cases":1,"outcomes":evidence[key]}
+        }]});
+        verify_outcome_counts(&evidence, run.clone(), Some(&metrics)).unwrap();
+        assert!(verify_outcome_counts(&json!({}), run.clone(), Some(&metrics)).is_err());
+        assert!(verify_outcome_counts(&evidence, run.clone(), None).is_err());
+        let mut inflated = metrics.clone();
+        inflated["metrics"][0]["score_0_to_100"] = json!(100.0);
+        assert!(verify_outcome_counts(&evidence, run.clone(), Some(&inflated)).is_err());
+        // Even changing both summaries together leaves a contradiction.
+        for tally in ["total", "by_expected"] {
+            let counts = if tally == "total" {
+                &mut evidence[key][tally]
+            } else {
+                &mut evidence[key][tally]["refused"]
+            };
+            counts["passed"] = json!(2);
+            counts["skipped"] = json!(0);
+        }
+        run["summary"]["outcomes"] = evidence[key].clone();
+        inflated["metrics"][0]["detail"]["outcomes"] = evidence[key].clone();
+        assert!(verify_outcome_counts(&evidence, run, Some(&inflated)).is_err());
+    }
 
     #[test]
     fn plain_relative_paths() {

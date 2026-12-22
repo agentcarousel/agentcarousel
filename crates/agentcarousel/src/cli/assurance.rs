@@ -283,6 +283,9 @@ pub(crate) fn build_evidence(run: &Run, disclosure: Disclosure) -> Result<Value,
         "summary": summary,
         "limitations": limitations,
     });
+    if let Some(summary) = &run.summary.outcomes {
+        evidence[OUTCOME_EXTENSION] = json!(summary);
+    }
     // Severity is not part of spec 0.1 cases; carry the tally as a top-level
     // extension, only when the suite assigns severities.
     if let Some(tally) = super::severity::failed_tally(&run.cases) {
@@ -300,6 +303,8 @@ pub(crate) fn build_evidence(run: &Run, disclosure: Disclosure) -> Result<Value,
     }
     Ok(evidence)
 }
+
+pub(crate) const OUTCOME_EXTENSION: &str = "x-agentcarousel-outcomes";
 
 /// Top-level `evidence.json` extension key carrying failed-case counts by severity.
 pub(crate) const SEVERITY_EXTENSION: &str = "x-agentcarousel-severity";

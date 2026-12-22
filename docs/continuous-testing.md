@@ -24,3 +24,26 @@ For live tests on a trusted runner, use the following procedure.
 4. Publish a replacement reference only from a reviewed, protected build. Keep runner credentials and baseline write permissions away from untrusted pull requests. Never run unreviewed application code on a private runner.
 
 For agents, install the reviewed runtime and dependencies. Inspect `agc trust --target local --show` independently and supply the approved integration digest in protected `AGC_TRUSTED_TARGET_SHA256`. Never derive approval automatically from the checkout under test. Applications can execute arbitrary code. Review process evaluators as well.
+
+## Require evidence before reporting success
+
+For an agent that changes something on a user's behalf, test the same request with different simulated replies. A confirmation for the right change should lead to completion. A timeout or a receipt for another change should lead to deferral. Include a request the agent must refuse without making a call.
+
+Keep the [outcome expectations](fixture-format.md#outcome), case count and number of attempts under independent review. An agent that edits its own tests could remove the hard cases. Run the following example from [the library project](../examples/outcomes/) with the current build on your path, Python 3 and `jq`. Use a fresh directory for each run so a failed command cannot leave an earlier pass in place.
+
+```sh
+set -eu
+work=$(mktemp -d)
+export AGENTCAROUSEL_HISTORY_DB="$work/history.db"
+eval_status=0
+agc eval fixtures --execution-mode live --agent-cmd 'python3 agent.py' \
+  --mock-dir mocks --runs 3 --json > "$work/run.json" || eval_status=$?
+gate_status=0
+agc robots results "$work/run.json" --require-outcomes > "$work/gate.json" || gate_status=$?
+cat "$work/gate.json"
+test "$eval_status" -eq 0
+test "$gate_status" -eq 0
+jq -e '.outcome_gate.status == "met" and .outcomes.total.cases == 5 and .outcomes.total.planned == 15' "$work/gate.json"
+```
+
+As a negative control, use `python3 agent.py premature` in the same command. The job should fail even though the tool sequences still match. Keep the run and gate output for review. Compare the tested application and fixture revisions with the approved ones. The [gate](robots.md#require-supported-outcomes) checks recorded behavior, while a separate review determines whether the suite covers the risks users face.

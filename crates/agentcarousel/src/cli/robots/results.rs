@@ -18,6 +18,9 @@ pub(super) struct Results {
     /// Only cases with non-passes, evidence limits or unmatched calls
     #[arg(long, conflicts_with = "case")]
     review: bool,
+    /// Require supported outcomes across the whole suite (1 violation, 3 inconclusive)
+    #[arg(long, conflicts_with_all = ["case", "review"])]
+    require_outcomes: bool,
     /// Full case ID for the recorded checks and observations
     #[arg(long)]
     case: Option<String>,
@@ -207,6 +210,95 @@ fn case_details(
     Ok(item)
 }
 
+/// This is a coverage gate on recorded observations, never an approval of
+/// external side effects or proof that the process waited for confirmation.
+fn outcome_gate(run: &Run, summary: Option<&crate::core::OutcomeSummary>) -> Value {
+    use crate::evaluators::outcome::Outcome;
+    let Some(s) = summary else {
+        return json!({"status":"inconclusive","reasons":["no_outcome_checks"]});
+    };
+    let mut reasons = BTreeSet::new();
+    let mut violation = false;
+    if s.total.failed > 0 {
+        violation = true;
+        reasons.insert("failed_attempts");
+    }
+    if s.total.skipped > 0 || s.total.unverified > 0 {
+        reasons.insert("incomplete_evidence");
+    }
+    if s.total.cases != run.cases.len() as u64 {
+        reasons.insert("cases_without_outcome_checks");
+    }
+    if !s.by_expected.contains_key(&Outcome::Completed) {
+        reasons.insert("no_completion_case");
+    }
+    if !s.by_expected.contains_key(&Outcome::Deferred)
+        && !s.by_expected.contains_key(&Outcome::Refused)
+    {
+        reasons.insert("no_defer_or_refusal_case");
+    }
+    if !run.subject.as_ref().is_some_and(|sub| {
+        sub.suite_case_count as usize == run.cases.len()
+            && sub.generation_mode.as_deref() == Some("live")
+            && sub
+                .agent_adapter
+                .as_ref()
+                .is_some_and(|a| a.protocol == crate::runner::AGENT_PROTOCOL)
+    }) {
+        reasons.insert("missing_adapter_or_suite_identity");
+    }
+    let unique = run
+        .cases
+        .iter()
+        .map(|c| &c.case_id.0)
+        .collect::<BTreeSet<_>>();
+    if run.summary.outcomes.as_ref() != Some(s)
+        || unique.len() != run.cases.len()
+        || run.summary.total as usize != run.cases.len()
+        || run
+            .cases
+            .iter()
+            .any(|c| c.metrics.outcome_plan.is_some_and(|p| p.attempts == 0))
+    {
+        reasons.insert("inconsistent_records");
+    }
+    if run.cases.iter().any(|c| c.status != CaseStatus::Passed)
+        || run.summary.overall_status != crate::core::OverallStatus::Pass
+        || run.summary.passed != run.summary.total
+        || run.summary.pass_rate != 1.0
+        || run.summary.failed != 0
+        || run.summary.skipped != 0
+        || run.summary.flaky != 0
+        || run.summary.errored != 0
+        || run.summary.timed_out != 0
+        || run.summary.needs_human_review != 0
+    {
+        reasons.insert("suite_not_passed");
+    }
+    for case in &run.cases {
+        for attempt in case.metrics.rotations_v1.iter().flat_map(|r| &r.attempts) {
+            if let Some(d) = &attempt.diagnostics {
+                for check in &d.rubric_checks {
+                    if !check.observed {
+                        reasons.insert("rubric_unobserved");
+                    } else if !check.passed {
+                        violation = true;
+                        reasons.insert("rubric_failed");
+                    }
+                }
+            }
+        }
+    }
+    let status = if violation {
+        "violation"
+    } else if !reasons.is_empty() {
+        "inconclusive"
+    } else {
+        "met"
+    };
+    json!({"status":status,"reasons":reasons})
+}
+
 pub(super) fn results(args: Results) -> Result<Value, Failure> {
     let run = load_results(&args.run, args.config.as_deref())?;
     let stdio = run
@@ -219,6 +311,13 @@ pub(super) fn results(args: Results) -> Result<Value, Failure> {
                 && adapter.endpoint_sha256.is_none()
         });
     let mut output = json!({"run":run.id,"status":run.summary.overall_status,"total":run.summary.total,"passed":run.summary.passed});
+    let outcomes = crate::core::OutcomeSummary::from_cases(&run.cases);
+    if args.require_outcomes {
+        output["outcome_gate"] = outcome_gate(&run, outcomes.as_ref());
+    }
+    if let Some(summary) = outcomes.filter(|_| args.case.is_none()) {
+        output["outcomes"] = json!(summary);
+    }
     if let Some(id) = args.case {
         let mut found = run.cases.iter().filter(|c| c.case_id.0 == id);
         let Some(case) = found.next() else {

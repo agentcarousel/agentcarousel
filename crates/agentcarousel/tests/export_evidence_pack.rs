@@ -60,6 +60,7 @@ fn minimal_run(id: &str, started_at: chrono::DateTime<Utc>) -> Run {
         config_hash: "none".to_string(),
         cases: vec![case],
         summary: RunSummary {
+            outcomes: None,
             total: 1,
             passed: 1,
             failed: 0,
