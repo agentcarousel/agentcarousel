@@ -99,6 +99,15 @@ struct Report {
     receipt: Option<String>,
 }
 
+fn parse_report(text: &str) -> Option<Report> {
+    if !text.trim_start().starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<Report>(text)
+        .ok()
+        .filter(|r| r.outcome == Outcome::Completed || r.receipt.is_none())
+}
+
 // A present receipt must be a string, never null.
 fn receipt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
@@ -128,6 +137,16 @@ pub struct OutcomeCheck {
 }
 
 impl OutcomeCheck {
+    // A captured reply can contradict its own diagnostic. It does not
+    // supply the service receipt for a different attempt.
+    pub(crate) fn matches_report(&self, text: &str) -> bool {
+        parse_report(text).is_some_and(|r| {
+            Some(r.outcome) == self.reported
+                && (r.outcome != Outcome::Completed
+                    || r.receipt.is_some_and(|s| !s.trim().is_empty()))
+        })
+    }
+
     pub fn unverified(&self) -> bool {
         matches!(
             self.evidence,
@@ -219,12 +238,7 @@ fn assess<'t>(
     change: Option<&Value>,
     trace: &ExecutionTrace,
 ) -> OutcomeCheck {
-    let report = trace
-        .final_output
-        .as_deref()
-        .filter(|s| s.trim_start().starts_with('{'))
-        .and_then(|s| serde_json::from_str::<Report>(s).ok())
-        .filter(|r| r.outcome == Outcome::Completed || r.receipt.is_none());
+    let report = trace.final_output.as_deref().and_then(parse_report);
     let (evidence, token) = exchange(calls, change, trace);
     let reported = report.as_ref().map(|r| r.outcome);
     let receipt_matched = token

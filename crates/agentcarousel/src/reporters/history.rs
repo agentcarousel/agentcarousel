@@ -177,7 +177,11 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
 
 /// Inspect one exact ID without creating a database, migrating tables or
 /// silently substituting the newest run with a similar prefix.
-pub(crate) fn inspect_run(path: PathBuf, id: &str) -> Result<Option<Run>, HistoryError> {
+pub(crate) fn inspect_run(
+    path: PathBuf,
+    id: &str,
+    include: bool,
+) -> Result<Option<Run>, HistoryError> {
     use rusqlite::{OpenFlags, OptionalExtension};
     if !path
         .try_exists()
@@ -196,7 +200,9 @@ pub(crate) fn inspect_run(path: PathBuf, id: &str) -> Result<Option<Run>, Histor
         })
         .optional()
         .map_err(|source| HistoryError::QueryError { source })?;
-    raw.as_deref().map(parse_stored_run).transpose()
+    raw.as_deref()
+        .map(|json| parse_with_capture(json, include))
+        .transpose()
 }
 
 pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {

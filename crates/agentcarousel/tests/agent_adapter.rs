@@ -1617,7 +1617,17 @@ fn outcome_gate_tracks_scope_and_support() {
 
     // An internally inconsistent pass is not evidence. Keep the aggregate
     // pass status and change only one underlying observation at a time.
+    let mut rules = run["cases"][0]["eval_scores"]["rubric_scores"].clone();
+    let mut failed_rule = rules[0].clone();
+    failed_rule["score"] = json!(0.0);
+    rules.as_array_mut().unwrap().push(failed_rule);
     for (path, replacement) in [
+        ("/cases/0/case_id", json!("")),
+        ("/cases/0/metrics/runs_attempted", json!(3)),
+        ("/cases/0/metrics/runs_succeeded", json!(1)),
+        ("/cases/0/metrics/tool_calls", json!(0)),
+        ("/cases/0/metrics/rotations_v1/variant_counts", Value::Null),
+        ("/cases/0/eval_scores/rubric_scores", rules),
         ("/subject/fixture_files", json!([])),
         ("/subject/fixture_files/0/sha256", json!("")),
         ("/subject/agent_adapter/command", json!([])),
@@ -1663,6 +1673,19 @@ fn outcome_gate_tracks_scope_and_support() {
         fs::write(ws.root().join("altered.json"), altered.to_string()).unwrap();
         let check = gate("altered.json", 3);
         assert_eq!(check["outcome_gate"]["status"], "inconclusive", "{path}");
+    }
+
+    // Only check a captured reply against its own attempt. Never print it.
+    let mut captured = run.clone();
+    for (reply, code) in [
+        (r#"{"outcome":"deferred"}"#, 0),
+        (r#"{"outcome":"completed","receipt":"invented"}"#, 3),
+    ] {
+        captured["cases"][1]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"]["response"] =
+            json!(reply);
+        fs::write(ws.root().join("captured.json"), captured.to_string()).unwrap();
+        let result = gate("captured.json", code);
+        assert!(!result.to_string().contains("invented"));
     }
 
     let (single, _) = cases.split_once("  - id: library/timeout").unwrap();

@@ -50,7 +50,8 @@ fn unreadable(error: impl std::fmt::Display) -> Failure {
     }
 }
 
-fn load_results(reference: &str, config_path: Option<&Path>) -> Result<Run, Failure> {
+fn load_results(args: &Results) -> Result<Run, Failure> {
+    let reference = args.run.as_str();
     let path = Path::new(reference);
     if path.try_exists().map_err(unreadable)? {
         let file = if path.is_dir() {
@@ -67,9 +68,9 @@ fn load_results(reference: &str, config_path: Option<&Path>) -> Result<Run, Fail
             value = value["data"].take();
         }
         let run = serde_json::from_value(value).map_err(unreadable)?;
-        return Ok(reporters::prepare_run(run, false));
+        return Ok(reporters::prepare_run(run, args.require_outcomes));
     }
-    let cfg = config::load_config(config_path).map_err(|_| Failure {
+    let cfg = config::load_config(args.config.as_deref()).map_err(|_| Failure {
         status: 4,
         code: "config_error",
         message: "Cannot read the history configuration".into(),
@@ -81,7 +82,7 @@ fn load_results(reference: &str, config_path: Option<&Path>) -> Result<Run, Fail
         .as_deref()
         .map(config::expand_tilde)
         .unwrap_or_else(reporters::history_path);
-    let run = reporters::inspect_run(db, reference)
+    let run = reporters::inspect_run(db, reference, args.require_outcomes)
         .map_err(unreadable)?
         .ok_or_else(|| missing(format!("No run with ID {reference}")))?;
     if run.id.0 != reference {
@@ -239,10 +240,17 @@ fn outcome_identity(subject: &crate::core::RunSubject) -> bool {
 
 // An aggregate pass cannot override a failed rule or a missing reply.
 fn recorded_pass(case: &CaseResult) -> bool {
-    let (Some(scores), Some(rows)) = (&case.eval_scores, &case.metrics.rotations_v1) else {
+    let m = &case.metrics;
+    let (Some(scores), Some(rows)) = (&case.eval_scores, &m.rotations_v1) else {
         return false;
     };
-    if !scores.passed
+    // Strict passes have the same exact call sequence on every attempt.
+    if case.case_id.0.trim().is_empty()
+        || m.runs_attempted as usize != rows.attempts.len()
+        || m.runs_succeeded != m.runs_attempted
+        || m.tool_calls as usize != rows.required.len()
+        || !scores.passed
+        || crate::evaluators::failed_rules(scores).is_some()
         || !scores.rubric_scores.iter().any(|s| {
             s.rubric_id == crate::evaluators::RULES_RUBRIC_ID
                 && s.source == Some(crate::core::ScoreSource::Deterministic)
@@ -255,21 +263,29 @@ fn recorded_pass(case: &CaseResult) -> bool {
     {
         return false;
     }
-    if let Some(counts) = &rows.variant_counts {
-        let mut observed = vec![0usize; counts.len()];
-        for row in &rows.attempts {
-            let id = row.diagnostics.as_ref().and_then(|d| d.variant);
-            let Some(n) = id
-                .and_then(|id| id.checked_sub(1))
-                .and_then(|i| observed.get_mut(i))
-            else {
+    let Some(counts) = &rows.variant_counts else {
+        return false;
+    };
+    let mut observed = vec![0usize; counts.len()];
+    for row in &rows.attempts {
+        let Some(d) = &row.diagnostics else {
+            return false;
+        };
+        if let Some(reply) = &d.response {
+            if !d.outcome.as_ref().is_some_and(|o| o.matches_report(reply)) {
                 return false;
-            };
-            *n += 1;
+            }
         }
-        return observed == *counts;
+        let Some(n) = d
+            .variant
+            .and_then(|id| id.checked_sub(1))
+            .and_then(|i| observed.get_mut(i))
+        else {
+            return false;
+        };
+        *n += 1;
     }
-    true
+    observed == *counts
 }
 
 /// This is a coverage gate on recorded observations, never an approval of
@@ -362,7 +378,7 @@ fn outcome_gate(run: &Run, summary: Option<&crate::core::OutcomeSummary>) -> Val
 }
 
 pub(super) fn results(args: Results) -> Result<Value, Failure> {
-    let run = load_results(&args.run, args.config.as_deref())?;
+    let mut run = load_results(&args)?;
     let stdio = run
         .subject
         .as_ref()
@@ -376,6 +392,7 @@ pub(super) fn results(args: Results) -> Result<Value, Failure> {
     let outcomes = crate::core::OutcomeSummary::from_cases(&run.cases);
     if args.require_outcomes {
         output["outcome_gate"] = outcome_gate(&run, outcomes.as_ref());
+        reporters::omit_responses(&mut run);
     }
     if let Some(summary) = outcomes.filter(|_| args.case.is_none()) {
         output["outcomes"] = json!(summary);
