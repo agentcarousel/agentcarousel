@@ -314,6 +314,8 @@ pub enum AssertionKind {
     Regex,
     JsonPath,
     GoldenDiff,
+    /// Whole reply and observed adapter exchange. Only allowed in expected.output.
+    Outcome,
     /// The output must not match the regex. With a scoping prefix such as `<section>[^<]*`, it
     /// rules a pattern out of one part of the output, which `not_contains` cannot do.
     NotRegex,
@@ -538,6 +540,8 @@ pub enum StepKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Metrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_plan: Option<super::OutcomePlan>,
     /// Additive history and run.json extension. Absent for older and unexecuted cases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotations_v1: Option<Rotations>,
@@ -664,6 +668,8 @@ pub enum ScoreSource {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RunSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<super::OutcomeSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<IntegrationIdentity>,
     pub total: u32,

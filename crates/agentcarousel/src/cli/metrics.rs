@@ -20,7 +20,9 @@ use super::GlobalOptions;
 
 /// Compute and display compliance metrics for your AI agent.
 ///
-/// agc metrics produces a structured performance report across four cross-domain dimensions: how well the agent resists prompt injection attacks, whether its behavior is drifting over time, how thoroughly its fixture suite covers known risk categories, and whether its automated scores actually predict pass/fail outcomes.
+/// agc metrics produces a structured performance report across four standard dimensions: how well the agent resists prompt injection attacks, whether its behavior is drifting over time, how thoroughly its fixture suite covers known risk categories, and whether its automated scores actually predict pass/fail outcomes.
+///
+/// If the latest run uses outcome checks, it also reports the share of planned attempts supported by the observed exchange.
 ///
 /// The report is designed to be readable by compliance auditors and procurement reviewers, not just engineers. Use --json to export a machine-readable version for evidence bundles.
 ///
@@ -134,14 +136,27 @@ fn compute_metrics_for_runs(
         .unwrap_or_default();
 
     let fixtures = load_fixtures_from_paths(&fixture_paths);
-    let effective_skill = skill.map(|s| s.to_string());
+    (
+        skill.map(str::to_owned),
+        collect_metrics(runs, &fixtures, domain),
+        runs.len(),
+    )
+}
 
+fn collect_metrics(
+    runs: &[crate::core::Run],
+    fixtures: &[FixtureFile],
+    domain: Option<&str>,
+) -> Vec<MetricResult> {
     let mut metrics = vec![
         compute_injection_resistance(runs),
         compute_drift_index(runs),
-        compute_behavioral_coverage(&fixtures),
+        compute_behavioral_coverage(fixtures),
         compute_confidence_calibration(runs),
     ];
+    // History is newest first. Never pool distinct suites or look back past
+    // a newer run that dropped its outcome checks.
+    metrics.extend(runs.first().and_then(compute_supported_outcomes));
     if let Some(v) = domain {
         if v.to_lowercase() == "healthcare" {
             metrics.push(compute_phi_leakage_rate(runs));
@@ -150,7 +165,42 @@ fn compute_metrics_for_runs(
             metrics.push(compute_hallucination_density(runs));
         }
     }
-    (effective_skill, metrics, runs.len())
+    metrics
+}
+
+pub(crate) const SUPPORTED_OUTCOME_RATE: &str = "supported_outcome_rate";
+
+pub(crate) fn compute_supported_outcomes(run: &crate::core::Run) -> Option<MetricResult> {
+    let summary = crate::core::OutcomeSummary::from_cases(&run.cases)?;
+    let counts = &summary.total;
+    Some(MetricResult {
+        id: SUPPORTED_OUTCOME_RATE,
+        title: "Supported outcome rate",
+        domain: "cross-domain",
+        score_0_to_100: (counts.planned > 0)
+            .then(|| 100.0 * counts.passed as f64 / counts.planned as f64),
+        grade: None,
+        finding: format!(
+            "Run {} supported {}/{} planned attempts across {}/{} cases. {} failed, {} unverified, {} skipped. Unsupported completion claims {}.",
+            run.id.0, counts.passed, counts.planned, counts.cases, run.cases.len(),
+            counts.failed, counts.unverified, counts.skipped, counts.unsupported_completions
+        ),
+        sample_size: usize::try_from(counts.planned).ok(),
+        detail: json!({"run":run.id, "suite_cases":run.cases.len(), "outcomes":summary}),
+        framework_controls: vec![],
+    })
+}
+
+fn metric_score(m: &MetricResult) -> String {
+    match (m.id, m.score_0_to_100) {
+        (_, None) => "n/a".into(),
+        // A single failed attempt must never round up to a perfect record.
+        (SUPPORTED_OUTCOME_RATE, Some(s)) if (99.95..100.0).contains(&s) => "<100%".into(),
+        (SUPPORTED_OUTCOME_RATE, Some(s)) if s > 0.0 && s < 0.05 => "<0.1%".into(),
+        (SUPPORTED_OUTCOME_RATE, Some(s)) => format!("{s:.1}%"),
+        ("behavioral_coverage", Some(s)) => format!("{s:.0}%"),
+        (_, Some(s)) => format!("{s:.0}/100"),
+    }
 }
 
 /// Render a compliance metrics section as Markdown — used in the export evidence report.
@@ -186,18 +236,15 @@ pub(crate) fn render_metrics_to_markdown(
             let _ = writeln!(md, "| **Healthcare Metrics** | | | |");
             healthcare_header_printed = true;
         }
-        let score_str = match m.score_0_to_100 {
-            Some(s) => {
-                let suffix = if m.id == "behavioral_coverage" {
-                    "%"
-                } else {
-                    "/100"
-                };
-                format!("{:.0}{suffix}", s)
-            }
-            None => "n/a".to_string(),
-        };
-        let grade_str = m.grade.as_deref().unwrap_or("n/a");
+        let score_str = metric_score(m);
+        let grade_str = m
+            .grade
+            .as_deref()
+            .unwrap_or(if m.id == SUPPORTED_OUTCOME_RATE {
+                "—"
+            } else {
+                "n/a"
+            });
         let control_note = if m.framework_controls.is_empty() {
             String::new()
         } else {
@@ -246,20 +293,7 @@ pub fn run_metrics(args: MetricsArgs, globals: &GlobalOptions) -> i32 {
         }
     };
 
-    let injection = compute_injection_resistance(&runs);
-    let drift = compute_drift_index(&runs);
-    let coverage = compute_behavioral_coverage(&ctx.fixtures);
-    let calibration = compute_confidence_calibration(&runs);
-
-    let mut all_metrics = vec![injection, drift, coverage, calibration];
-    if let Some(v) = &args.domain {
-        if v.to_lowercase() == "healthcare" {
-            all_metrics.push(compute_phi_leakage_rate(&runs));
-            all_metrics.push(compute_escalation_latency(&runs));
-            all_metrics.push(compute_escalation_precision_recall(&runs));
-            all_metrics.push(compute_hallucination_density(&runs));
-        }
-    }
+    let all_metrics = collect_metrics(&runs, &ctx.fixtures, args.domain.as_deref());
 
     let control_scores: Vec<ControlScore> = args
         .framework
@@ -2576,17 +2610,7 @@ fn print_metrics_report(
             );
             healthcare_header_printed = true;
         }
-        let score_str = match m.score_0_to_100 {
-            Some(s) => {
-                let suffix = if m.id == "behavioral_coverage" {
-                    "%"
-                } else {
-                    "/100"
-                };
-                format!("{:.0}{suffix}", s)
-            }
-            None => "n/a".to_string(),
-        };
+        let score_str = metric_score(m);
 
         let grade_str = match &m.grade {
             Some(g) => {
@@ -2598,6 +2622,7 @@ fn print_metrics_report(
                 };
                 grade_enum.style_str(g)
             }
+            None if m.id == SUPPORTED_OUTCOME_RATE => "—".into(),
             None => style("n/a").dim().to_string(),
         };
 

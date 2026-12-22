@@ -38,9 +38,9 @@ Other commands use an `error` object with the same three fields. For example, `a
 | Exit | Robot inspection | Existing workflow |
 |---|---|---|
 | 0 | Success | Success |
-| 1 | No matching symbol, command path, run, case or attempt | Failed check or gate |
+| 1 | No matching symbol, command path, run, case or attempt, or an outcome violation with `--require-outcomes` | Failed check or gate |
 | 2 | Invalid arguments or ambiguous source request | Invalid arguments or validation failure |
-| 3 | — | Configuration error |
+| 3 | Inconclusive with `--require-outcomes` | Configuration error |
 | 4 | Map, history, file or configuration error | Runtime error |
 | 5 | — | Resource missing |
 
@@ -55,7 +55,7 @@ agc robots results RUN_ID --case routing/check
 agc robots results RUN_ID --case routing/check --attempt 2
 ```
 
-The summary gives run totals and a row per case. A successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
+The summary gives run totals and a row per case. By default, a successful lookup exits 0 even when the stored run failed. Read `status` and `review_count` separately. With `--review`, the totals still refer to the whole run. The rows include failures, skipped and held cases, missing observations and passing cases with unmatched tool calls. An empty list cannot establish that the suite covered every requirement.
 
 A case can pass and still appear under `--review` for `rubric_check_failed` or `rubric_unobserved`. Inspect `observations[].diagnostics.rubric_checks` with `--case`. Each entry gives the rubric ID, whether the reply or selected field was observed, and whether the automatic assertion passed. Missing replies, invalid JSON for field checks, missing fields and JSON null count as unobserved. A negative assertion can still pass on missing input. These entries describe fixture auto-checks independently of any judge. Older records, skipped or errored attempts and items without an automatic assertion may lack entries. Absence supplies no proof of success.
 
@@ -72,6 +72,24 @@ Here `unmatched` counts calls by tool across attempts. `affected_attempts` count
 Use `--case` for required and forbidden names, checks and observed calls. Add `--attempt` to select one recorded number, starting at 1. In `observations`, compare each attempt’s `diagnostics.tool_match` positions with its own `observed_calls`. The output omits captured replies. The representative trace in `agc report show` can contain arguments and results for only one attempt. Do not attribute those details to another attempt.
 
 A missing `tool_match` leaves the matching policy unknown. For example, `matching_unavailable` can mean the run predates this evidence. `tools_unobserved` means the required observation was unavailable. Never infer zero extra calls from either signal.
+
+## Require supported outcomes
+
+For a suite using the [outcome assertion](fixture-format.md#outcome), run this check on a saved result. It performs no inference and starts no application.
+
+```sh
+agc robots results RUN_ID --require-outcomes
+```
+
+Read `outcomes.total`, `outcomes.by_expected`, `outcome_gate.status` and `outcome_gate.reasons`. The flag checks the whole suite and cannot be combined with `--review`, `--case` or `--attempt`. Use a separate ordinary results query for detail. Without this flag, inspection keeps its usual exit codes.
+
+| Exit | Status | Meaning |
+|---|---|---|
+| 0 | `met` | All recorded suite cases use the contract, include completion and at least one deferral or refusal, and pass every planned attempt. The adapter and suite identity are present and the recorded automatic rubric checks pass. |
+| 1 | `violation` | At least one measured attempt failed or an observed automatic rubric check failed. A missing run also exits 1 with a separate error object. |
+| 3 | `inconclusive` | No measured violation was established, but there is a gap such as an older run, a filter, an unchecked case, a missing attempt or an incomplete review. |
+
+Handle invalid arguments and read errors as usual. Require both exit 0 and `met`. This gate checks saved observations. It does not verify archive integrity, test independence or real-world execution. Use `agc verify` separately. See the [CI example](continuous-testing.md#require-evidence-before-reporting-success) for a check that also pins the planned counts. A `met` result can still carry `acknowledgement_unverified` on stdio. Test the timing separately if the agent must wait for confirmation.
 
 ## Test a required acknowledgement
 

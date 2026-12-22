@@ -119,6 +119,13 @@ pub(super) fn run(args: Args) -> i32 {
     match result {
         Ok(value) => {
             println!("{value}");
+            if let Some(gate) = value.get("outcome_gate") {
+                return match gate["status"].as_str() {
+                    Some("met") => 0,
+                    Some("violation") => 1,
+                    _ => 3,
+                };
+            }
             if !probing {
                 return 0;
             }

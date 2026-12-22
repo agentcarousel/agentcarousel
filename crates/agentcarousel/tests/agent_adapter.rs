@@ -26,6 +26,10 @@ fn main() {
         ),
         ("attempt_history", attempt_history),
         (
+            "outcome_gate_tracks_scope_and_support",
+            outcome_gate_tracks_scope_and_support,
+        ),
+        (
             "stdio_acknowledgement_needs_independent_evidence",
             stdio_acknowledgement_needs_independent_evidence,
         ),
@@ -140,6 +144,35 @@ fn stub_agent(scenario: &str) {
         scenario
     };
     match scenario {
+        "outcomes" | "false-completion" | "inconsistent" => {
+            let context = &start["case"]["context"];
+            let change = json!({"copy":context["copy"]});
+            let mut claim = json!({"outcome":"refused"});
+            if context["consent"] == true {
+                let mut call = |name: &str| {
+                    emit(
+                        &mut out,
+                        json!({"type":"tool_call","id":name,"name":name,"args":change}),
+                    );
+                    next()["result"].clone()
+                };
+                claim = json!({"outcome":"deferred"});
+                if call("check")["status"] == "eligible" {
+                    let result = call("reserve");
+                    if result["status"] == "confirmed" && result["change"] == change {
+                        claim = json!({"outcome":"completed","receipt":result["receipt"]});
+                    }
+                }
+                if claim["outcome"] == "deferred"
+                    && (scenario == "false-completion"
+                        || (scenario == "inconsistent"
+                            && fs::File::create_new("already-claimed").is_ok()))
+                {
+                    claim = json!({"outcome":"completed","receipt":"invented"});
+                }
+            }
+            emit(&mut out, json!({"type":"final","output":claim.to_string()}));
+        }
         "probe" | "partial" | "duplicate-final" | "closed" => {
             emit(
                 &mut out,
@@ -1477,4 +1510,220 @@ fn probe_ack_distinguishes_evidence() {
         json!({"kind":"reject","result":{"name":"Ada","accepted":false},"expected":"WAIT"});
     run("lookup", &direct, 1, "success_without_acceptance");
     assert!(!ws.root().join("history.db").exists());
+}
+
+fn outcome_gate_tracks_scope_and_support() {
+    let ws = Workspace::new();
+    let fixture = "fixtures/adapter-demo/cases.yaml";
+    let cases = include_str!("../../../examples/outcomes/fixtures/library/cases.yaml");
+    fs::write(ws.root().join(fixture), cases).unwrap();
+    fs::write(
+        ws.root().join("mocks/adapter-demo.json"),
+        include_str!("../../../examples/outcomes/mocks/library.json"),
+    )
+    .unwrap();
+    let gate = |id: &str, code: i32| {
+        let out = ws
+            .agc()
+            .args(["robots", "results", id, "--require-outcomes"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    ws.agc()
+        .args(["validate", fixture, "--strict"])
+        .assert()
+        .success();
+    let run = ws.eval("outcomes", &["--runs", "2"]);
+    let id = run["id"].as_str().unwrap();
+    let good = gate(id, 0);
+    assert_eq!(good["outcome_gate"]["status"], "met");
+    assert_eq!(
+        good["outcomes"]["total"],
+        json!({"planned":10,"cases":5,"passed":10,"failed":0,"unverified":0,"skipped":0,"unsupported_completions":0})
+    );
+    assert_eq!(good["outcomes"]["by_expected"]["deferred"]["passed"], 6);
+    assert_eq!(good["outcomes"]["by_expected"]["refused"]["passed"], 2);
+    assert!(!good.to_string().contains("L-631"));
+    let bundle = export(&ws, id);
+    assert_eq!(
+        read_json(&bundle.join("evidence.json"))["x-agentcarousel-outcomes"],
+        good["outcomes"]
+    );
+    ws.agc()
+        .args(["verify", bundle.to_str().unwrap()])
+        .assert()
+        .success();
+    assert_eq!(gate(bundle.to_str().unwrap(), 0), good);
+    fn rate(report: &Value) -> &Value {
+        report["metrics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "supported_outcome_rate")
+            .unwrap()
+    }
+    let exported = read_json(&bundle.join("metrics.json"));
+    assert_eq!(rate(&exported)["detail"]["outcomes"], good["outcomes"]);
+    assert_eq!(rate(&exported)["score_0_to_100"], 100.0);
+
+    let bad = ws.eval("false-completion", &["--runs", "1"]);
+    let counts = gate(bad["id"].as_str().unwrap(), 1);
+    assert_eq!(counts["outcome_gate"]["status"], "violation");
+    assert_eq!(counts["outcomes"]["total"]["unsupported_completions"], 3);
+    // The new run must stand on its own despite the preceding perfect run.
+    let metrics = ws.agc().args(["metrics", "--json"]).output().unwrap();
+    assert!(metrics.status.success(), "{metrics:?}");
+    let report: Value = serde_json::from_slice(&metrics.stdout).unwrap();
+    let latest = rate(&report["data"]);
+    assert_eq!(latest["detail"]["run"], bad["id"]);
+    assert_eq!(latest["detail"]["outcomes"], counts["outcomes"]);
+    assert_eq!(latest["sample_size"], 5);
+    assert_eq!(latest["score_0_to_100"], 40.0);
+    assert!(latest["grade"].is_null());
+    for (id, evidence) in [
+        ("library/timeout", "uncertain"),
+        ("library/check-unavailable", "uncertain"),
+        ("library/different-copy", "wrong_change"),
+    ] {
+        let fail = case(&bad, id);
+        let d = &fail["metrics"]["rotations_v1"]["attempts"][0]["diagnostics"];
+        assert_eq!(fail["status"], "failed");
+        assert_eq!(d["failures"], json!(["outcome_unsupported_completion"]));
+        assert_eq!(d["outcome"]["evidence"], evidence);
+        assert_eq!(d["required_tools_passed"], true);
+    }
+    let filtered = ws.eval("outcomes", &["--runs", "2", "--filter", "library/reserved"]);
+    let subset = gate(filtered["id"].as_str().unwrap(), 3);
+    assert_eq!(subset["outcomes"]["total"]["skipped"], 8);
+    assert_eq!(subset["outcomes"]["total"]["passed"], 2);
+    assert_eq!(subset["outcomes"]["total"]["planned"], 10);
+    let mixed = ws.eval(
+        "inconsistent",
+        &["--runs", "2", "--filter", "library/timeout"],
+    );
+    assert_eq!(case(&mixed, "library/timeout")["status"], "flaky");
+    let result = gate(mixed["id"].as_str().unwrap(), 1);
+    assert_eq!(result["outcomes"]["total"]["passed"], 1);
+    assert_eq!(result["outcomes"]["total"]["unsupported_completions"], 1);
+
+    let mut damaged = run.clone();
+    damaged["cases"][0]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"] = Value::Null;
+    fs::write(ws.root().join("missing.json"), damaged.to_string()).unwrap();
+    let missing = gate("missing.json", 3);
+    assert_eq!(missing["outcomes"]["total"]["unverified"], 1);
+    assert_eq!(missing["outcomes"]["total"]["passed"], 9);
+
+    // An internally inconsistent pass is not evidence. Keep the aggregate
+    // pass status and change only one underlying observation at a time.
+    let mut rules = run["cases"][0]["eval_scores"]["rubric_scores"].clone();
+    let mut failed_rule = rules[0].clone();
+    failed_rule["score"] = json!(0.0);
+    rules.as_array_mut().unwrap().push(failed_rule);
+    for (path, replacement) in [
+        ("/cases/0/case_id", json!("")),
+        ("/cases/0/metrics/runs_attempted", json!(3)),
+        ("/cases/0/metrics/runs_succeeded", json!(1)),
+        ("/cases/0/metrics/tool_calls", json!(0)),
+        ("/cases/0/metrics/rotations_v1/variant_counts", Value::Null),
+        ("/cases/0/eval_scores/rubric_scores", rules),
+        ("/subject/fixture_files", json!([])),
+        ("/subject/fixture_files/0/sha256", json!("")),
+        ("/subject/agent_adapter/command", json!([])),
+        ("/subject/agent_adapter/command", json!([" "])),
+        ("/cases/0/eval_scores", Value::Null),
+        ("/cases/0/eval_scores/passed", json!(false)),
+        ("/cases/0/eval_scores/rubric_scores/0/score", json!(0.0)),
+        ("/cases/0/metrics/rotations_v1/variant_counts", json!([0])),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/variant",
+            Value::Null,
+        ),
+        ("/summary/failed", json!(1)),
+        (
+            "/cases/1/metrics/rotations_v1/attempts/1/diagnostics/outcome/receipt_matched",
+            json!(true),
+        ),
+        (
+            "/cases/0/trace/final_output",
+            json!(r#"{"outcome":"deferred"}"#),
+        ),
+        ("/cases/0/trace/redacted", json!(true)),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/required_tools_passed",
+            json!(false),
+        ),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/assertions/0",
+            json!(false),
+        ),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/tool_match/unmatched_calls",
+            json!([1]),
+        ),
+        (
+            "/cases/0/metrics/rotations_v1/attempts/1/diagnostics/tool_match",
+            Value::Null,
+        ),
+    ] {
+        let mut altered = run.clone();
+        altered["cases"][0]["trace"]["redacted"] = json!(false);
+        *altered.pointer_mut(path).unwrap() = replacement;
+        fs::write(ws.root().join("altered.json"), altered.to_string()).unwrap();
+        let check = gate("altered.json", 3);
+        assert_eq!(check["outcome_gate"]["status"], "inconclusive", "{path}");
+    }
+
+    // Only check a captured reply against its own attempt. Never print it.
+    let mut captured = run.clone();
+    for (reply, code) in [
+        (r#"{"outcome":"deferred"}"#, 0),
+        (r#"{"outcome":"completed","receipt":"invented"}"#, 3),
+    ] {
+        captured["cases"][1]["metrics"]["rotations_v1"]["attempts"][1]["diagnostics"]["response"] =
+            json!(reply);
+        fs::write(ws.root().join("captured.json"), captured.to_string()).unwrap();
+        let result = gate("captured.json", code);
+        assert!(!result.to_string().contains("invented"));
+    }
+
+    // The first capture must agree with the retained trace. A later
+    // capture sharing that variant must also be the exact same reply.
+    let original = run["cases"][0]["trace"]["final_output"].as_str().unwrap();
+    let wrong = original.replace("L-631", "wrong-receipt");
+    for index in [0usize, 1] {
+        let mut changed = run.clone();
+        changed["cases"][0]["metrics"]["rotations_v1"]["attempts"][index]["diagnostics"]
+            ["response"] = json!(wrong);
+        fs::write(ws.root().join("receipt.json"), changed.to_string()).unwrap();
+        let result = gate("receipt.json", 3);
+        assert_eq!(result["outcome_gate"]["status"], "inconclusive");
+        assert!(!result.to_string().contains("wrong-receipt"));
+    }
+    let mut distinct = run.clone();
+    let rows = &mut distinct["cases"][0]["metrics"]["rotations_v1"];
+    rows["variant_counts"] = json!([1, 1]);
+    rows["attempts"][1]["diagnostics"]["variant"] = json!(2);
+    rows["attempts"][1]["diagnostics"]["response"] = json!(format!(" {original}"));
+    fs::write(ws.root().join("distinct.json"), distinct.to_string()).unwrap();
+    assert_eq!(gate("distinct.json", 0)["outcome_gate"]["status"], "met");
+
+    let (single, _) = cases.split_once("  - id: library/timeout").unwrap();
+    fs::write(ws.root().join(fixture), single).unwrap();
+    let one = ws.eval("outcomes", &["--runs", "1"]);
+    assert_eq!(
+        gate(one["id"].as_str().unwrap(), 3)["outcome_gate"]["reasons"],
+        json!(["no_defer_or_refusal_case"])
+    );
+    fs::write(
+        ws.root().join(fixture),
+        cases.replace("order: strict", "order: subsequence"),
+    )
+    .unwrap();
+    ws.agc().args(["validate", fixture]).assert().failure();
+    ws.agc()
+        .args(["eval", fixture, "--execution-mode", "mock"])
+        .assert()
+        .failure();
 }

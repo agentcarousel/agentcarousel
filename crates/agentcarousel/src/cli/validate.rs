@@ -307,6 +307,7 @@ fn validate_path(
                 }
                 validate_rubric(case, &mut errors, &mut warnings);
                 validate_patterns(case, &mut errors);
+                validate_outcome(case, &mut errors);
                 validate_forbidden_tools(case, &mut errors, &mut warnings);
             }
         } else {
@@ -325,6 +326,25 @@ fn validate_path(
         },
         hints,
     ))
+}
+
+fn validate_outcome(case: &Value, errors: &mut Vec<String>) {
+    let expected = &case["expected"];
+    let assertions = expected["output"].as_array().into_iter().flatten().chain(
+        expected["rubric"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| &r["auto_check"]),
+    );
+    if assertions.into_iter().any(|a| a["kind"] == "outcome") {
+        let validation = serde_json::from_value::<crate::core::Expected>(expected.clone())
+            .map_err(|e| e.to_string())
+            .and_then(|e| e.outcome());
+        if let Err(error) = validation {
+            errors.push(format!("case {}: {error}", case["id"]));
+        }
+    }
 }
 
 fn warn_pem_material(value: &Value, warnings: &mut Vec<String>) {

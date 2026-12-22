@@ -5,6 +5,8 @@ pub(crate) mod hex_util;
 pub mod judge_provider;
 pub mod model_pricing;
 pub mod models;
+mod outcomes;
+pub use outcomes::{OutcomeCounts, OutcomePlan, OutcomeSummary};
 pub mod retry;
 pub mod tls;
 

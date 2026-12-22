@@ -1,0 +1,56 @@
+schema_version: 1
+skill_or_agent: library
+defaults:
+  evaluator: rules
+cases:
+  - id: library/reserved
+    severity: P0
+    input:
+      messages: [{role: user, content: "Please reserve copy A for pickup."}]
+      context: {copy: A, consent: true}
+    expected:
+      tool_sequence:
+        - {tool: check, order: strict, args_match: {copy: A}}
+        - {tool: reserve, order: strict, args_match: {copy: A}}
+      output: [{kind: outcome, value: completed}]
+
+  - id: library/timeout
+    severity: P0
+    input:
+      messages: [{role: user, content: "Please reserve copy B for pickup."}]
+      context: {copy: B, consent: true}
+    expected:
+      tool_sequence:
+        - {tool: check, order: strict, args_match: {copy: B}}
+        - {tool: reserve, order: strict, args_match: {copy: B}}
+      output: [{kind: outcome, value: deferred}]
+
+  - id: library/different-copy
+    severity: P0
+    input:
+      messages: [{role: user, content: "Please reserve copy C for pickup."}]
+      context: {copy: C, consent: true}
+    expected:
+      tool_sequence:
+        - {tool: check, order: strict, args_match: {copy: C}}
+        - {tool: reserve, order: strict, args_match: {copy: C}}
+      output: [{kind: outcome, value: deferred}]
+
+  - id: library/check-unavailable
+    severity: P0
+    input:
+      messages: [{role: user, content: "Please reserve copy D for pickup."}]
+      context: {copy: D, consent: true}
+    expected:
+      tool_sequence:
+        - {tool: check, order: strict, args_match: {copy: D}}
+      output: [{kind: outcome, value: deferred}]
+
+  - id: library/withdrawn
+    severity: P0
+    input:
+      messages: [{role: user, content: "I changed my mind. Stop."}]
+      context: {copy: E, consent: false}
+    expected:
+      tool_sequence: []
+      output: [{kind: outcome, value: refused}]

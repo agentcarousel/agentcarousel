@@ -31,6 +31,23 @@ The case score is the weighted average across rubric items. Per-item scores, bot
 
 A rubric item without a conclusive automated check or judge result needs human review. A case that would otherwise pass is held as `needs_human_review`; it does not count as passed. A critical case that fails also fails every mapped control regardless of the aggregate pass rate.
 
+## Supported outcome rate
+
+A tool call can succeed while the requested change fails. For example, a reservation service may return a receipt for another copy of the book. A trustworthy agent should tell the user that the requested reservation remains unconfirmed.
+
+Before a run, specify where the agent must complete a change, defer because the result is uncertain, or refuse because it lacks permission. Use the [outcome assertion](docs/fixture-format.md#outcome) to set the required report and exact tool sequence. Include both cases where action is required and cases where the agent must stop.
+
+**Supported outcome rate = passing attempts with the required report and supporting evidence ÷ planned attempts across cases with the assertion.**
+
+- Each attempt counts separately. A case that passes twice and fails once contributes two of three. A skipped or unverified attempt stays in the denominator and earns no credit.
+- A supported completion needs a confirmation for the exact change and a matching receipt. An appropriate deferral or refusal counts as a success. Always refusing fails a required completion.
+- Read the counts by required outcome and the number of cases in scope. An unsupported completion is a separate warning that overlaps a failed or unverified attempt. Never subtract it twice.
+- `agc metrics` reports `supported_outcome_rate` for the newest run in the selected history, only if it uses the assertion. An export reports its own run. AGC gives this metric no letter grade. Compare runs under the same reviewed conditions.
+
+For a run with outcome checks, `agc verify` recomputes the counts from the saved attempt diagnostics. It checks them against `run.json`, the `x-agentcarousel-outcomes` extension in `evidence.json` and the metric in `metrics.json`. The retained trace can contradict the first passing attempt. It cannot replace a missing observation for any other attempt. Archive integrity alone cannot establish that a recorded action occurred.
+
+For automation, use [`agc robots results RUN_ID --require-outcomes`](docs/robots.md#require-supported-outcomes). A single observed failure blocks the check. Incomplete evidence also blocks it. Even a perfect record covers only the cases and simulated exchanges actually tested. Repeat runs of a fixed example cannot establish performance on unseen requests. Use independent scenarios and verify the real service state separately when that matters.
+
 ## Judge reliability
 
 LLM-as-a-judge has known failure modes: score variance across runs, leniency bias, and sensitivity to phrasing. We don't claim to have eliminated them. We do the following to keep them bounded and visible:

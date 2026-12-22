@@ -42,6 +42,9 @@ pub fn fuzzy_removed_message(case_id: &str, item_id: &str) -> String {
 /// Refuse fields that were removed, so a leftover key cannot silently change what passes.
 fn reject_removed_fields(fixture: &FixtureFile) -> Result<(), FixtureLoadError> {
     for case in &fixture.cases {
+        case.expected
+            .outcome()
+            .map_err(|e| FixtureLoadError::ParseError(format!("case {}: {e}", case.id.0)))?;
         if let Some(d) = &case.expected.decision {
             d.validate().map_err(FixtureLoadError::ParseError)?;
         }

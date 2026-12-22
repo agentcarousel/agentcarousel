@@ -646,6 +646,14 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
                 } else {
                     println!("{counts}")
                 }
+                if let Ok(outcomes) = serde_json::from_value::<crate::core::OutcomeSummary>(
+                    summary["outcomes"].clone(),
+                ) {
+                    println!(
+                        "{}",
+                        outcomes.display(summary["total"].as_u64().unwrap_or_default() as u32)
+                    );
+                }
                 let cases = v["cases"].as_object().unwrap();
                 if v["rotations"].as_u64().is_some_and(|n| n > 1) {
                     let consistent = |status: &str| {

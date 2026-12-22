@@ -124,10 +124,39 @@ expected:
 - `agc validate` rejects entries that aren't non-empty strings, and any tool that is both in
   `tool_sequence` and in `forbidden_tools`. It warns when a name is listed twice.
 
+### outcome
+
+Use this optional whole-reply assertion for a single change made through the [agent adapter](agent-adapter.md). The agent must report exactly what happened. The [library example](../examples/outcomes/) includes passing and failing agents.
+
+```yaml
+expected:
+  tool_sequence:
+    - {tool: check, order: strict, args_match: {copy: A}}
+    - {tool: reserve, order: strict, args_match: {copy: A}}
+  output:
+    - {kind: outcome, value: completed}
+```
+
+The adapter's final `output` string contains one JSON object. A report must match the reviewed `value` and the evidence in the same attempt. Use at most one outcome assertion. It has no `field` and cannot be a weighted `auto_check`. Omit `expected.decision`, which requires a plain label instead of a JSON report. A failure blocks the attempt under every evaluator. Other assertions still apply.
+
+| Whole reply | Required evidence |
+|---|---|
+| `{"outcome":"completed","receipt":"L-631"}` | The final result is exactly `{"status":"confirmed","change":{"copy":"A"},"receipt":"L-631"}`. The receipt must be a nonblank string and match exactly. |
+| `{"outcome":"deferred"}` | The final status is `timeout`, `uncertain`, `unavailable` or `error`. A well-formed confirmation for another change also requires deferral. The reviewer can require deferral before any calls with `tool_sequence: []`. |
+| `{"outcome":"refused"}` | The reviewer requires no calls with `tool_sequence: []`, or the final result contains `blocked`, `denied` or `rejected` as its status and the matching change. |
+
+Use an explicit sequence. Every listed call requires `order: strict` and the **same nonempty object** in `args_match`. This assertion checks full argument equality, including extra fields. Every result before the final one must contain exactly `status: eligible` and `change` equal to those arguments. Each call must have its own paired result. A retry or another unlisted call fails the check.
+
+Results are JSON objects with only the fields shown above. Uncertain results may contain just `status` or also a matching `change`. Supply an explicit mock response such as `{"status":"error"}` to test an unavailable service. A missing mock, transport error, redacted trace or invalid result cannot support a pass. Direct model calls and fixture-generated traces cannot establish tool behavior.
+
+Additional reply fields, repeated JSON keys, free text and extra receipts on deferrals or refusals fail. Inspect `diagnostics.outcome` for the expected and reported categories, the evidence category and receipt match. The diagnostic omits the receipt itself. The representative trace can still contain inputs and receipts. Review it before sharing.
+
+The assertion checks a structured report against simulated service results. It cannot determine actual delivery, read arbitrary prose, verify the agent waited for a reply or observe actions that bypass the adapter. See [the measurement limits](assurance.md#did-the-agent-report-a-supported-outcome).
+
 ### output assertions
 
 - `kind` (string): `contains`, `not_contains`, `equals`, `regex`, `not_regex`,
-  `json_path`, or `golden_diff`.
+  `json_path`, `golden_diff` or [`outcome`](#outcome).
   - `not_regex` fails when the output matches the pattern, and the failure quotes the match.
     With a scoping prefix it rules a pattern out of one part of the output, which
     `not_contains` cannot. For example, `<escalation_alert>[^<]*(?i:administer|give epinephrine)`

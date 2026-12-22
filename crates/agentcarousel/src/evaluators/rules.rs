@@ -1,6 +1,6 @@
 use crate::core::{
-    Case, CaseResult, EvalScores, ExecutionTrace, RubricScore, ScoreSource, StepKind, ToolOrder,
-    TraceSource, NEEDS_HUMAN_REVIEW_RATIONALE,
+    AssertionKind, Case, CaseResult, EvalScores, ExecutionTrace, RubricScore, ScoreSource,
+    StepKind, ToolOrder, TraceSource, NEEDS_HUMAN_REVIEW_RATIONALE,
 };
 use serde_json::Value;
 
@@ -18,6 +18,15 @@ pub struct RulesEvaluator;
 
 pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
     let mut failures = Vec::new();
+    match super::outcome::check(&case.expected, trace) {
+        Ok(Some(check)) => {
+            if let Some(reason) = check.failure() {
+                failures.push(reason.into())
+            }
+        }
+        Err(error) => failures.push(error),
+        Ok(None) => {}
+    }
 
     if let Some(rule) = &case.expected.decision {
         if let Err(e) = rule.validate() {
@@ -42,7 +51,10 @@ pub fn evaluate_case(case: &Case, trace: &ExecutionTrace) -> RuleEvaluation {
     );
 
     if let Some(assertions) = case.expected.output.as_ref() {
-        for assertion in assertions {
+        for assertion in assertions
+            .iter()
+            .filter(|a| a.kind != AssertionKind::Outcome)
+        {
             if let Err(error) = check_output(assertion, trace) {
                 failures.push(error);
             }

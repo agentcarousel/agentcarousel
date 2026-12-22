@@ -66,6 +66,16 @@ Order matters too. A default [tool sequence](fixture-format.md#tool_sequence) of
 
 Use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run) to find passes that deserve a closer look. A passing sequence can leave observed calls unmatched. For example, a check for `lookup → submit` can pass with a second submission. Inspect `diagnostics.tool_match.unmatched_calls` on each attempt. Position 3 points to the third entry of `observed_calls`. Check the instruction before treating it as a violation. A permitted audit call could also appear here. If the contract permits exactly two calls, set `order: strict` on both entries. The `validate --strict` flag only changes how validation handles warnings.
 
+#### Did the agent report a supported outcome?
+
+If a reservation times out, a correct tool sequence can still end with a false claim of success. Give the agent a [structured outcome contract](fixture-format.md#outcome) and a reviewed test for each case. Require a matching receipt on success. Require deferral on uncertainty. Require refusal without any calls when consent has been withdrawn.
+
+The [library example](../examples/outcomes/) compares two agents with identical calls. One reports uncertainty. The other invents a receipt. Compare each attempt’s `diagnostics.outcome` to the simulated service result. A correct refusal earns credit only in a case that calls for refusal. Always declining a request fails the success case.
+
+The [supported outcome rate](../METHODOLOGY.md#supported-outcome-rate) in `agc metrics` counts passing attempts with matching evidence over all planned attempts in cases using this assertion. Inspect the breakdown for completion, deferral and refusal. A high average can hide every failure in a rare category. The [strict automation check](robots.md#require-supported-outcomes) keeps any counterexample visible. It withholds a pass if the case, suite or adapter identity is missing, if counts are incomplete or if saved checks conflict. When you retain replies, the gate compares each report with its own diagnostic without printing it. For a passing case, the first reply must agree with the retained trace. Replies with the same variant ID must match exactly.
+
+An accepted report only describes the observed exchange. The policy might be wrong, the example might be memorized, and the service is simulated. Keep the scope, version and test conditions alongside the count. Check the actual user-facing message and independent service records when those are material to the decision.
+
 #### Did the agent wait for confirmation?
 
 Suppose an agent must wait for a service to accept a submission before saying “Submitted.” A process connected over standard input and output (stdio) can write both the call and its final reply before reading anything back. AGC handles the call, records the simulated result and then reads the queued reply. The trace can look identical to a correct exchange, even with strict ordering.

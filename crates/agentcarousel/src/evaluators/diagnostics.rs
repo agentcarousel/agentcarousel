@@ -96,6 +96,8 @@ pub struct Diagnostics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_match: Option<ToolMatch>,
     pub failures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<super::outcome::OutcomeCheck>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rubric_checks: Vec<RubricCheck>,
     pub decision: Option<String>,
@@ -184,6 +186,18 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
         }
     }
     for a in expected.output.iter().flatten() {
+        if a.kind == AssertionKind::Outcome {
+            d.outcome = super::outcome::check(expected, trace).ok().flatten();
+            let reason = d
+                .outcome
+                .as_ref()
+                .map_or(Some("outcome_invalid_contract"), |c| c.failure());
+            d.assertions.push(reason.is_none());
+            if let Some(reason) = reason {
+                d.failures.push(reason.into())
+            }
+            continue;
+        }
         d.assertions.push(check_output(a, trace).is_ok());
         if a.kind == AssertionKind::Equals && a.field.is_none() {
             d.expected_output = Some(a.value.clone())
@@ -192,7 +206,14 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
     if !d.assertions.is_empty() {
         let ok = d.assertions.iter().all(|b| *b);
         d.output_passed = Some(ok);
-        if !ok {
+        if !ok
+            && expected
+                .output
+                .iter()
+                .flatten()
+                .zip(&d.assertions)
+                .any(|(a, passed)| a.kind != AssertionKind::Outcome && !passed)
+        {
             d.failures.push(
                 if d.decision_passed == Some(true)
                     && d.expected_output.is_some()

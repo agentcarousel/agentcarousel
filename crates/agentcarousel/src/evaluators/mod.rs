@@ -6,6 +6,7 @@ mod assertions;
 pub mod diagnostics;
 mod golden;
 mod judge;
+pub mod outcome;
 mod process;
 mod rules;
 mod trait_def;

@@ -167,6 +167,8 @@ Run the same commands from your application directory. Install its dependencies 
 
 Check tool calls and simulated results in review. Before the first run, inspect the proposed execution details. Approval lets application code run as you. Only intercepted tools receive simulated results. Your application still chooses its own model.
 
+An agent can call the right tool and still tell a user their reservation succeeded after a timeout. [Try the library example from source](examples/outcomes/) to measure how often the report matches the evidence, including when the agent should defer or refuse.
+
 ### Read the result
 
 Five rotations give every case five attempts. A case can consistently give the wrong answer or vary between attempts. Inspect the individual outcomes with `agc report show <run-id> --verbose`. The first complete passing run establishes a baseline. Future compatible runs compare against it and save an archive under `.agc/evidence/`. AGC verifies archive integrity. Review the test expectations and application outputs to assess correctness.
@@ -205,7 +207,7 @@ Replace values in angle brackets with your own. Find run IDs with `agc report li
 | `agc report` | Browse saved runs or inspect one in detail. | `list`, `show <run_id> --json` |
 | `agc compare` | Check for regressions against a baseline. | `tag <run_id> --name stable`, then `--latest --baseline stable` |
 | `agc promote` | Save passing outputs as expected results for future tests. | `agc promote <run_id>` |
-| `agc metrics` | Measure drift and coverage. | `--skill <name>`, `--limit 10` |
+| `agc metrics` | Measure drift, coverage and supported outcomes. | `--skill <name>`, `--limit 10` |
 | `agc scope` | Define risks and check test coverage for each one. | `init`, `check` |
 | `agc compliance` | Map results to framework controls and find gaps. | `report`, `gaps --framework eu-ai-act` |
 | `agc bundle` | Package a test suite or check its file hashes. | `pack --out suite.tar.gz`, `verify` |

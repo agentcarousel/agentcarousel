@@ -2,6 +2,16 @@
 
 AgentCarousel runs the same test tasks against an AI agent so you can see what changes from one version to the next. This page lists what changed in each release.
 
+## 0.18.0 — 2026-12-22
+
+You can now check whether an agent’s structured reply matches the simulated
+tool result for the action you reviewed. The [library example](examples/outcomes/)
+shows how to catch an agent that reports a successful reservation after a timeout.
+
+Use `agc robots results RUN_ID --require-outcomes` to require a passing outcome
+for every expected attempt. Incomplete or conflicting evidence blocks a pass.
+These checks cover only the exchanges the adapter observed.
+
 ## 0.17.0 — 2026-12-21
 
 This release redesigns the CLI around four commands. Run `agc init`, `agc discover`
