@@ -837,7 +837,7 @@ An unsigned manifest proves the files are consistent with each other, not that t
 
 For a [carousel](carousel.md), verification also checks each run and recomputes the index, summary, CSV and report. The supplied key applies only to the outer manifest.
 
-Check an evidence bundle produced by `agc export`. An intact archive can record a failed evaluation. When you export the [run with an invented receipt](../examples/outcomes/#make-one-controlled-mistake), `agc verify --json` exits 0. The JSON reports `integrity_only` in `data.status` and `fail` in `data.evaluation`.
+Check an evidence bundle produced by `agc export`. An intact archive can record a failed evaluation. For example, export the [run with an invented receipt](../examples/outcomes/#make-one-controlled-mistake) as `premature.tar.gz`. From the same directory, run `agc verify premature.tar.gz --json`. The command exits 0 and reports `integrity_only` in `data.status` and `fail` in `data.evaluation`.
 
 ```bash
 agc verify agentcarousel-evidence-<run-id>.tar.gz
