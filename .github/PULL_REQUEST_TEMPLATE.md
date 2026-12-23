@@ -8,9 +8,12 @@
 
 ## Verification
 
-- [ ] `cargo fmt --all`
-- [ ] `cargo clippy -p agentcarousel --all-targets --all-features -- -D warnings`
-- [ ] `cargo test --all`
+- [ ] `cargo fmt --check`
+- [ ] `cargo clippy --locked --all-targets --all-features -- -D warnings`
+- [ ] `cargo test --locked --all-features`
+- [ ] `cargo build --locked -p agentcarousel --all-features`
+- [ ] `./target/debug/agc robots map`
+- [ ] Ran changed examples and recorded expected failures, actual exit codes and any skipped checks
 - [ ] Updated docs or examples when behavior changed
 - [ ] Updated `docs/assurance-code-map.md` in this PR if an assurance capability or a referenced function, record or test changed
 - [ ] Checked the diff for secrets, credentials, and private/customer data

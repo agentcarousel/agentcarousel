@@ -6,13 +6,13 @@ AgentCarousel tests AI agents with repeatable tasks. You can help by improving t
 
 ## Security
 
-Do **not** open a public issue for undisclosed vulnerabilities. See [SECURITY.md](SECURITY.md).
+Keep undisclosed vulnerabilities out of public issues, pull requests and discussions. See [SECURITY.md](SECURITY.md#reporting-a-vulnerability) for private reporting instructions.
 
 ---
 
 ## Start contributing
 
-Browse open issues or open a new issue to discuss a larger change before investing significant time. For a small, focused fix, you can submit a pull request directly. Please keep proposals and examples free of credentials, customer data, and private business information.
+Browse [open issues](https://github.com/agentcarousel/agentcarousel/issues) or [file a bug report or feature request](https://github.com/agentcarousel/agentcarousel/issues/new/choose) to discuss a larger change. For a small, focused fix, you can submit a pull request directly. Please keep proposals and examples free of credentials, customer data, and private business information.
 
 ---
 
@@ -62,28 +62,35 @@ Maintainers review focused, well-described pull requests. A linked issue helps w
 
 ## Five-minute dev loop
 
-Requires stable Rust (1.95+; the repo pins a toolchain in `rust-toolchain.toml`).
+Use rustup so Cargo runs with the toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). CI also checks the [minimum supported Rust version](crates/agentcarousel/Cargo.toml), currently 1.95.
+
+If you need a fresh checkout, run `git clone https://github.com/agentcarousel/agentcarousel` and then `cd agentcarousel`. From the repository root, build the CLI, check the code map and validate each project. The smoke test replays saved replies offline and needs no API key.
 
 ```bash
-git clone https://github.com/agentcarousel/agentcarousel && cd agentcarousel
-cargo build -p agentcarousel                         # debug binary at target/debug/agc
-cargo test --all                                     # unit and integration tests, all offline
-for project in skills/* agents/*; do ./target/debug/agc validate "$project"; done
-./target/debug/agc test skills/ambient-scribe --filter-tags smoke --offline true   # offline smoke run, no API key
+cargo build --locked -p agentcarousel --bin agc
+./target/debug/agc robots map
+for project in skills/* agents/*; do
+  ./target/debug/agc validate "$project"
+done
+./target/debug/agc test skills/ambient-scribe --filter-tags smoke --offline true
 ```
 
-Before you push, run the same gates CI runs:
+Each project should validate. The cases tagged `smoke` should pass and the remaining cases should appear as skipped.
+
+When changing documentation, run each changed example from its stated directory and compare the actual exit code with the expected one. In the [library walkthrough](examples/outcomes/), one agent deliberately reports a reservation after a timeout. Both the evaluation and the outcome check should exit 1 for that error.
+
+Before you push, run these checks from the repository root.
 
 ```bash
-cargo fmt --all
-cargo clippy -p agentcarousel --all-targets --all-features -- -D warnings
-cargo test --all
-cargo build --release
+cargo fmt --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-features
+cargo build --locked -p agentcarousel --all-features
 ```
 
-CI also checks the minimum Rust version, unused dependencies (`cargo machete`), workflow safety, and dependency advisories. Maintainers can follow the [release guide](docs/releasing.md).
+The [CI workflow](.github/workflows/agentcarousel.yml) also checks for unused dependencies with `cargo machete`, checks shell scripts with ShellCheck and audits workflows with zizmor. A [separate security audit](.github/workflows/audit.yml) checks dependency advisories. Maintainers can follow the [release guide](docs/releasing.md).
 
-To install your build: `cargo install --path crates/agentcarousel --locked` puts `agc` in `~/.cargo/bin`.
+To install your build locally, run `cargo install --path crates/agentcarousel --locked`. Cargo puts `agc` in `~/.cargo/bin` by default.
 
 ---
 
@@ -91,13 +98,13 @@ To install your build: `cargo install --path crates/agentcarousel --locked` puts
 
 When you add, change or remove an assurance capability, update the [assurance code map](docs/assurance-code-map.md#maintaining-this-map) in the same pull request. Keep its links current when moving code, records or tests. Update the [walkthrough](docs/assurance.md) if the change affects what users can conclude.
 
-Keep new machine-readable and agent-specific commands under [`agc robots`](docs/robots.md). Run `agc robots map` to check the line ranges in the code map.
+Keep new machine-readable and agent-specific commands and flags under [`agc robots`](docs/robots.md). Run `./target/debug/agc robots map` from the repository root to check the line ranges with your build.
 
 Everything is in one crate, `crates/agentcarousel/src/`.
 
 | Directory | What is there |
 |---|---|
-| `cli/` | One file per command (`eval.rs`, `export.rs`, `verify.rs`, ...). `cli/mod.rs` has the command list and the help groups. |
+| `cli/` | The `Command` enum in [`cli/mod.rs`](crates/agentcarousel/src/cli/mod.rs) lists top-level commands. [`cli/robots.rs`](crates/agentcarousel/src/cli/robots.rs) defines the `agc robots` subcommands in `Action`. |
 | `fixtures/` | Loading and schema-checking `cases.yaml`, and the mock engine that answers tool calls. |
 | `runner/` | Running cases: `executor.rs` and `orchestration.rs` (the eval loop), `generator.rs` (model calls), `agent_adapter.rs` (agent transports), `batch.rs`. |
 | `evaluators/` | Scoring: `rules.rs`, `golden.rs`, `process.rs`, `judge.rs` (the LLM judge). |
@@ -107,7 +114,15 @@ Everything is in one crate, `crates/agentcarousel/src/`.
 
 Tests are in `crates/agentcarousel/tests/` (CLI behavior) and next to the code they cover.
 
-To add a command: create `cli/<name>.rs`, register it in the `Command` enum in `cli/mod.rs`, and add it to `HELP_GROUPS` there. A test fails if a command has no help group.
+### Check command help
+
+[`cli/help.rs`](crates/agentcarousel/src/cli/help.rs) groups top-level commands under **Getting started**, **Results and evidence** and **Advanced commands**. New top-level commands default to the last group. For each new help page, add three examples in [`cli/help/examples.rs`](crates/agentcarousel/src/cli/help/examples.rs).
+
+```bash
+cargo test --locked --lib every_help_page_fits_and_its_examples_parse
+```
+
+Expect one test to pass. It checks that help lines stay under 80 columns, that visible subcommands appear and that the examples parse. Run the examples separately to check their behavior.
 
 ---
 
