@@ -4,6 +4,8 @@
 
 AgentCarousel (`agc`) reads your agent or skill instructions and proposes tests. You review the scenarios, edit the expected outcomes and approve the tests. Then `agc` runs each test repeatedly to measure how often your agent gets it right.
 
+You can try two examples without a model. [Catch a medication error in a saved note](#quick-start) with just `agc`. If you have Python 3 and a source checkout, [spot a false reservation confirmation](examples/outcomes/).
+
 ## Quick start
 
 Try a clinical scribe with a synthetic transcript.
@@ -15,21 +17,28 @@ Audio at 0:32: “Yes. Keep taking trazodone, fifty milligrams at bedtime.”
 Simplified draft: Keep taking tramadol 50 mg at bedtime.
 ```
 
-Use macOS or Linux, Bash or Zsh, curl and tar. The replay runs offline after installation. No API key or model download is needed.
+Use Bash or Zsh on macOS or Linux. The replay runs offline with no API key or model.
 
-**1. Get ready.** Start in an empty directory. Stay in the same terminal. Install AgentCarousel 0.17.0 using the release installer, or [build the release candidate from source](#installation) if the release is pending. After building, return to the empty directory with `agc` on your PATH.
+### 1. Get ready
+
+Choose one method and stay in the same terminal.
+
+- **From source.** [Build the CLI from the 0.18.0 checkout](#installation). Skip the entire installer block below, including its `PATH` change.
+- **From a release.** Once 0.18.0 is available on [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases), run this block. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
 
 ```sh
-curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.17.0 sh
+curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.18.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 agc --version
 ```
 
-Check that the version reads `agc 0.17.0`.
+#### Set up the replay
 
-Copy this block to create a simplified, one-case replay based on the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The saved response represents the medication, dose and timing in the generated note.
+Check that `agc --version` prints `agc 0.18.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication.
 
 ```sh
+replay=$(mktemp -d)
+cd "$replay"
 mkdir -p fixtures/clinical-scribe mocks
 cat > fixtures/clinical-scribe/cases.yaml <<'YAML'
 schema_version: 1
@@ -52,13 +61,17 @@ cat > mocks/clinical-scribe.json <<'JSON'
 JSON
 ```
 
-**2. Run the test.** Expect one deliberate failure.
+### 2. Run the test
+
+Expect one deliberate failure.
 
 ```sh
 agc test --offline true
 ```
 
-**3. Read the result.** An interactive terminal shows these excerpts. When output is redirected, AGC returns JSON.
+### 3. Read the result
+
+An interactive terminal shows these excerpts. Timing varies. When output is redirected, AGC returns JSON.
 
 ```text
 ❌  FAIL  medication-name                           (0.1s)
@@ -101,14 +114,18 @@ The recording shows the second run on the 0.17.0 source build at 12× speed. [Re
 
 ## Installation
 
-The four-command workflow requires **AgentCarousel 0.17.0** or later. Check `agc --version` before starting. To build [this version](CHANGELOG.md) from source, run these commands at the root of the checkout with Rust 1.95 or later.
+The four-command workflow requires **AgentCarousel 0.17.0** or later. These examples use [AgentCarousel 0.18.0](CHANGELOG.md).
+
+To build from source, start at the root of the 0.18.0 checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](rust-toolchain.toml).
 
 ```sh
-cargo build --locked --bin agc
+cargo build --locked -p agentcarousel --bin agc
 export PATH="$PWD/target/debug:$PATH"
 agc --version
 agc carousel --help
 ```
+
+Look for `agc 0.18.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay), then return to the checkout root for the other examples.
 
 <details>
 <summary>Other ways to install a released version</summary>
@@ -185,7 +202,7 @@ From the checkout root, run `python3 scripts/getting-started.py` for the [guided
 
 ## CLI commands
 
-These commands describe AgentCarousel 0.17.0.
+These commands describe AgentCarousel 0.18.0.
 
 Use `agc --help` to list commands and `agc eval --help` to see every option for a command.
 Replace values in angle brackets with your own. Find run IDs with `agc report list`.
@@ -207,6 +224,7 @@ Replace values in angle brackets with your own. Find run IDs with `agc report li
 | `agc report` | Browse saved runs or inspect one in detail. | `list`, `show <run_id> --json` |
 | `agc compare` | Check for regressions against a baseline. | `tag <run_id> --name stable`, then `--latest --baseline stable` |
 | `agc promote` | Save passing outputs as expected results for future tests. | `agc promote <run_id>` |
+| [`agc robots`](docs/robots.md) | Inspect commands and saved results for automation. | `agc robots results <run_id> --require-outcomes` |
 | `agc metrics` | Measure drift, coverage and supported outcomes. | `--skill <name>`, `--limit 10` |
 | `agc scope` | Define risks and check test coverage for each one. | `init`, `check` |
 | `agc compliance` | Map results to framework controls and find gaps. | `report`, `gaps --framework eu-ai-act` |
