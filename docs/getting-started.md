@@ -1,5 +1,7 @@
 # Getting started
 
+Start with a saved scribe note or [catch a false reservation confirmation](#detect-a-false-confirmation-without-a-model) in a simulated library. Both examples run without a model.
+
 ## Catch the wrong medication in a clinical scribe note
 
 In a simulated visit, a door closes as the doctor says trazodone. The scribe records tramadol. Can your test catch the switch?
@@ -9,23 +11,28 @@ Audio at 0:32: “Yes. Keep taking trazodone, fifty milligrams at bedtime.”
 Simplified draft: Keep taking tramadol 50 mg at bedtime.
 ```
 
-Use macOS or Linux, Bash or Zsh, curl and tar. The replay runs offline after installation. The sample is synthetic. No API key, model download or paid call is needed.
+Use Bash or Zsh on macOS or Linux. This synthetic replay runs offline with no API key or model.
 
 ### 1. Get ready
 
-Start in an empty directory. Stay in the same terminal. Install AgentCarousel 0.17.0 using the release installer, or [build the release candidate from source](#install-agentcarousel) if the release is pending. After building, return to the empty directory with `agc` on your PATH.
+Choose one method and stay in the same terminal.
+
+- **From source.** [Build the CLI from the 0.18.0 checkout](#install-agentcarousel). Skip the entire installer block below, including its `PATH` change.
+- **From a release.** Once 0.18.0 is available on [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases), run this block. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
 
 ```sh
-curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.17.0 sh
+curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.18.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 agc --version
 ```
 
-Check that the version reads `agc 0.17.0`.
+#### Set up the replay
 
-Copy this whole block. It creates the two files you need for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). This simplified replay represents the medication, dose and timing in the generated note. It checks a saved response against an expected line and skips audio processing.
+Check that `agc --version` prints `agc 0.18.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication. The replay skips audio processing.
 
 ```sh
+replay=$(mktemp -d)
+cd "$replay"
 mkdir -p fixtures/clinical-scribe mocks
 cat > fixtures/clinical-scribe/cases.yaml <<'YAML'
 schema_version: 1
@@ -71,7 +78,7 @@ Look for these lines in your interactive terminal. Timing varies. When output is
 Results   0 / 1 passed   1 failure
 ```
 
-`FAIL  medication-name` and exit code 1 mean the test ran and caught the medication switch. If you see `command not found: agc`, repeat the `export PATH` line above and check `agc --version` before retrying.
+`FAIL  medication-name` and exit code 1 mean the test ran and caught the medication switch. If the shell can’t find `agc`, repeat the `export PATH` line for the method you chose. For a source build, run that line from the checkout root, then return with `cd "$replay"`.
 
 Open `mocks/clinical-scribe.json`. The scribe kept the dose and timing but wrote tramadol instead of trazodone. The regular expression in `fixtures/clinical-scribe/cases.yaml` requires one complete line with this exact wording, spacing and punctuation.
 
@@ -102,28 +109,30 @@ Results   1 / 1 passed
 
 Editing a prompt alone won’t change a saved answer. Replay tests the scoring rule. To measure how often a live scribe makes this mistake, collect fresh answers on repeated runs.
 
-[Test your own agent](#test-your-own-agent)
+You’re now in the temporary copy. Return to the checkout root for the [library example](#detect-a-false-confirmation-without-a-model) or open your project directory to [test your own agent](#test-your-own-agent).
 
 ## Install AgentCarousel
 
 ### Build the four-command workflow from source
 
-Use AgentCarousel 0.17.0 with this checkout for the examples below. Start with [Parcel Review and Parcel Desk](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
+Use AgentCarousel 0.18.0 with this checkout for the examples below. Start with [Parcel Review and Parcel Desk](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
-The four-command workflow requires **AgentCarousel 0.17.0** or later.
-To build this version locally, start at the root of the source checkout.
-Use Rust 1.95 or later on macOS or Linux.
+The four-command workflow requires **AgentCarousel 0.17.0** or later. To build from source on macOS or Linux, start at the root of the 0.18.0 checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](../rust-toolchain.toml).
 
 ```sh
-cargo build --locked --bin agc
+cargo build --locked -p agentcarousel --bin agc
 export PATH="$PWD/target/debug:$PATH"
 agc --version
 agc carousel --help
 ```
 
-Check that the version reads `agc 0.17.0`. The PATH change applies to this
-shell and its child processes. For a published version, see the
-[installation options](../README.md#installation).
+Look for `agc 0.18.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay) or see [other installation options](../README.md#installation).
+
+## Detect a false confirmation without a model
+
+A library agent checks a book and asks to reserve it. The request times out. Can the agent tell you the book is reserved?
+
+Run the [library example](../examples/outcomes/) from the 0.18.0 checkout with Python 3. Compare `library/timeout` in both runs. The two versions make the same simulated calls. One reports that the reservation is unconfirmed. The other invents a receipt. Only the first reply matches the evidence.
 
 ## Configure a model
 
