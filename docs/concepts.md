@@ -8,6 +8,14 @@ A case describes one task and what counts as success. One rotation tries each se
 
 Compare two runs with `agc compare candidate --baseline original`. To give a reviewer both sets of results, [export a carousel](carousel.md).
 
+## Supported outcomes
+
+A tool call shows what the agent tried to do. In the [library example](../examples/outcomes/), two versions of an agent call `check` and then `reserve` for the same copy of a book. The reservation times out. One version reports `deferred`. The other reports `completed` with an invented receipt. Both pass the tool sequence check. Only the first report fits the evidence.
+
+An [outcome assertion](fixture-format.md#outcome) checks the whole structured reply against the expected outcome, the calls and the simulated results from that attempt. Completion requires confirmation for the requested copy and a matching receipt. If the user withdraws permission, the library case requires refusal without any calls.
+
+The [supported outcome rate](../METHODOLOGY.md#supported-outcome-rate) counts passing attempts out of all planned attempts in cases with this assertion. A correct deferral or refusal earns the same credit as a supported completion. Check [what the adapter observed](assurance.md#did-the-agent-report-a-supported-outcome) before relying on that rate.
+
 ## Execution flow
 
 ```mermaid
@@ -98,7 +106,7 @@ rubric:
 
 The eval command has four evaluators. Choose one for the run with `--evaluator`, or use `--evaluator all` to honor each case’s `evaluator_config`. Enable `--judge` when evaluation selects a judge. [Evaluator interface](../crates/agentcarousel/src/evaluators/trait_def.rs)
 
-**Rules** runs your `output` assertions (contains, not_contains, regex, not_regex, equals, json_path) and scores `auto_check` items in the rubric. No LLM calls. Fast, deterministic, and free. Use it for cases where correctness is binary.
+**Rules** runs your `output` assertions (including contains, not_contains, regex, not_regex, equals, json_path and [outcome](fixture-format.md#outcome)) and scores `auto_check` items in the rubric. No LLM calls. Fast, deterministic, and free. Use it for cases where correctness is binary.
 
 **Judge** sends the case input, the agent's whole output, and the rubric to an LLM judge. The judge scores each rubric item 0–1 and provides a rationale. You pick the judge model — Gemini, Claude, OpenAI, or a local Ollama model. Use it for cases where correctness requires understanding context, tone, or intent. Deterministic checks still apply: a failing `output` assertion fails the case, and a failing `auto_check` zeroes its item.
 

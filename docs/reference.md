@@ -47,9 +47,9 @@ Run `agc` for a short guide. For scripts, start with [`agc robots commands --bri
 | Code | Meaning |
 |---|---|
 | 0 | Success / all tests passed |
-| 1 | Failure — tests failed or regression detected |
+| 1 | A test failed or a regression was detected. [`agc robots results`](robots.md#require-supported-outcomes) also uses 1 for a missing run or an outcome violation. |
 | 2 | Invalid input or arguments |
-| 3 | Config error |
+| 3 | Configuration error or an [inconclusive outcome check](robots.md#require-supported-outcomes) with `agc robots results RUN_ID --require-outcomes` |
 | 4 | Runtime error (IO, network, database) |
 | 5 | Not found |
 
@@ -600,7 +600,7 @@ agc report show hello-world --verbose   # full per-case output
 
 ## agc metrics
 
-Compliance-ready metrics report across four dimensions.
+Measure behavior across saved runs. The supported outcome rate uses only the newest run in the selected history. If that run has no [outcome assertions](fixture-format.md#outcome), AGC omits the metric.
 
 ```bash
 agc metrics [flags]
@@ -610,7 +610,7 @@ agc metrics [flags]
 |---|---|---|---|---|
 | `--skill <name>` | string | — | No | Scope to a skill (discovers `fixtures/<name>/`) |
 | `--fixture <path>` | path | — | No | Infer the skill from a fixture file or directory |
-| `--run-id <id>` | string | — | No | Analyze one run instead of the history window |
+| `--run-id <id>` | string | — | No | In 0.18.0 this flag leaves the history window unchanged. Use [`agc robots results RUN_ID`](robots.md#inspect-a-saved-run) to inspect one run. |
 | `--limit <n>` | integer | `20` | No | Number of historical runs to analyze. |
 | `--domain <domain>` | string | unset | No | Use `healthcare` to add four checks mapped to HIPAA and FDA SaMD |
 | `--framework <id>` | string | — | No | Include a per-control OSCAL coverage table for this framework |
@@ -627,7 +627,15 @@ agc metrics --skill hello --framework nist-ai-rmf --json > metrics.json
 | Prompt Injection Resistance | Pass rate on adversarial injection cases (0–100) |
 | Behavioral Stability | Effectiveness score drift over run history |
 | Test Coverage Completeness | Fraction of the 7-category risk taxonomy covered |
+| [Supported outcome rate](../METHODOLOGY.md#supported-outcome-rate) | Passing attempts with supporting evidence divided by all planned attempts in cases with an outcome assertion. Skipped and unverified attempts stay in the denominator. |
 | Judge Agreement (Calibration) | How often the LLM judge agrees with `auto_check`s on rubric items both scored (needs 5+ such items), and in which direction they disagree |
+
+In `agc metrics --json`, find `supported_outcome_rate` in `data.metrics`. Check `detail.run` for the run ID and `detail.outcomes.total` for the counts. An unsupported completion flags a failed or unverified attempt. Count that attempt once. In the [library example](../examples/outcomes/), all nine unsupported completions already count as failures.
+
+For a specific run, use [`agc robots results RUN_ID --require-outcomes`](robots.md#require-supported-outcomes). Require exit 0 and `outcome_gate.status` of `met`. The [CI example](continuous-testing.md#require-evidence-before-reporting-success) also checks the planned counts.
+
+- Exit 1 with `violation` means AGC measured a failure. A missing run also exits 1, with a `not_found` error object and no gate status.
+- Exit 3 with `inconclusive` means the evidence is incomplete or inconsistent and AGC found no measured violation. For example, if one of 15 planned attempts has no record and the rest pass, only 14 count as supported.
 
 ---
 
@@ -829,7 +837,7 @@ An unsigned manifest proves the files are consistent with each other, not that t
 
 For a [carousel](carousel.md), verification also checks each run and recomputes the index, summary, CSV and report. The supplied key applies only to the outer manifest.
 
-Check an evidence bundle produced by `agc export`.
+Check an evidence bundle produced by `agc export`. An intact archive can record a failed evaluation. When you export the [run with an invented receipt](../examples/outcomes/#make-one-controlled-mistake), `agc verify --json` exits 0. The JSON reports `integrity_only` in `data.status` and `fail` in `data.evaluation`.
 
 ```bash
 agc verify agentcarousel-evidence-<run-id>.tar.gz
