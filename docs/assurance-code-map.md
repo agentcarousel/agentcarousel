@@ -2,7 +2,7 @@
 
 When a result looks wrong, find the first step where the evidence stopped supporting the claim. Start with the [plain-English walkthrough](assurance.md). Use this map to find the Rust function that makes the decision, the data it reads and a test that exercises it.
 
-**Keep three decisions separate.** Review decides whether a test can run. Evaluation decides whether an observed attempt met its checks. Verification decides whether the saved evidence is intact and conforms to the supported format. None of these decisions grants approval to deploy an agent.
+**Keep the decisions separate.** Review decides which tests to accept. Controlled execution requires its own permission. Evaluation decides whether an observed attempt met its checks. Verification decides whether the saved evidence is intact and conforms to the supported format. None of these decisions grants approval to deploy an agent.
 
 ## Find the smallest useful range
 
@@ -64,6 +64,19 @@ Follow one attempt through the internal [runtime contracts](../crates/agentcarou
 | [`submit` 168–182](../crates/agentcarousel/src/runtime/contracts.rs#L168-L182) | The recorder sees each request before the environment decides whether to act. Only the environment supplies a capture. Only the correlated tool reply returns to the runtime. | [`denied_calls_remain_visible_and_unsupported_tools_stop_the_attempt` 297–316](../crates/agentcarousel/src/runtime/contracts/tests.rs#L297-L316) distinguishes a rejected call from a model that cannot request tools. |
 
 [`run_attempt` 187–211](../crates/agentcarousel/src/runtime/contracts.rs#L187-L211) finishes the record even when the attempt fails. [`check` 142–145](../crates/agentcarousel/src/runtime/contracts.rs#L142-L145) preserves a failure if the runtime ignores it. See [`a_runtime_cannot_hide_execution_or_recording_errors` 406–449](../crates/agentcarousel/src/runtime/contracts/tests.rs#L406-L449) and [`abandoning_a_pending_call_keeps_the_request_and_blocks_success` 452–476](../crates/agentcarousel/src/runtime/contracts/tests.rs#L452-L476). Inspect the test recorder's `Journal` and terminal response together. These in-memory records carry no score and do not change saved runs.
+
+### What authorizes controlled execution?
+
+The host supplies an independent `ExecutionReviewer` and the current workspace. This library check holds the grant in memory. It writes no approval or execution record. A digest alone cannot establish consent or prove an effect.
+
+Inspect `ExecutionPlan::spec()`, `inputs()` and `digest()` together. The portable digest covers the policy version, validated proposal and SHA-256 hashes of the input bytes. File rules and input hashes are sorted by relative path. Process arguments keep their original order. The local binding also covers the workspace path and directory identity. Keep `local_binding()` outside the project and exported evidence.
+
+| Question | Code to inspect | What to challenge |
+|---|---|---|
+| What can be proposed? | [`validate` 192–236](../crates/agentcarousel/src/runtime/permissions.rs#L192-L236), [`valid_arguments` 166–189](../crates/agentcarousel/src/runtime/permissions.rs#L166-L189) | Check the entry, exact named arguments, literal argument vector, resource limits and image pin in [`invalid_images_arguments_entries_and_limits_have_no_grant` 432–498](../crates/agentcarousel/tests/execution_permissions.rs#L432-L498). |
+| Which files reach the backend? | [`validate_files` 121–164](../crates/agentcarousel/src/runtime/permissions.rs#L121-L164), [`open_input` 244–269](../crates/agentcarousel/src/runtime/permissions.rs#L244-L269), [`capture` 355–385](../crates/agentcarousel/src/runtime/permissions.rs#L355-L385) | Compare [`approved_dispatch_contains_only_reviewed_bytes` 114–156](../crates/agentcarousel/tests/execution_permissions.rs#L114-L156) with [`links_and_non_regular_inputs_cannot_replace_reviewed_files` 397–429](../crates/agentcarousel/tests/execution_permissions.rs#L397-L429). Only the stored bytes may be copied. Review their contents for secrets even when the names pass validation. Capture fails closed outside Unix. |
+| Can the project grant permission? | [`review` 430–443](../crates/agentcarousel/src/runtime/permissions.rs#L430-L443) | Try forged flags and a declined review in [`only_separate_user_review_can_grant_execution` 69–111](../crates/agentcarousel/tests/execution_permissions.rs#L69-L111). Compare portable and local identities in [`identical_clone_cannot_inherit_local_approval` 159–186](../crates/agentcarousel/tests/execution_permissions.rs#L159-L186). |
+| Does the grant still apply? | [`authorize` 452–471](../crates/agentcarousel/src/runtime/permissions.rs#L452-L471) | Pass the actual call separately from the current proposal. [`a_request_cannot_change_the_approved_mapping` 189–216](../crates/agentcarousel/tests/execution_permissions.rs#L189-L216) denies a mismatched request. [`every_authority_change_requires_fresh_review` 219–273](../crates/agentcarousel/tests/execution_permissions.rs#L219-L273) checks revocation even after reverting a changed plan. |
 
 ### Did the observed behavior pass?
 
@@ -164,6 +177,9 @@ cargo test --locked -p agentcarousel --lib runtime::observations::tests
 
 # Check 0.18.0 projects, recorded runs, archives and both v1 transports.
 cargo test --locked -p agentcarousel --test compatibility_018 --test agent_adapter
+
+# Check user approval, workspace isolation and immutable inputs on Unix.
+cargo test --locked -p agentcarousel --test execution_permissions
 
 cargo test --locked -p agentcarousel --lib --test portable_projects conditional_codes
 

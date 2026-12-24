@@ -10,3 +10,4 @@
 pub(crate) mod contracts;
 
 pub(crate) mod observations;
+pub mod permissions;

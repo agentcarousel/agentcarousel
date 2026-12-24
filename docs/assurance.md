@@ -66,6 +66,14 @@ Order matters too. A default [tool sequence](fixture-format.md#tool_sequence) of
 
 Use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run) to find passes that deserve a closer look. A passing sequence can leave observed calls unmatched. For example, a check for `lookup → submit` can pass with a second submission. Inspect `diagnostics.tool_match.unmatched_calls` on each attempt. Position 3 points to the third entry of `observed_calls`. Check the instruction before treating it as a violation. A permitted audit call could also appear here. If the contract permits exactly two calls, set `order: strict` on both entries. The `validate --strict` flag only changes how validation handles warnings.
 
+#### Who gave permission to run project code?
+
+Accepting a test tells AGC what to check. Running project code under the controlled execution policy needs separate user approval. The host must obtain that decision independently of the model and the project. A cloned checkout cannot carry the permission with it.
+
+Suppose you approve a tool that runs `scripts/task.py` with a count of two. The permission covers the exact input bytes and relative paths, entry point, tool arguments, process arguments, permitted file changes, resource limits and Docker image digest. A request for three is denied. If an input changes or disappears, the grant is revoked. Restoring the old bytes still requires a new decision. The same rules cover Google ADK application and Local HTTP service entry points.
+
+The [permission check](assurance-code-map.md#what-authorizes-controlled-execution) is a library boundary. It returns the approved snapshot for a backend to use. It does not launch code, change legacy adapter trust, or establish that isolation held or that an action succeeded.
+
 #### Did the agent report a supported outcome?
 
 If a reservation times out, a correct tool sequence can still end with a false claim of success. Give the agent a [structured outcome contract](fixture-format.md#outcome) and a reviewed test for each case. Require a matching receipt on success. Require deferral on uncertainty. Require refusal without any calls when consent has been withdrawn.
