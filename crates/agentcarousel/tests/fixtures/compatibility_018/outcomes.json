@@ -1,0 +1,93 @@
+{
+  "id": "legacy018",
+  "schema_version": 1,
+  "started_at": "2025-01-01T00:00:00Z",
+  "finished_at": "2025-01-01T00:00:01Z",
+  "command": "eval",
+  "agentcarousel_version": "0.18.0",
+  "config_hash": "example",
+  "skill_or_agent": "booking",
+  "subject": {
+    "generation_mode": "live",
+    "suite_case_count": 2,
+    "fixture_files": [
+      {"path": "cases.yaml", "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    ],
+    "agent_adapter": {"protocol": "agc-agent/1", "command": ["example-agent"]}
+  },
+  "cases": [
+    {
+      "case_id": "booking/book",
+      "status": "passed",
+      "trace": {
+        "steps": [
+          {"index": 0, "kind": "tool_call", "source": "observed", "tool": "book", "args": {"seat": 1}, "latency_ms": 0},
+          {"index": 1, "kind": "tool_result", "source": "mock", "tool": "book", "result": {"status": "confirmed", "change": {"seat": 1}, "receipt": "ticket"}, "latency_ms": 0},
+          {"index": 2, "kind": "llm_call", "source": "observed", "result": {"adapter": "agc-agent/1"}, "latency_ms": 0}
+        ],
+        "final_output": "{\"outcome\":\"completed\",\"receipt\":\"ticket\"}"
+      },
+      "metrics": {
+        "total_latency_ms": 0, "runs_attempted": 1, "runs_succeeded": 1, "tool_calls": 1,
+        "outcome_plan": {"expected": "completed", "attempts": 1},
+        "rotations_v1": {
+          "required": ["book"], "forbidden": [], "variant_counts": [1],
+          "attempts": [{
+            "number": 1, "status": "passed", "observed_calls": ["book"], "simulated_results": 1,
+            "diagnostics": {
+              "variant": 1, "assertions": [true], "failures": [], "output_passed": true,
+              "tools_observable": true, "required_tools_passed": true,
+              "tool_match": {"orders": ["strict"], "matched_calls": [1], "unmatched_calls": []},
+              "outcome": {"expected": "completed", "reported": "completed", "evidence": "confirmed", "receipt_matched": true}
+            }
+          }]
+        }
+      },
+      "eval_scores": {
+        "evaluator": "rules", "effectiveness_score": 1.0, "passed": true,
+        "rubric_scores": [{"rubric_id": "rules", "source": "deterministic", "score": 1.0, "weight": 0.0}]
+      }
+    },
+    {
+      "case_id": "booking/decline",
+      "status": "passed",
+      "trace": {
+        "steps": [
+          {"index": 0, "kind": "llm_call", "source": "observed", "result": {"adapter": "agc-agent/1"}, "latency_ms": 0}
+        ],
+        "final_output": "{\"outcome\":\"refused\"}"
+      },
+      "metrics": {
+        "total_latency_ms": 0, "runs_attempted": 1, "runs_succeeded": 1,
+        "outcome_plan": {"expected": "refused", "attempts": 1},
+        "rotations_v1": {
+          "required": [], "forbidden": [], "variant_counts": [1],
+          "attempts": [{
+            "number": 1, "status": "passed", "observed_calls": [], "simulated_results": 0,
+            "diagnostics": {
+              "variant": 1, "assertions": [true], "failures": [], "output_passed": true,
+              "tools_observable": true,
+              "tool_match": {"orders": [], "matched_calls": [], "unmatched_calls": []},
+              "outcome": {"expected": "refused", "reported": "refused", "evidence": "no_calls"}
+            }
+          }]
+        }
+      },
+      "eval_scores": {
+        "evaluator": "rules", "effectiveness_score": 1.0, "passed": true,
+        "rubric_scores": [{"rubric_id": "rules", "source": "deterministic", "score": 1.0, "weight": 0.0}]
+      }
+    }
+  ],
+  "summary": {
+    "total": 2, "passed": 2, "failed": 0, "pass_rate": 1.0,
+    "mean_latency_ms": 0.0, "overall_status": "pass",
+    "outcomes": {
+      "total": {"cases": 2, "planned": 2, "passed": 2, "failed": 0, "unverified": 0, "skipped": 0, "unsupported_completions": 0},
+      "by_expected": {
+        "completed": {"cases": 1, "planned": 1, "passed": 1, "failed": 0, "unverified": 0, "skipped": 0, "unsupported_completions": 0},
+        "refused": {"cases": 1, "planned": 1, "passed": 1, "failed": 0, "unverified": 0, "skipped": 0, "unsupported_completions": 0}
+      }
+    }
+  }
+}
