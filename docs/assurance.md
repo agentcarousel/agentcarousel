@@ -76,6 +76,12 @@ The [supported outcome rate](../METHODOLOGY.md#supported-outcome-rate) in `agc m
 
 An accepted report only describes the observed exchange. The policy might be wrong, the example might be memorized, and the service is simulated. Keep the scope, version and test conditions alongside the count. Check the actual user-facing message and independent service records when those are material to the decision.
 
+#### Can identical answers have different evidence?
+
+An inventory agent answers “seven.” Its lookup also returned seven. An independent count found nine. To spot the disagreement, keep the answer, the tool reply and the count separate. A simulated lookup alone leaves the actual count unknown.
+
+The [offline runtime tests](assurance-code-map.md#how-does-a-runtime-share-observations) use stand-ins for each source. They also show how a denied or interrupted request can appear without a result. These tests exercise the internal interfaces. They run no project tools and establish no real inventory count.
+
 #### Did the agent wait for confirmation?
 
 Suppose an agent must wait for a service to accept a submission before saying “Submitted.” A process connected over standard input and output (stdio) can write both the call and its final reply before reading anything back. AGC handles the call, records the simulated result and then reads the queued reply. The trace can look identical to a correct exchange, even with strict ordering.

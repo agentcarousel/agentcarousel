@@ -53,6 +53,18 @@ Follow one case across these records. A display title or a requirement ID such a
 | What changes when a reviewer edits a check? | [`edit` 225–319](../crates/agentcarousel/src/cli/framework/review/editor.rs#L225-L319) stages guided changes or an [`external` 3–21](../crates/agentcarousel/src/cli/framework/review/editor.rs#L3-L21) editor result. [`repair_links` 143–223](../crates/agentcarousel/src/cli/framework/review/editor.rs#L143-L223) uses [`show_requirements` 119–141](../crates/agentcarousel/src/cli/framework/review/editor.rs#L119-L141) to display interpretations and available verified excerpts. [`persist` 974–991](../crates/agentcarousel/src/cli/framework/review.rs#L974-L991) saves the draft. | Compare `original`, `candidate.links` and `analysis.inferred_checks`. Try an invalid ID and an invalid external edit. The [terminal tests](../scripts/test-carousel-terminal.py) exercise both, including historical drafts without registers. |
 | Can the proposal become runnable? | `src/cli/framework/review.rs` [`check_rules` 698–700](../crates/agentcarousel/src/cli/framework/review.rs#L698-L700), [`ensure_resolved` 825–837](../crates/agentcarousel/src/cli/framework/review.rs#L825-L837), [`confirm_literal` 256–264](../crates/agentcarousel/src/cli/framework/review.rs#L256-L264), [`accept` 1062–1122](../crates/agentcarousel/src/cli/framework/review.rs#L1062-L1122), [`fixture` 838–971](../crates/agentcarousel/src/cli/framework/review.rs#L838-L971)<br>`src/fixtures/schema.rs` [`validate_fixture_value` 22–38](../crates/agentcarousel/src/fixtures/schema.rs#L22-L38) | Follow scripted errors in [`run` 1185–1198](../crates/agentcarousel/src/cli/framework/review.rs#L1185-L1198) and both acceptance paths in [`review` 1200–1735](../crates/agentcarousel/src/cli/framework/review.rs#L1200-L1735). Draft validation with `validate_links(false)` allows pending work. Acceptance uses `validate_links(true)`. A valid fixture shape alone cannot authorize a check. |
 
+### How does a runtime share observations?
+
+Follow one attempt through the internal [runtime contracts](../crates/agentcarousel/src/runtime/contracts.rs). The caller binds a fresh `ObservationRecorder` to the expected attempt identity and gives the `ExecutionEnvironment` any reviewed permissions. The `AgentRuntime` sees a session that exposes three operations. The recorder alone combines the sources for later evaluation.
+
+| Operation | Evidence to inspect | Offline control |
+|---|---|---|
+| [`report` 147–151](../crates/agentcarousel/src/runtime/contracts.rs#L147-L151) | Keep the runtime's selection and instruction reports distinct. An explicit decision to select no skill differs from an unavailable observation. | [`interchangeable_runtimes_cannot_turn_a_reply_into_an_observed_effect` 358–403](../crates/agentcarousel/src/runtime/contracts/tests.rs#L358-L403) compares the same answer with matching, contradictory, simulated and missing evidence. |
+| [`consult` 153–164](../crates/agentcarousel/src/runtime/contracts.rs#L153-L164) | The `ModelProvider` receives the conversation and tool definitions. Compare the returned requests with the calls actually submitted. Provider metadata goes to the recorder. | [`model_history_and_captures_stay_separate` 265–294](../crates/agentcarousel/src/runtime/contracts/tests.rs#L265-L294) follows two requests for the same tool through the next model turn, including one tool error. |
+| [`submit` 168–182](../crates/agentcarousel/src/runtime/contracts.rs#L168-L182) | The recorder sees each request before the environment decides whether to act. Only the environment supplies a capture. Only the correlated tool reply returns to the runtime. | [`denied_calls_remain_visible_and_unsupported_tools_stop_the_attempt` 297–316](../crates/agentcarousel/src/runtime/contracts/tests.rs#L297-L316) distinguishes a rejected call from a model that cannot request tools. |
+
+[`run_attempt` 187–211](../crates/agentcarousel/src/runtime/contracts.rs#L187-L211) finishes the record even when the attempt fails. [`check` 142–145](../crates/agentcarousel/src/runtime/contracts.rs#L142-L145) preserves a failure if the runtime ignores it. See [`a_runtime_cannot_hide_execution_or_recording_errors` 406–449](../crates/agentcarousel/src/runtime/contracts/tests.rs#L406-L449) and [`abandoning_a_pending_call_keeps_the_request_and_blocks_success` 452–476](../crates/agentcarousel/src/runtime/contracts/tests.rs#L452-L476). Inspect the test recorder's `Journal` and terminal response together. These in-memory records carry no score and do not change saved runs.
+
 ### Did the observed behavior pass?
 
 | Question | Code to inspect | What to challenge |
@@ -129,6 +141,9 @@ Run these commands from the repository root. These tests use local fixtures or s
 ```sh
 # Check source ranges, command discovery and JSON responses.
 cargo test --locked -p agentcarousel --test robots --test robot_mode
+
+# Inspect the fake runtimes' journals, captures and terminal responses.
+cargo test --locked -p agentcarousel --lib runtime::contracts -- --show-output
 
 # Check 0.18.0 projects, recorded runs, archives and both v1 transports.
 cargo test --locked -p agentcarousel --test compatibility_018 --test agent_adapter
