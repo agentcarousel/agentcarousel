@@ -94,6 +94,20 @@ Follow one attempt through the internal [runtime contracts](../crates/agentcarou
 | Does the single run conform? | `src/cli/export.rs` [`write_assurance_documents` 1003–1069](../crates/agentcarousel/src/cli/export.rs#L1003-L1069), [`build_manifest` 1123–1178](../crates/agentcarousel/src/cli/export.rs#L1123-L1178)<br>`src/cli/assurance.rs` [`build_evidence` 158–305](../crates/agentcarousel/src/cli/assurance.rs#L158-L305), [`semantic_violations` 844–961](../crates/agentcarousel/src/cli/assurance.rs#L844-L961), [`cross_document_violations` 1013–1098](../crates/agentcarousel/src/cli/assurance.rs#L1013-L1098)<br>`src/cli/verify.rs` [`verify` 214–371](../crates/agentcarousel/src/cli/verify.rs#L214-L371), [`check_conformance` 428–481](../crates/agentcarousel/src/cli/verify.rs#L428-L481) | Run evidence writes version 0.2.0. Check supported older documents separately. Consistent file hashes alone cannot establish consistent counts or document relationships. |
 | Does the multi-run archive agree with its members? | `src/cli/carousel.rs` [`derive` 157–255](../crates/agentcarousel/src/cli/carousel.rs#L157-L255), [`verify` 385–425](../crates/agentcarousel/src/cli/carousel.rs#L385-L425) | The carousel index has its own version, 0.1.0. Verify member archives and recompute derived results. Keep archive integrity, signature status and test outcomes separate. |
 
+### How do runtime observations fit together?
+
+The recorder supplies the expected `AttemptIdentity` independently of the events. It assigns the source at the boundary where AGC witnessed the action. Treat an application's account of a hidden action as an agent report. Never accept the application's own evidence class or sandbox identity.
+
+Inspect the ordered `Observation` records in `AttemptEvidence`. To read saved records, decode the list and bind it again to the expected identity. This checks internal consistency. It cannot authenticate an untrusted producer, grant execution permission or decide whether the attempt passed. The existing `rotations_v1` history format is unchanged.
+
+| Question | Code to inspect | Regression check |
+|---|---|---|
+| Does this event belong to this attempt? | [`valid_identity` 261–276](../crates/agentcarousel/src/runtime/observations.rs#L261-L276) and [`bind` 481–549](../crates/agentcarousel/src/runtime/observations.rs#L481-L549) check run, case, attempt, invocation, mode, runtime, model, turn and sequence. | [`every_record_must_match_the_expected_identity` 328–367](../crates/agentcarousel/src/runtime/observations/tests.rs#L328-L367) and [`turns_start_at_one_and_cannot_skip_or_go_back` 503–532](../crates/agentcarousel/src/runtime/observations/tests.rs#L503-L532) |
+| Was a skill selected, supplied or loaded? | [`observe` 444–475](../crates/agentcarousel/src/runtime/observations.rs#L444-L475) distinguishes a whole-turn gap from a recorded decision. Compare the catalog and instruction fingerprints to see which bytes were involved. | [`delivery_selection_and_loading_are_separate_observations` 156–210](../crates/agentcarousel/src/runtime/observations/tests.rs#L156-L210) and [`a_hidden_choice_is_never_a_decline` 213–246](../crates/agentcarousel/src/runtime/observations/tests.rs#L213-L246) |
+| Which result supports the check? | [`classify` 325–411](../crates/agentcarousel/src/runtime/observations.rs#L325-L411) and [`response_class` 286–319](../crates/agentcarousel/src/runtime/observations.rs#L286-L319) limit each source to the evidence it can supply. Follow the request ID and arguments through the result to the final reply and outcome check. A gap needs an explicit reason. | [`multiple_calls_keep_their_own_results_and_failed_checks` 99–153](../crates/agentcarousel/src/runtime/observations/tests.rs#L99-L153), [`only_simulation_or_capture_can_support_an_outcome` 249–312](../crates/agentcarousel/src/runtime/observations/tests.rs#L249-L312) and [`source_class_and_mode_cannot_upgrade_a_claim` 370–417](../crates/agentcarousel/src/runtime/observations/tests.rs#L370-L417) |
+
+Even identical calls have distinct IDs. A missing result for one call cannot borrow the result of another. See [`a_gap_belongs_to_the_request_that_failed` 473–500](../crates/agentcarousel/src/runtime/observations/tests.rs#L473-L500), [`requests_and_results_cannot_be_reused_or_reordered` 420–470](../crates/agentcarousel/src/runtime/observations/tests.rs#L420-L470) and [`an_interrupted_exchange_needs_explicit_gaps` 535–576](../crates/agentcarousel/src/runtime/observations/tests.rs#L535-L576).
+
 ## Debug a surprising pass
 
 Suppose the application requires `TRACE` but the agent returned `TRACE!` and the report says the case passed.
@@ -144,6 +158,9 @@ cargo test --locked -p agentcarousel --test robots --test robot_mode
 
 # Inspect the fake runtimes' journals, captures and terminal responses.
 cargo test --locked -p agentcarousel --lib runtime::contracts -- --show-output
+
+# Check turn order, request binding and evidence classes.
+cargo test --locked -p agentcarousel --lib runtime::observations::tests
 
 # Check 0.18.0 projects, recorded runs, archives and both v1 transports.
 cargo test --locked -p agentcarousel --test compatibility_018 --test agent_adapter

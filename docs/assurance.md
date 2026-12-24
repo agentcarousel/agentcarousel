@@ -88,6 +88,23 @@ Suppose an agent must wait for a service to accept a submission before saying �
 
 When robot review reports `acknowledgement_unverified`, keep that requirement open. Use [`agc robots probe-ack`](robots.md#test-a-required-acknowledgement) to hold back the response to the specific call and watch for a complete success reply. Seeing “Submitted” before sending confirmation disproves the wait on that attempt. Silence for 200 milliseconds only describes that interval. When the policy covers rejection, try a rejection and check that the agent changes its answer. An agent can wait for a reply and still ignore what it says. For stronger evidence, have the test service issue an unpredictable receipt and check that the agent returns the matching receipt when the contract allows it.
 
+#### What does a tool result establish?
+
+Suppose an agent says it wrote two files. The recorder saw two requests. The first process exited successfully and the second exited with an error. Keep both results and the original reply. A reviewer can then see which claim needs checking. Even a successful exit alone cannot establish what the file contains.
+
+The [internal runtime records](assurance-code-map.md#how-do-runtime-observations-fit-together) distinguish these sources of evidence.
+
+| Evidence | What it establishes |
+|---|---|
+| Observed | AGC saw a specific event, such as instruction delivery, a skill choice or a tool request. |
+| Independently verified | AGC captured a sandbox result or checked the reply against that result. The check can fail. |
+| Simulated | A controlled simulation supplied the result. Checks based on it have the same limit. |
+| Agent-reported | The agent described an effect that AGC could not independently confirm. |
+| Unobserved | Evidence was unavailable. A hidden skill decision leaves the choice unknown. |
+| Not tested | The evaluation left this responsibility out. |
+
+An observed decision to select no skill is different from a hidden decision. Likewise, declining a tool request leaves no evidence of execution. These distinctions describe the internal observation format. Existing runs retain the evidence they originally recorded.
+
 ### 4. Read the attempts before drawing a conclusion
 
 Run `agc carousel` with the reviewed suite. Inspect individual attempts with `agc report show RUN_ID --verbose`. Record which version, model, inputs and execution mode produced the evidence. A replay tells you how saved responses score. A live run samples the current target. A model judge can help assess meaning, but a favorable judgment cannot override a failed deterministic rule.
