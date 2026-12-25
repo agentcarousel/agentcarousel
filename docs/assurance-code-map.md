@@ -65,6 +65,12 @@ Follow one attempt through the internal [runtime contracts](../crates/agentcarou
 
 [`run_attempt` 194–218](../crates/agentcarousel/src/runtime/contracts.rs#L194-L218) finishes the record even when the attempt fails. [`check` 147–150](../crates/agentcarousel/src/runtime/contracts.rs#L147-L150) preserves a failure if the runtime ignores it. See [`a_runtime_cannot_hide_execution_or_recording_errors` 418–461](../crates/agentcarousel/src/runtime/contracts/tests.rs#L418-L461) and [`abandoning_a_pending_call_keeps_the_request_and_blocks_success` 464–492](../crates/agentcarousel/src/runtime/contracts/tests.rs#L464-L492). Inspect the test recorder's `Journal` and terminal response together. These in-memory records carry no score and do not change saved runs.
 
+#### Which installed Ollama model did the server report?
+
+Before a native model exchange, [`inspect` 270–284](../crates/agentcarousel/src/providers/ollama/mod.rs#L270-L284) checks the selected ID and SHA-256 digest against the server listing on both sides of the capability request. [`check` 79–127](../crates/agentcarousel/src/providers/ollama/settings.rs#L79-L127) rejects remote models, missing required capabilities and options outside the reported context limit. Keep the saved pin and requested settings separate from the server's numeric defaults. The returned identity can populate the attempt record. A matching listing cannot prove which weights a server actually ran or that any tool executed.
+
+Compare [`binds_exact_model_and_separates_defaults_from_requested_options` 139–178](../crates/agentcarousel/src/providers/ollama/tests.rs#L139-L178) with [`rejects_missing_or_changed_model_before_and_during_inspection` 181–199](../crates/agentcarousel/src/providers/ollama/tests.rs#L181-L199) and [`refuses_remote_unsupported_or_malformed_show_without_downgrading` 202–260](../crates/agentcarousel/src/providers/ollama/tests.rs#L202-L260). Run `cargo test -p agentcarousel --lib providers::ollama::` to include transport limits and privacy checks.
+
 ### What authorizes controlled execution?
 
 The host supplies an independent `ExecutionReviewer` and the current workspace. This library check holds the grant in memory. It writes no approval or execution record. A digest alone cannot establish consent or prove an effect.

@@ -1,6 +1,5 @@
-// Shared serde types for LLM provider HTTP requests and responses.
-// Used by both evaluators/judge.rs (blocking client) and runner/generator.rs (async client).
-// Keep provider-specific HTTP logic in each caller; only serialization shapes live here.
+// Shared serde types for legacy generator and judge requests.
+// Native Ollama discovery owns its transport in the ollama module.
 
 use serde::{Deserialize, Serialize};
 
@@ -178,3 +177,9 @@ pub struct AnthropicContent {
 }
 
 pub(crate) mod custom;
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "awaiting native chat and setup callers")
+)]
+pub(crate) mod ollama;
