@@ -50,6 +50,10 @@ impl ObservationRecorder for Journal {
         Ok(())
     }
 
+    fn consulting(&mut self, _: &ModelRequest<'_>) -> Result<(), String> {
+        Ok(())
+    }
+
     fn exchanged(
         &mut self,
         _request: &ModelRequest<'_>,
@@ -61,13 +65,13 @@ impl ObservationRecorder for Journal {
         Ok(())
     }
 
-    fn requested(&mut self, call: &ToolRequest) -> Result<(), String> {
+    fn requested(&mut self, call: &ToolRequest) -> Result<Option<String>, String> {
         if call.id.is_empty() {
             return Err("missing call id".into());
         }
         self.events
             .push(Event::Requested(call.id.clone(), call.arguments.clone()));
-        Ok(())
+        Ok(None)
     }
 
     fn resolved(
@@ -176,7 +180,11 @@ struct Stub {
 impl ExecutionEnvironment for Stub {
     type Capture = Capture;
 
-    async fn invoke(&mut self, request: &ToolRequest) -> Result<(ToolOutput, Capture), String> {
+    async fn invoke(
+        &mut self,
+        request: &ToolRequest,
+        _: Option<&str>,
+    ) -> Result<(ToolOutput, Capture), String> {
         assert_eq!(request.name, "lookup");
         match request.arguments["item"].as_u64() {
             Some(1) => Ok((
@@ -198,7 +206,11 @@ struct Disabled;
 impl ExecutionEnvironment for Disabled {
     type Capture = Capture;
 
-    async fn invoke(&mut self, _: &ToolRequest) -> Result<(ToolOutput, Capture), String> {
+    async fn invoke(
+        &mut self,
+        _: &ToolRequest,
+        _: Option<&str>,
+    ) -> Result<(ToolOutput, Capture), String> {
         Err("disabled".into())
     }
 }
@@ -454,7 +466,11 @@ async fn abandoning_a_pending_call_keeps_the_request_and_blocks_success() {
     impl ExecutionEnvironment for Stalled {
         type Capture = Capture;
 
-        async fn invoke(&mut self, _: &ToolRequest) -> Result<(ToolOutput, Capture), String> {
+        async fn invoke(
+            &mut self,
+            _: &ToolRequest,
+            _: Option<&str>,
+        ) -> Result<(ToolOutput, Capture), String> {
             std::future::pending().await
         }
     }

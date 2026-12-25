@@ -66,6 +66,7 @@ fn result(call: &Request, result: Response) -> Event {
     Returned {
         request: call.clone(),
         result,
+        tool_output: None,
     }
 }
 
@@ -573,4 +574,35 @@ fn an_interrupted_exchange_needs_explicit_gaps() {
         request(&model).classify(&unknown, Recorder),
         Err(Error::Provenance)
     );
+}
+
+#[test]
+fn a_successful_tool_reply_cannot_be_attached_to_a_denial_or_gap() {
+    let attempt = identity(Mode::Real);
+    let call = tool("one", 1);
+    for response in [
+        Response::Declined {
+            reason: "no approval".into(),
+        },
+        Response::Unavailable {
+            reason: "interrupted".into(),
+        },
+    ] {
+        let records = trace(
+            &attempt,
+            vec![
+                (1, Runtime, request(&call)),
+                (1, Recorder, result(&call, response)),
+                (1, Runtime, answer()),
+            ],
+        );
+        let bytes = serde_json::to_vec(&records).unwrap();
+        let mut decoded: Vec<Observation> = serde_json::from_slice(&bytes).unwrap();
+        AttemptEvidence::bind(&attempt, decoded.clone()).unwrap();
+        let Returned { tool_output, .. } = &mut decoded[1].event else {
+            panic!("missing result")
+        };
+        *tool_output = Some(Ok(json!("success")));
+        rejected(&attempt, decoded, Error::Provenance);
+    }
 }

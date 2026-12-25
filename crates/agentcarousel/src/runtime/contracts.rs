@@ -2,18 +2,19 @@
 //! Only the recorder sees provider metadata and independent execution captures.
 //! The caller supplies a fresh runtime, environment and recorder for each attempt.
 
+use serde::Serialize;
 use serde_json::Value;
 use std::future::Future;
 
 /// Transport values for a model exchange. These carry no permissions or scores.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub parameters: Value,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct ToolRequest {
     /// Correlate replies even when a turn requests the same tool twice.
     pub id: String,
@@ -24,13 +25,13 @@ pub(crate) struct ToolRequest {
 /// A tool can return an error to the model without aborting the attempt.
 pub(crate) type ToolOutput = Result<Value, String>;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct AssistantTurn {
     pub text: String,
     pub requests: Vec<ToolRequest>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 pub(crate) enum ChatMessage {
     System(String),
     User(String),
@@ -42,6 +43,7 @@ pub(crate) enum ChatMessage {
     },
 }
 
+#[derive(Serialize)]
 pub(crate) struct ModelRequest<'a> {
     pub messages: &'a [ChatMessage],
     pub tools: &'a [ToolDefinition],
@@ -66,6 +68,7 @@ pub(crate) trait ExecutionEnvironment: Send {
     fn invoke(
         &mut self,
         request: &ToolRequest,
+        expected_plan: Option<&str>,
     ) -> impl Future<Output = Result<(ToolOutput, Self::Capture), String>> + Send;
 }
 
@@ -79,13 +82,15 @@ pub(crate) trait ObservationRecorder: Send {
     type Evidence;
 
     fn reported(&mut self, report: Self::Report) -> Result<(), String>;
+    fn consulting(&mut self, request: &ModelRequest<'_>) -> Result<(), String>;
     fn exchanged(
         &mut self,
         request: &ModelRequest<'_>,
         reply: &AssistantTurn,
         metadata: Self::Metadata,
     ) -> Result<(), String>;
-    fn requested(&mut self, request: &ToolRequest) -> Result<(), String>;
+    /// Return the expected sandbox digest for correlation. It grants no authority.
+    fn requested(&mut self, request: &ToolRequest) -> Result<Option<String>, String>;
     fn resolved(
         &mut self,
         request: &ToolRequest,
@@ -155,6 +160,8 @@ where
         request: ModelRequest<'_>,
     ) -> AttemptResult<AssistantTurn> {
         self.active.clone()?;
+        let recorded = self.recorder.consulting(&request);
+        self.check(recorded.map_err(AttemptError::Recording))?;
         self.active = Err(AttemptError::Interrupted);
         let result = self.provider.exchange(&request).await;
         let (reply, metadata) = self.check(result.map_err(AttemptError::Provider))?;
@@ -168,9 +175,9 @@ where
     pub(crate) async fn submit(&mut self, request: &ToolRequest) -> AttemptResult<ChatMessage> {
         self.active.clone()?;
         let recorded = self.recorder.requested(request);
-        self.check(recorded.map_err(AttemptError::Recording))?;
+        let plan = self.check(recorded.map_err(AttemptError::Recording))?;
         self.active = Err(AttemptError::Interrupted);
-        let result = self.environment.invoke(request).await;
+        let result = self.environment.invoke(request, plan.as_deref()).await;
         let (output, capture) = self.check(result.map_err(AttemptError::Execution))?;
         let recorded = self.recorder.resolved(request, &output, capture);
         self.check(recorded.map_err(AttemptError::Recording))?;

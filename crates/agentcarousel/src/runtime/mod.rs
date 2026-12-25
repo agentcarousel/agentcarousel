@@ -11,3 +11,11 @@ pub(crate) mod contracts;
 
 pub(crate) mod observations;
 pub mod permissions;
+
+#[cfg_attr(not(test), expect(dead_code, reason = "awaiting execution backends"))]
+pub(crate) mod execution;
+#[cfg_attr(not(test), expect(dead_code, reason = "awaiting runtime drivers"))]
+pub(crate) mod recorder;
+
+#[cfg(test)]
+mod tests;

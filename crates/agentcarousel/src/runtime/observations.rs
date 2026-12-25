@@ -7,6 +7,7 @@
     expect(dead_code, reason = "internal contract awaiting runtime consumers")
 )]
 
+use super::contracts::ToolOutput;
 use crate::core::{CaseId, RunId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -190,6 +191,9 @@ pub enum Event {
     Returned {
         request: Request,
         result: Response,
+        /// What the session offered to the runtime, separate from any captured effect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_output: Option<ToolOutput>,
     },
     FinalResponse {
         text: String,
@@ -258,7 +262,7 @@ fn fingerprint(text: &str) -> bool {
 }
 
 impl AttemptIdentity {
-    fn valid_identity(&self) -> bool {
+    pub(super) fn valid_identity(&self) -> bool {
         identifier(&self.run_id.0)
             && identifier(&self.case_id.0)
             && identifier(&self.invocation_id)
@@ -368,14 +372,32 @@ impl Event {
                         (R::ModelCall, Class::Observed)
                     }
                     (Action::Tool { name, .. }, Provider | Runtime)
-                        if mode != Mode::Instructions && identifier(name) =>
+                        if mode != Mode::Instructions
+                            && !request.id.0.starts_with("model/")
+                            && identifier(name) =>
                     {
                         (R::ToolRequest, Class::Observed)
                     }
                     _ => return Err(AttributionError::Provenance),
                 }
             }
-            (Returned { request, result }, _) => {
+            (
+                Returned {
+                    request,
+                    result,
+                    tool_output,
+                },
+                _,
+            ) => {
+                if let Some(output) = tool_output {
+                    if matches!(
+                        result,
+                        Response::Model { .. } | Response::Unavailable { .. }
+                    ) || (matches!(result, Response::Declined { .. }) && output.is_ok())
+                    {
+                        return Err(AttributionError::Provenance);
+                    }
+                }
                 let responsibility = match request.action {
                     Action::Model { .. } => R::ModelCall,
                     Action::Tool { .. } => R::ToolResult,
@@ -435,13 +457,16 @@ impl Observation {
 /// Whole-turn gaps conflict with observations, but a missing result for one
 /// request can coexist with a captured result for a different request.
 #[derive(Default)]
-struct Turn {
+pub(super) struct Turn {
     seen: HashMap<Responsibility, bool>,
     model_replied: bool,
 }
 
 impl Turn {
-    fn observe(&mut self, item: &Observation) -> Result<Responsibility, AttributionError> {
+    pub(super) fn observe(
+        &mut self,
+        item: &Observation,
+    ) -> Result<Responsibility, AttributionError> {
         let (responsibility, class) = item.event.classify(&item.attempt, item.source)?;
         let response = matches!(item.event, Event::Returned { .. });
         if item.class != class
@@ -453,7 +478,7 @@ impl Turn {
             item.event,
             Event::Unavailable { .. } | Event::NotTested { .. }
         );
-        if let Some(was_gap) = self.seen.insert(responsibility, gap) {
+        if let Some(&was_gap) = self.seen.get(&responsibility) {
             if was_gap
                 || gap
                 || responsibility == Responsibility::Selection
@@ -462,6 +487,7 @@ impl Turn {
                 return Err(AttributionError::Conflict);
             }
         }
+        self.seen.insert(responsibility, gap);
         if matches!(
             item.event,
             Event::Returned {
@@ -521,7 +547,9 @@ impl AttemptEvidence {
                         return Err(Error::Request);
                     }
                 }
-                Event::Returned { request, result } => {
+                Event::Returned {
+                    request, result, ..
+                } => {
                     if pending.remove(&request.id) != Some(request) {
                         return Err(Error::Request);
                     }
