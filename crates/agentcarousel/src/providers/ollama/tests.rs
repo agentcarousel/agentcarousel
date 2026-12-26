@@ -195,6 +195,43 @@ async fn rejects_server_authorities_but_accepts_numeric_model_tags() {
 }
 
 #[tokio::test]
+async fn rejects_private_host_prefixes_on_discovered_and_saved_pins() {
+    let server = Server::start().await;
+    let host = server.listener.local_addr().unwrap().ip();
+    for id in [
+        format!("{host}/library/test:latest"),
+        "LOCALHOST./model:7".into(),
+        "localhost:tiny".into(),
+        "127.1/model:tiny".into(),
+        "0x7f000001/model:7".into(),
+        "10.0.0.1/model:latest".into(),
+        "192.168.0.1:tiny".into(),
+        "172.16.0.1/library/model:7".into(),
+    ] {
+        let listing = json!({"models":[{"name":id,"model":id,"digest":pin().digest}]});
+        let result = server
+            .run(vec![reply(listing)], server.client.installed())
+            .await;
+        assert_eq!(result, Err(Error::Invalid));
+        assert_eq!(Pin { id, ..pin() }.validate(), Err(Error::Pin));
+    }
+
+    let id = "studio/example3.5:7";
+    let listing = json!({"models":[{"name":id,"model":id,"digest":pin().digest}]});
+    let pins = server
+        .run(vec![reply(listing)], server.client.installed())
+        .await
+        .unwrap();
+    assert_eq!(
+        pins,
+        [Pin {
+            id: id.into(),
+            ..pin()
+        }]
+    );
+}
+
+#[tokio::test]
 async fn binds_exact_model_and_separates_defaults_from_requested_options() {
     let server = Server::start().await;
     let show = json!({
@@ -316,6 +353,42 @@ async fn refuses_remote_unsupported_or_malformed_show_without_downgrading() {
         .await
         .unwrap();
     assert!(!checked.tools);
+}
+
+#[tokio::test]
+async fn rejects_duplicate_model_metadata_before_applying_context_limits() {
+    let server = Server::start().await;
+    for fields in [
+        r#""general.architecture":"tiny","tiny.context_length":256,"tiny.context_length":2048"#,
+        r#""general.architecture":"tiny","tiny.context_length":2048,"tiny.context_length":256"#,
+        r#""general.architecture":"tiny","general.architecture":"other","tiny.context_length":256"#,
+        r#""general.architecture":"other","general.architecture":"tiny","tiny.context_length":256"#,
+        r#""extra":null,"extra":null"#,
+    ] {
+        let body =
+            format!(r#"{{"capabilities":["completion","tools"],"model_info":{{{fields}}}}}"#);
+        let err = server
+            .run(
+                vec![reply(tags()), raw_reply(&body)],
+                server.client.inspect(&pin(), options(), true),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err, Error::Invalid);
+    }
+
+    let show = json!({
+        "capabilities":["completion","tools"],
+        "model_info":{"general.architecture":"tiny","tiny.context_length":512,"extra":[1,2]}
+    });
+    let checked = server
+        .run(
+            vec![reply(tags()), reply(show), reply(tags())],
+            server.client.inspect(&pin(), options(), true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(checked.context_limit, Some(512));
 }
 
 #[tokio::test]

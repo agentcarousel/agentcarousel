@@ -65,18 +65,21 @@ fn transport(error: reqwest::Error) -> Error {
 }
 
 // Accept explicit private addresses without resolving arbitrary DNS names.
-// The legacy profile can supply a generate or chat URL for the same server.
-fn local_server(raw: &str) -> Result<Url, Error> {
-    let url = Url::parse(raw).map_err(|_| Error::Endpoint)?;
-    let local = match url.host_str().unwrap_or_default() {
+fn local_host(url: &Url) -> bool {
+    match url.host_str().unwrap_or_default() {
         "localhost" => true,
         host => match host.trim_matches(['[', ']']).parse::<IpAddr>() {
             Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
             Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
             Err(_) => false,
         },
-    };
-    if !local
+    }
+}
+
+// The legacy profile can supply a generate or chat URL for the same server.
+fn local_server(raw: &str) -> Result<Url, Error> {
+    let url = Url::parse(raw).map_err(|_| Error::Endpoint)?;
+    if !local_host(&url)
         || !matches!(url.scheme(), "http" | "https")
         || raw.contains(['@', '\\'])
         || raw.chars().any(char::is_whitespace)
@@ -133,14 +136,15 @@ impl Pin {
     }
 }
 
-// An echoed server address can look like a model with a numeric tag.
-// Normalize IPv4 spellings with the same URL parser used for the connection.
+// A server can echo its host as a registry prefix or as the model name.
+// Normalize IPv4 aliases just as we do when opening the connection.
 fn is_authority(name: &str, tag: &str) -> bool {
-    if name.contains('/') || !tag.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    Url::parse(&format!("http://{name}"))
-        .is_ok_and(|url| matches!(url.domain(), None | Some("localhost" | "localhost.")))
+    let prefix = name.split_once('/').map_or(name, |(first, _)| first);
+    Url::parse(&format!("http://{prefix}")).is_ok_and(|url| {
+        local_host(&url)
+            || url.domain() == Some("localhost.")
+            || (prefix == name && url.domain().is_none() && tag.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 fn canonical_digest(digest: String) -> String {

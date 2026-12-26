@@ -1,7 +1,7 @@
 //! Only retain numeric generation parameters. Show can also return a template,
 //! system prompt, stop strings and local file paths that must stay private.
 use super::{canonical_digest, CheckedModel, Error, Pin};
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -71,8 +71,35 @@ pub(super) struct Show {
     capabilities: Vec<String>,
     #[serde(default)]
     parameters: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_model_info")]
     model_info: Map<String, Value>,
+}
+
+// A plain JSON map would silently replace an earlier architecture or limit.
+fn unique_model_info<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Map<String, Value>, D::Error> {
+    struct ModelInfo;
+
+    impl<'de> de::Visitor<'de> for ModelInfo {
+        type Value = Map<String, Value>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with unique model metadata keys")
+        }
+
+        fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut info = Map::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if info.insert(key, value).is_some() {
+                    return Err(de::Error::custom("duplicate model metadata key"));
+                }
+            }
+            Ok(info)
+        }
+    }
+
+    deserializer.deserialize_map(ModelInfo)
 }
 
 impl Show {
