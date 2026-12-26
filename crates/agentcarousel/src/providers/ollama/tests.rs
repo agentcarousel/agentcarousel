@@ -28,7 +28,10 @@ fn options() -> Settings {
 }
 
 fn reply(body: Value) -> String {
-    let body = body.to_string();
+    raw_reply(&body.to_string())
+}
+
+fn raw_reply(body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
 }
 
@@ -133,6 +136,62 @@ async fn lists_only_installed_local_pins_in_server_order() {
         .await
         .unwrap();
     assert!(empty.is_empty());
+}
+
+#[tokio::test]
+async fn rejects_positional_and_duplicate_catalog_fields() {
+    let server = Server::start().await;
+    let positional = json!({"models":[[ID, ID, pin().digest, null, null]]});
+    let duplicate = format!(
+        r#"{{"models":[{{"name":"{ID}","name":"{ID}","digest":"{}"}}]}}"#,
+        pin().digest
+    );
+    for response in [reply(positional), raw_reply(&duplicate)] {
+        let result = server.run(vec![response], server.client.installed()).await;
+        assert_eq!(result, Err(Error::Invalid));
+    }
+}
+
+#[tokio::test]
+async fn rejects_server_authorities_but_accepts_numeric_model_tags() {
+    let server = Server::start().await;
+    let address = server.listener.local_addr().unwrap().to_string();
+    let numeric =
+        json!({"name":"example3.5:1","digest":pin().digest,"details":{"family":"example"}});
+    let listing =
+        json!({"models":[numeric,{"name":address,"model":address,"digest":pin().digest}]});
+    let result = server
+        .run(vec![reply(listing)], server.client.installed())
+        .await;
+    assert!(matches!(result, Err(Error::Invalid)));
+
+    for id in [
+        address.as_str(),
+        "LOCALHOST:1234",
+        "10.0.0.1:1234",
+        "127.1:1234",
+        "[::1]:1234",
+    ] {
+        let saved = Pin {
+            id: id.into(),
+            ..pin()
+        };
+        assert_eq!(saved.validate(), Err(Error::Pin));
+    }
+
+    let listing = json!({"models":[numeric]});
+    let pins = server
+        .run(vec![reply(listing)], server.client.installed())
+        .await
+        .unwrap();
+    assert_eq!(
+        pins,
+        vec![Pin {
+            id: "example3.5:1".into(),
+            ..pin()
+        }]
+    );
+    assert!(!serde_json::to_string(&pins).unwrap().contains(&address));
 }
 
 #[tokio::test]

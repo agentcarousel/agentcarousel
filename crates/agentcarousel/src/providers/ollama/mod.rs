@@ -3,7 +3,10 @@
 use crate::core::tls::{self, Policy};
 use crate::runtime::observations::ModelIdentity;
 use reqwest::{redirect, Client, StatusCode, Url};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{
+    de::{self, DeserializeOwned},
+    Deserialize, Deserializer, Serialize,
+};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -119,6 +122,7 @@ impl Pin {
         if self.id.len() > 256
             || !valid(tag)
             || !name.split('/').all(valid)
+            || is_authority(name, tag)
             || !self.digest.strip_prefix("sha256:").is_some_and(|hex| {
                 hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             })
@@ -127,6 +131,16 @@ impl Pin {
         }
         Ok(())
     }
+}
+
+// An echoed server address can look like a model with a numeric tag.
+// Normalize IPv4 spellings with the same URL parser used for the connection.
+fn is_authority(name: &str, tag: &str) -> bool {
+    if name.contains('/') || !tag.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    Url::parse(&format!("http://{name}"))
+        .is_ok_and(|url| matches!(url.domain(), None | Some("localhost" | "localhost.")))
 }
 
 fn canonical_digest(digest: String) -> String {
@@ -143,7 +157,31 @@ fn cloud_name(id: &str) -> bool {
 
 #[derive(Deserialize)]
 struct Tags {
-    models: Vec<Tag>,
+    models: Vec<TagObject>,
+}
+
+// Derived struct deserializers also accept positional arrays. Require a map
+// and pass its entries directly to Tag so duplicate fields remain visible.
+struct TagObject(Tag);
+
+impl<'de> Deserialize<'de> for TagObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TagVisitor;
+
+        impl<'de> de::Visitor<'de> for TagVisitor {
+            type Value = TagObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an Ollama model object")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<TagObject, M::Error> {
+                Tag::deserialize(de::value::MapAccessDeserializer::new(map)).map(TagObject)
+            }
+        }
+
+        deserializer.deserialize_map(TagVisitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -235,7 +273,7 @@ impl Ollama {
         let tags: Tags = self.request("/api/tags", None, CATALOG_LIMIT).await?;
         let mut ids = HashSet::new();
         let mut pins = Vec::new();
-        for tag in tags.models {
+        for TagObject(tag) in tags.models {
             if !ids.insert(tag.name.clone()) || tag.model.as_ref().is_some_and(|m| m != &tag.name) {
                 return Err(Error::Invalid);
             }
