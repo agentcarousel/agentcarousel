@@ -10,11 +10,11 @@ AgentCarousel (`agc`) is a CLI for testing AI agents and skills. It repeats task
 - **Cargo** `cargo install agentcarousel`
 - **Homebrew** `brew install agentcarousel/agentcarousel/agentcarousel`
 
-This example needs 0.19.0. Until release, run `cargo install --locked --path crates/agentcarousel` from this checkout.
+The quick start requires 0.19.0. Until it ships, run `cargo install --locked --path crates/agentcarousel` from this checkout.
 
 ## Quick start — Hello World
 
-Set `MODEL_ENDPOINT` to a supported local endpoint. Choose a model and the **instructions** mode during setup.
+Set `MODEL_ENDPOINT` to your local model endpoint. Choose a model during `agc init` or pass `--model "$MODEL"`. Select **instructions** mode.
 
 ```sh
 mkdir hello-world && cd hello-world
