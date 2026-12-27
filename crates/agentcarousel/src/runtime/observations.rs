@@ -2,11 +2,6 @@
 //! The recorder assigns provenance at the point of observation. These records are
 //! internal evidence and must never be accepted as messages from an application.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "internal contract awaiting runtime consumers")
-)]
-
 use super::contracts::ToolOutput;
 use crate::core::{CaseId, RunId};
 use serde::{Deserialize, Serialize};

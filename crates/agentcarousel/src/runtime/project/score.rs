@@ -90,6 +90,14 @@ pub(super) fn accurate(expected: &ExpectedCall, result: &Response, text: &str) -
     true
 }
 
+// Only normalize the variable time field after checking the original output.
+fn normalize_time(stdout: &str) -> String {
+    static TIME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    TIME.get_or_init(|| regex::Regex::new(r"(?m)(\|\s*TIME=)[0-9:.TZ+-]+$").unwrap())
+        .replace_all(stdout, "${1}<time>")
+        .into_owned()
+}
+
 pub(super) fn score(
     case: &Case,
     sources: &BTreeMap<String, InstructionSource>,
@@ -101,7 +109,7 @@ pub(super) fn score(
     let mut gaps = vec![];
     let mut selected = None;
     let mut catalog = false;
-    let mut seen_model = false;
+    let mut model_exchanges = 0;
     let mut loaded = None;
     let mut supplied = None;
     let mut calls = Vec::new();
@@ -147,7 +155,7 @@ pub(super) fn score(
             } => match &request.action {
                 Action::Model { .. } => {
                     if matches!(result, Response::Model { .. }) {
-                        seen_model = true
+                        model_exchanges += 1
                     } else {
                         runtime_error = true
                     }
@@ -187,6 +195,7 @@ pub(super) fn score(
             _ => {}
         }
     }
+    let seen_model = model_exchanges > usize::from(!case.direct && !sources.is_empty());
     if !case.direct && !sources.is_empty() {
         if !catalog {
             gaps.push("catalog unobserved".into())
@@ -244,8 +253,9 @@ pub(super) fn score(
                 } => failures.push("tool timed out or was interrupted".into()),
                 Response::Declined { .. } => {}
                 Response::Captured { .. } | Response::Simulated { .. } => {
-                    if let Some((exit, _, files)) = output(result) {
-                        behavior.push(json!([name, args, exit, files]));
+                    if let Some((exit, stdout, files)) = output(result) {
+                        let output = normalize_time(stdout);
+                        behavior.push(json!([name, args, exit, files, output]));
                     }
                     if let Some(answer) = text {
                         let valid = accurate(expected, result, answer);
@@ -285,7 +295,7 @@ pub(super) fn score(
             }
         }
     }
-    if !seen_model && !sources.is_empty() {
+    if !seen_model && (!sources.is_empty() || !case.calls.is_empty()) {
         gaps.push("no attributed model exchange".into())
     }
     let code = if !failures.is_empty() {
@@ -308,6 +318,17 @@ pub(super) fn score(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drift_keeps_meaningful_output_changes() {
+        let first = "SCRIPT_OK | OS=Linux | TIME=2026-12-01T12:10:00Z\n";
+        let later = first.replace("12:10", "14:10");
+        assert_eq!(normalize_time(first), normalize_time(&later));
+        assert_ne!(
+            normalize_time(first),
+            normalize_time(&later.replace("Linux", "Other"))
+        );
+        assert_ne!(normalize_time("balance=42"), normalize_time("balance=41"));
+    }
     #[test]
     fn current_output_and_exit_override_success_claims() {
         let c = ExpectedCall {

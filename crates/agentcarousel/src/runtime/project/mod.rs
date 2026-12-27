@@ -1,11 +1,11 @@
 //! Project sources, runtime sessions and local execution.
-#![allow(dead_code)] // Internal modules are connected to the CLI in the next change.
 mod catalog;
 mod command;
 mod design;
 mod docker;
 mod driver;
 mod environment;
+mod pipeline;
 mod protocol;
 mod review;
 
@@ -28,7 +28,12 @@ pub(crate) fn run_project() -> Option<i32> {
         .enable_all()
         .build()
         .ok()?;
-    let (code, body) = match rt.block_on(command::execute(&args)) {
+    let (code, body) = match rt.block_on(async {
+        tokio::select! {
+            response = command::execute(&args)=>response,
+            _ = cancelled()=>Err((4, "evaluation interrupted".into()))
+        }
+    }) {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
@@ -45,3 +50,13 @@ pub(crate) fn run_project() -> Option<i32> {
 mod attempt;
 mod baseline;
 mod score;
+
+async fn cancelled() {
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        tokio::select! { _=term.recv()=>{}, _=tokio::signal::ctrl_c()=>{} }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

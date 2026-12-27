@@ -150,3 +150,5 @@ See the [scoring methodology](../METHODOLOGY.md), [guide to sharing evidence](ca
 A catalog lists the skills the runner could choose. The selection and the instructions sent to the model are separate observations. For native Ollama chat, AGC checks the installed model digest on both sides of each request. A server can report the same digest without proving which weights it used.
 
 A tool request establishes what the agent asked for. A simulated response tests how the agent uses the result. A controlled run records the process exit, output and permitted file changes in a disposable container. An agent's own account of a hidden action gives no independent evidence that the action happened.
+
+In a directory project, inspect `.agc/runtime/pending.json` for outstanding decisions. AGC waits for approval before it sends requests. It can run an approved built-in simulation while Docker permission is pending. Running an ADK or HTTP application inside Docker needs that permission even in a simulation. A provisional result cannot establish a passing baseline.

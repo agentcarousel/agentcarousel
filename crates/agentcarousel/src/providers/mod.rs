@@ -178,8 +178,4 @@ pub struct AnthropicContent {
 
 pub(crate) mod custom;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "awaiting native chat and setup callers")
-)]
 pub(crate) mod ollama;

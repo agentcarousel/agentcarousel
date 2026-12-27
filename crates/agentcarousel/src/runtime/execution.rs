@@ -18,6 +18,7 @@ impl Capture {
         Self(Source::Simulator, Response::Simulated { output })
     }
 
+    #[cfg(test)]
     pub(crate) fn reported(output: Value) -> Self {
         Self(Source::AgentReport, Response::Reported { output })
     }

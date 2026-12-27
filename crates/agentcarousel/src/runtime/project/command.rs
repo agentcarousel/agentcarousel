@@ -120,6 +120,8 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
             .strip_prefix("ollama/")
             .ok_or_else(|| invalid("use ollama/<installed-id>"))?;
         installed.iter().find(|m| m.id == id)
+    } else if a.ci && installed.len() == 1 {
+        installed.first()
     } else if interactive(a) {
         for (i, p) in installed.iter().enumerate() {
             eprintln!("{}  {}  {}", i + 1, p.id, p.digest)
@@ -184,7 +186,7 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
             }
         }
     }
-    let summary = json!({"runtime":runtime,"model":pin,"tools_supported":checked.tools,"context_limit":checked.context_limit,"skills":c.choices(),"entries":c.entries,"proposed_permissions":policy,"next":"discover"});
+    let summary = json!({"runtime":runtime,"model":pin,"tools_supported":checked.tools,"context_limit":checked.context_limit,"defaults":checked.defaults,"skills":c.choices(),"entries":c.entries,"proposed_permissions":policy,"next":"discover"});
     if !a.preview {
         let file = store.state.join("permissions.json");
         if !file.exists() {
@@ -381,10 +383,30 @@ fn review(a: &Args, p: &mut Project) -> Answer {
 pub(super) async fn execute(a: &Args) -> Answer {
     let store = Store::open(&a.dir).map_err(error(3))?;
     let c = inventory(&store.root).map_err(error(3))?;
+    if a.action != "init"
+        && a.image.is_some()
+        && !(a.action == "carousel" && a.ci && !store.state.join("config.json").exists())
+    {
+        return Err(invalid("review image changes in permissions.json"));
+    }
     if a.action == "init" {
         return init(a, &store, &c).await;
     }
-    let config: Config = load(&store.state.join("config.json")).map_err(error(3))?;
+    let config_path = store.state.join("config.json");
+    if !config_path.exists() && a.action == "carousel" && a.ci {
+        let choice = init(a, &store, &c).await?;
+        if choice.0 != 0 || a.preview {
+            return Ok(choice);
+        }
+    }
+    let config: Config =
+        load(&config_path).map_err(|_| (3, "run agc init to choose an installed model".into()))?;
+    if a.runtime
+        .as_ref()
+        .is_some_and(|kind| kind != &config.runtime)
+    {
+        return Err(invalid("runtime differs from project configuration"));
+    }
     config.model.validate().map_err(|e| (3, e.to_string()))?;
     if let Some(model) = &a.model {
         if model.strip_prefix("ollama/") != Some(config.model.id.as_str()) {
@@ -402,7 +424,11 @@ pub(super) async fn execute(a: &Args) -> Answer {
     }
     let path = store.state.join("suite.json");
     if !path.exists() && a.action == "carousel" && a.ci {
-        return discover(a, &store, &c, &config).await;
+        let response = discover(a, &store, &c, &config).await?;
+        if !a.preview {
+            write(&store.state.join("pending.json"), &response.1).map_err(error(3))?;
+        }
+        return Ok(response);
     }
     let suite: Suite = load(&path).map_err(error(2))?;
     let policy: Policy = load(&store.state.join("permissions.json")).map_err(error(3))?;
@@ -425,10 +451,10 @@ pub(super) async fn execute(a: &Args) -> Answer {
         review: verified,
         decisions,
     };
-    if a.action == "review" {
+    if a.action == "review" || a.preview {
         return review(a, &mut p);
     }
-    Err((6, "project review required before running".into()))
+    super::pipeline::evaluate(a, &p).await
 }
 
 pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
