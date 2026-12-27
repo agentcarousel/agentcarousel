@@ -7,13 +7,13 @@ mod driver;
 mod environment;
 mod pipeline;
 mod protocol;
+mod report;
 mod review;
 mod run;
 
 /// Route only the directory workflow. Let the existing parser handle legacy
 /// configurations, replay, adapter flags and commands not belonging to it.
 pub(crate) fn run_project() -> Option<i32> {
-    use std::io::IsTerminal;
     let argv = std::env::args_os()
         .map(|x| x.into_string().ok())
         .collect::<Option<Vec<_>>>()?;
@@ -38,13 +38,10 @@ pub(crate) fn run_project() -> Option<i32> {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
-    if args.json || !std::io::stdout().is_terminal() {
+    if args.json {
         println!("{body}")
     } else {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&body).unwrap_or_default()
-        );
+        println!("{}", report::text(&body));
     }
     Some(code)
 }

@@ -164,12 +164,18 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
     let record = Record::new(run).map_err(error(4))?;
     record.check().map_err(error(4))?;
     record.save(p)?;
-    Ok((
-        record.summary.exit,
-        json!({"exit":record.summary.exit,"run":record.run.id,"digest":record.digest,
-        "review":review,"provisional":record.summary.provisional,"attempts":record.summary.attempts,
-        "passed":record.summary.passed,"modes":record.summary.modes}),
-    ))
+    let mut view = super::report::view(&record);
+    view["review"] = review;
+    let html = p
+        .store
+        .state
+        .join("history")
+        .join(format!("{}.html", record.run.id));
+    super::report::save_html(&html, &view)?;
+    if let Some(path) = &a.html {
+        super::report::save_html(path, &view)?
+    }
+    Ok((record.summary.exit, view))
 }
 #[cfg(test)]
 mod tests {

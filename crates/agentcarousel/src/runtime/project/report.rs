@@ -1,0 +1,230 @@
+//! One data model for terminal, JSON, HTML and history.
+use super::{
+    attempt::Attempt,
+    command::*,
+    review::{load, write_bytes, Store},
+    run::Record,
+};
+use crate::runtime::observations::*;
+use serde_json::{json, Value};
+use std::fmt::Write;
+use std::path::Path;
+
+fn rotation(a: &Attempt) -> Value {
+    let mut classes = json!({});
+    let mut calls = vec![];
+    let mut selection = None;
+    let mut final_answer = None;
+    for key in [
+        "catalog",
+        "selection",
+        "skill_loading",
+        "instructions",
+        "model",
+        "request",
+        "result",
+        "outcome",
+        "final_response",
+    ] {
+        let excluded =
+            a.id.mode == Mode::Instructions && matches!(key, "request" | "result" | "outcome");
+        classes[key] = json!(if excluded {
+            EvidenceClass::NotTested
+        } else {
+            EvidenceClass::Unobserved
+        });
+    }
+    for row in &a.observations {
+        let key = match &row.event {
+            Event::CatalogSupplied { .. } => "catalog",
+            Event::SkillSelection { choice } => {
+                selection = Some(choice);
+                "selection"
+            }
+            Event::SkillLoaded { .. } => "skill_loading",
+            Event::InstructionsSupplied { .. } => "instructions",
+            Event::Requested { request } => match &request.action {
+                Action::Tool { .. } => {
+                    calls.push(request);
+                    "request"
+                }
+                _ => continue,
+            },
+            Event::Returned { request, .. } => match &request.action {
+                Action::Tool { .. } => "result",
+                Action::Model { .. } => "model",
+            },
+            Event::OutcomeChecked { .. } => "outcome",
+            Event::FinalResponse { text } => {
+                final_answer = Some(text);
+                "final_response"
+            }
+            _ => continue,
+        };
+        classes[key] = json!(row.class);
+    }
+    json!({"mode":a.id.mode,"case":a.id.case_id,"rotation":a.id.attempt,"invocation":a.id.invocation_id,
+        "exit":a.verdict.code,"failures":a.verdict.failures,"gaps":a.verdict.gaps,"evidence":classes,
+        "selection":selection,"requests":calls,"response":final_answer,"usage":a.usage})
+}
+
+pub(super) fn view(r: &Record) -> Value {
+    let mut result = json!(r.summary);
+    result["run"] = json!(r.run.id);
+    result["version"] = json!(r.run.version);
+    result["digest"] = json!(r.digest);
+    result["model"] = json!(r.run.config.model);
+    result["runtime"] = json!(r.run.config.runtime);
+    result["rotations"] = json!(r.run.attempts.iter().map(rotation).collect::<Vec<_>>());
+    result
+}
+fn label(n: &Value) -> &'static str {
+    match n.as_i64() {
+        Some(0) => "PASS",
+        Some(1) => "FAIL",
+        Some(2) => "INVALID",
+        Some(3) => "SETUP REQUIRED",
+        Some(4) => "ERROR",
+        Some(5) => "UNAVAILABLE",
+        Some(6) => "REVIEW REQUIRED",
+        _ => "UNKNOWN",
+    }
+}
+fn safe(v: &Value) -> String {
+    let raw = v
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| v.to_string());
+    raw.chars()
+        .flat_map(|ch| {
+            if ch.is_control() || matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
+                ch.escape_default().to_string().chars().collect::<Vec<_>>()
+            } else {
+                vec![ch]
+            }
+        })
+        .collect()
+}
+pub(super) fn text(v: &Value) -> String {
+    if let Some(history) = v["history"].as_array() {
+        return history.iter().map(text).collect::<Vec<_>>().join("\n");
+    }
+    if !v["rotations"].is_array() {
+        return serde_json::to_string_pretty(v).unwrap_or_default();
+    }
+    let mut s = format!(
+        "AgentCarousel {}    {}    {} / {} checks passed\nRun {}    {}    {}  {}\n",
+        safe(&v["version"]),
+        label(&v["exit"]),
+        v["passed"],
+        v["attempts"],
+        safe(&v["run"]),
+        safe(&v["runtime"]),
+        safe(&v["model"]["id"]),
+        safe(&v["model"]["digest"])
+    );
+    if v["provisional"] == true {
+        s.push_str("Provisional results. Review pending decisions before using this run.\n")
+    }
+    for m in v["modes"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            s,
+            "\n{}    {}/{}    {}    baseline {}",
+            safe(&m["mode"]),
+            m["passed"],
+            m["attempts"],
+            label(&m["exit"]),
+            safe(&m["comparison"])
+        );
+        if let Some(reason) = m["blocked"].as_str() {
+            let _ = writeln!(s, "  {reason}");
+        }
+        if m["changed"].as_array().is_some_and(|a| !a.is_empty()) {
+            let _ = writeln!(s, "  Changed attempts {}", m["changed"]);
+        }
+        for a in v["rotations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["mode"] == m["mode"])
+        {
+            let _ = writeln!(
+                s,
+                "  {} #{}    {}    {}",
+                safe(&a["case"]),
+                a["rotation"],
+                label(&a["exit"]),
+                safe(&a["invocation"])
+            );
+            for message in ["failures", "gaps"]
+                .iter()
+                .flat_map(|key| a[*key].as_array().into_iter().flatten())
+            {
+                let _ = writeln!(s, "    {}", safe(message));
+            }
+            let _ = writeln!(
+                s,
+                "    Selected {}    Calls {}",
+                safe(&a["selection"]),
+                safe(&a["requests"])
+            );
+            let _ = writeln!(s, "    Evidence {}", safe(&a["evidence"]));
+            let _ = writeln!(s, "    Response {}", safe(&a["response"]));
+        }
+    }
+    let _ = writeln!(
+        s,
+        "\nEvidence digest {}\nDecision {} (exit {})",
+        safe(&v["digest"]),
+        label(&v["exit"]),
+        v["exit"]
+    );
+    s
+}
+fn html(v: &Value) -> String {
+    let content = text(v)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;");
+    format!(
+        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>AgentCarousel results</title><style>body{{margin:3% auto;max-width:78rem;padding:1rem;color:#183448;background:#f6f9fc}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}}pre::first-line{{font-size:1.3rem;font-weight:bold}}</style><body><pre>{content}</pre></body></html>"#
+    )
+}
+pub(super) fn save_html(path: &Path, v: &Value) -> ResultCode<()> {
+    write_bytes(path, html(v).as_bytes()).map_err(error(4))
+}
+pub(super) fn history(store: &Store) -> Answer {
+    let mut history = vec![];
+    for entry in std::fs::read_dir(store.state.join("history"))
+        .map_err(|_| (4, "cannot read history".to_owned()))?
+    {
+        let path = entry
+            .map_err(|_| (4, "invalid history entry".to_owned()))?
+            .path();
+        if path.extension().is_some_and(|s| s == "json") {
+            let record: Record = load(&path).map_err(error(4))?;
+            record.check().map_err(error(4))?;
+            if path.file_stem().and_then(|s| s.to_str()) != Some(record.run.id.as_str()) {
+                return Err((4, "misnamed history record".into()));
+            }
+            history.push(view(&record));
+        }
+    }
+    history.sort_by(|a, b| b["run"].as_str().cmp(&a["run"].as_str()));
+    Ok((0, json!({"history":history})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn escape_agent_text_in_terminal_and_static_html() {
+        let data = json!({"rotations":[{"mode":"real","response":"<script>\u{1b}[1m & \"example\"","exit":1}],"modes":[{"mode":"real","exit":1}],"exit":1});
+        assert!(!text(&data).contains('\u{1b}'));
+        let page = html(&data);
+        assert!(page.contains("&lt;script&gt;") && page.contains("&amp;") && page.contains("FAIL"));
+        assert!(!page.contains("<script>"));
+    }
+}

@@ -275,7 +275,7 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 [`inspect` 312–352](../crates/agentcarousel/src/runtime/project/review.rs#L312-L352) derives separate identities for expected behavior, model requests and execution. [`checkout_cannot_grant_or_reuse_execution` 387–416](../crates/agentcarousel/src/runtime/project/review.rs#L387-L416) verifies that cloned decisions and stale file content cannot grant access. [`common_recording_rejects_hidden_actions_and_misattribution` 294–387](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L294-L387) compares deterministic traces for each runtime identity and rejects invented outcomes and misplaced observations.
 
-[`execute` 383–464](../crates/agentcarousel/src/runtime/project/command.rs#L383-L464) checks the saved model identity, proposal and permission files for this directory. [`discover` 213–312](../crates/agentcarousel/src/runtime/project/command.rs#L213-L312) binds each reader and designer request to a preview and verifies source references. [`simulation_checks_arguments_target_order_and_repeat_limit` 126–161](../crates/agentcarousel/src/runtime/project/environment.rs#L126-L161) exercises the same request checks used before controlled dispatch.
+[`execute` 385–473](../crates/agentcarousel/src/runtime/project/command.rs#L385-L473) checks the saved model identity, proposal and permission files for this directory. [`discover` 215–314](../crates/agentcarousel/src/runtime/project/command.rs#L215-L314) binds each reader and designer request to a preview and verifies source references. [`simulation_checks_arguments_target_order_and_repeat_limit` 126–161](../crates/agentcarousel/src/runtime/project/environment.rs#L126-L161) exercises the same request checks used before controlled dispatch.
 
 ### Did this attempt achieve the reviewed outcome?
 
@@ -291,6 +291,10 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 ### Which checks can run before review?
 
-[`evaluate` 81–173](../crates/agentcarousel/src/runtime/project/pipeline.rs#L81-L173) saves pending decisions and runs only permitted modes. [`partial_review_cannot_start_any_project_code` 178–196](../crates/agentcarousel/src/runtime/project/pipeline.rs#L178-L196) covers missing execution permission. [`drift_keeps_meaningful_output_changes` 332–341](../crates/agentcarousel/src/runtime/project/score.rs#L332-L341) distinguishes a variable time field from changed output.
+[`evaluate` 81–179](../crates/agentcarousel/src/runtime/project/pipeline.rs#L81-L179) saves pending decisions and runs only permitted modes. [`partial_review_cannot_start_any_project_code` 184–202](../crates/agentcarousel/src/runtime/project/pipeline.rs#L184-L202) covers missing execution permission. [`drift_keeps_meaningful_output_changes` 332–341](../crates/agentcarousel/src/runtime/project/score.rs#L332-L341) distinguishes a variable time field from changed output.
 
 [`summary` 89–163](../crates/agentcarousel/src/runtime/project/run.rs#L89-L163) compares each mode with its own approved record. [`exit_codes_preserve_failures_and_block_incomplete_runs` 244–251](../crates/agentcarousel/src/runtime/project/run.rs#L244-L251) checks the combined decision. [`approve` 202–238](../crates/agentcarousel/src/runtime/project/run.rs#L202-L238) requires a matching private receipt for the run.
+
+### Where can I see a rotation?
+
+[`rotation` 13–69](../crates/agentcarousel/src/runtime/project/report.rs#L13-L69) projects observed events into each report. [`history` 198–217](../crates/agentcarousel/src/runtime/project/report.rs#L198-L217) reopens saved runs. [`escape_agent_text_in_terminal_and_static_html` 223–229](../crates/agentcarousel/src/runtime/project/report.rs#L223-L229) exercises untrusted markup and terminal control characters.

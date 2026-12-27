@@ -62,6 +62,8 @@ pub(super) struct Args {
     pub history: bool,
     #[arg(long)]
     pub evidence: Option<PathBuf>,
+    #[arg(long)]
+    pub html: Option<PathBuf>,
 }
 
 pub(super) type ResultCode<T> = Result<T, (i32, String)>;
@@ -382,6 +384,13 @@ fn review(a: &Args, p: &mut Project) -> Answer {
 
 pub(super) async fn execute(a: &Args) -> Answer {
     let store = Store::open(&a.dir).map_err(error(3))?;
+    if a.action == "carousel" && a.history {
+        let result = super::report::history(&store)?;
+        if let Some(path) = &a.html {
+            super::report::save_html(path, &result.1)?
+        }
+        return Ok(result);
+    }
     let c = inventory(&store.root).map_err(error(3))?;
     if a.action != "init"
         && a.image.is_some()
