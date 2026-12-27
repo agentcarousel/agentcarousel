@@ -280,3 +280,5 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 ### Did this attempt achieve the reviewed outcome?
 
 [`score` 93–306](../crates/agentcarousel/src/runtime/project/score.rs#L93-L306) compares observed tool names, arguments and order with the reviewed case. Missing evidence prevents a pass. [`accurate` 46–91](../crates/agentcarousel/src/runtime/project/score.rs#L46-L91) checks exit status, file digests, structured results and current output. [`current_output_and_exit_override_success_claims` 312–342](../crates/agentcarousel/src/runtime/project/score.rs#L312-L342) exercises a stale response and a failed process.
+
+[`attempt` 71–159](../crates/agentcarousel/src/runtime/project/attempt.rs#L71-L159) creates a fresh invocation. [`check_outcomes` 162–185](../crates/agentcarousel/src/runtime/project/attempt.rs#L162-L185) links a result to its observed request before scoring. [`structured_result_and_file_state_are_separate_requirements` 193–214](../crates/agentcarousel/src/runtime/project/attempt.rs#L193-L214) checks a correct report alongside incorrect data and stale file content.

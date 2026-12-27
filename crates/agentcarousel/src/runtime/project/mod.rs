@@ -42,4 +42,5 @@ pub(crate) fn run_project() -> Option<i32> {
     }
     Some(code)
 }
+mod attempt;
 mod score;
