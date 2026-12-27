@@ -208,6 +208,9 @@ impl Container {
         let mem = l.memory_bytes.to_string();
         let ttl = (l.timeout_ms / 1000 + 45).to_string();
         let name = &c.name;
+        // Name the cleanup target before awaiting creation so cancellation
+        // cannot strand a created, stopped container.
+        c.active = true;
         let created = c
             .admin(&[
                 "create",
@@ -247,7 +250,6 @@ impl Container {
                 &ttl,
             ])
             .await?;
-        c.active = true;
         if created.len() != 64 || !created.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid container id".into());
         }

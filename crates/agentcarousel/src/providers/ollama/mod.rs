@@ -310,6 +310,24 @@ impl Ollama {
         Ok(())
     }
 
+    /// An exclusive client checks device residency before inference. Scheduling
+    /// remains the caller's responsibility across processes.
+    pub(crate) async fn check_resident(&self, pin: &Pin) -> Result<(), Error> {
+        let active: Tags = self.request("/api/ps", None, CATALOG_LIMIT).await?;
+        if active.models.len() > 1
+            || active.models.into_iter().any(|TagObject(m)| {
+                m.name != pin.id
+                    || canonical_digest(m.digest) != pin.digest
+                    || m.model.is_some_and(|s| s != pin.id)
+                    || m.remote_host.is_some()
+                    || m.remote_model.is_some()
+            })
+        {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
     /// Show is keyed by a mutable tag. Check both sides of the inspection.
     pub(crate) async fn inspect(
         &self,

@@ -25,7 +25,11 @@ pub(crate) fn run_project() -> Option<i32> {
         Ok(a) => a,
         Err(e) => {
             let code = e.exit_code();
-            let _ = e.print();
+            if code != 0 && argv.iter().any(|s| s == "--json") {
+                println!("{}", serde_json::json!({"exit":code,"error":e.to_string()}));
+            } else {
+                let _ = e.print();
+            }
             return Some(code);
         }
     };

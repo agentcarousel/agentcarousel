@@ -54,8 +54,8 @@ pub(super) struct Args {
     pub json: bool,
     #[arg(long)]
     pub no_color: bool,
-    #[arg(long,default_value="instructions",value_parser=["instructions","simulated","real","all"])]
-    pub mode: String,
+    #[arg(long,value_parser=["instructions","simulated","real","all"])]
+    pub mode: Option<String>,
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=1000))]
     pub runs: u32,
     #[arg(long)]
@@ -101,7 +101,11 @@ fn detect(c: &Catalog, kind: &Option<Kind>) -> ResultCode<Kind> {
     if let Some(k) = kind {
         return Ok(k.clone());
     }
-    let mut entries = c.entries.values();
+    let kinds = c
+        .entries
+        .values()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut entries = kinds.into_iter();
     match (entries.next().map(String::as_str), entries.next()) {
         (Some("google-adk"), None) => Ok(Kind::GoogleAdk),
         (Some("http"), None) => Ok(Kind::Http),
@@ -149,7 +153,22 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
         .inspect(pin, options.clone(), false)
         .await
         .map_err(|e| (3, e.to_string()))?;
+    let mode = if let Some(mode) = &a.mode {
+        mode.clone()
+    } else if interactive(a) {
+        let answer = ask("Choose instructions, simulated, real or all [all]");
+        if answer.is_empty() {
+            "all".into()
+        } else if super::pipeline::modes(&answer).is_empty() {
+            return Err(invalid("unknown mode"));
+        } else {
+            answer
+        }
+    } else {
+        "all".into()
+    };
     let config = Config {
+        mode,
         runtime: runtime.clone(),
         model: pin.clone(),
         options,
@@ -160,7 +179,18 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
     } else {
         "python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
     });
-    let mut policy = Policy::propose(c, &runtime, image).map_err(error(3))?;
+    if let Some(endpoint) = &a.agent_endpoint {
+        if runtime != Kind::Http {
+            return Err(invalid("agent endpoint requires HTTP runtime"));
+        }
+        Loopback::new(endpoint).map_err(error(3))?;
+    }
+    let mut policy =
+        if a.agent_endpoint.is_some() && c.entries.keys().all(|p| !p.ends_with("server.py")) {
+            Policy::default()
+        } else {
+            Policy::propose(c, &runtime, image).map_err(error(3))?
+        };
     if let Some(agent) = &policy.agent {
         if policy.tools.is_empty() {
             let sources = c.sources(&store.root).map_err(error(3))?;
@@ -188,7 +218,7 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
             }
         }
     }
-    let summary = json!({"runtime":runtime,"model":pin,"tools_supported":checked.tools,"context_limit":checked.context_limit,"defaults":checked.defaults,"skills":c.choices(),"entries":c.entries,"proposed_permissions":policy,"next":"discover"});
+    let summary = json!({"runtime":runtime,"mode":config.mode,"model":pin,"tools_supported":checked.tools,"context_limit":checked.context_limit,"defaults":checked.defaults,"skills":c.choices(),"entries":c.entries,"proposed_permissions":policy,"next":"discover"});
     if !a.preview {
         let file = store.state.join("permissions.json");
         if !file.exists() {
@@ -383,6 +413,19 @@ fn review(a: &Args, p: &mut Project) -> Answer {
 }
 
 pub(super) async fn execute(a: &Args) -> Answer {
+    if a.action != "carousel"
+        && (a.history || a.evidence.is_some() || a.html.is_some() || a.require_baseline)
+        || a.action != "review"
+            && (a.approve_execution.is_some()
+                || a.approve_expectations.is_some()
+                || a.approve_requests.is_some()
+                || a.approve_baseline.is_some())
+        || a.history && (a.ci || a.mode.is_some() || a.require_baseline || a.evidence.is_some())
+        || a.ci && a.preview
+        || a.html.is_some() && a.html == a.evidence
+    {
+        return Err(invalid("incompatible runtime options"));
+    }
     let store = Store::open(&a.dir).map_err(error(3))?;
     if a.action == "carousel" && a.history {
         let result = super::report::history(&store)?;
@@ -410,6 +453,9 @@ pub(super) async fn execute(a: &Args) -> Answer {
     }
     let config: Config =
         load(&config_path).map_err(|_| (3, "run agc init to choose an installed model".into()))?;
+    if super::pipeline::modes(&config.mode).is_empty() {
+        return Err(invalid("invalid saved mode"));
+    }
     if a.runtime
         .as_ref()
         .is_some_and(|kind| kind != &config.runtime)
@@ -435,12 +481,16 @@ pub(super) async fn execute(a: &Args) -> Answer {
     if !path.exists() && a.action == "carousel" && a.ci {
         let response = discover(a, &store, &c, &config).await?;
         if !a.preview {
-            write(&store.state.join("pending.json"), &response.1).map_err(error(3))?;
+            let pending = json!({"stage":response.1["stage"],"status":response.1["status"],"register":response.1["register"],"sha256":response.1["sha256"],"next":response.1["next"]});
+            write(&store.state.join("pending.json"), &pending).map_err(error(3))?;
         }
         return Ok(response);
     }
     let suite: Suite = load(&path).map_err(error(2))?;
     let policy: Policy = load(&store.state.join("permissions.json")).map_err(error(3))?;
+    if a.action == "carousel" && !a.preview && (a.resume.is_some() || a.approve_sha256.is_some()) {
+        return Err(invalid("discovery is complete, use review"));
+    }
     let verified = Review::inspect(
         &store,
         &config,
@@ -466,6 +516,18 @@ pub(super) async fn execute(a: &Args) -> Answer {
         }
         return super::run::approve(a, &mut p, id);
     }
+    if a.action == "carousel"
+        && !a.preview
+        && !a.history
+        && interactive(a)
+        && (p.decisions.requests.as_ref() != Some(&p.review.requests)
+            || p.decisions.expectations.as_ref() != Some(&p.review.expectations))
+    {
+        let (code, summary) = review(a, &mut p)?;
+        if code != 0 {
+            return Ok((code, summary));
+        }
+    }
     if a.action == "review" || a.preview {
         return review(a, &mut p);
     }
@@ -475,7 +537,7 @@ pub(super) async fn execute(a: &Args) -> Answer {
 pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
     let action = args.iter().skip(1).find(|s| !s.starts_with('-'))?;
     if !matches!(action.as_str(), "init" | "discover" | "review" | "carousel")
-        || args.iter().any(|s| s == "--replay")
+        || args.iter().any(|s| s.split('=').next() == Some("--replay"))
     {
         return None;
     }
@@ -502,13 +564,39 @@ pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
             || (!dir.join(".agc/project.toml").exists()
                 && (action == "init" || a.ci)
                 && (a.model.is_some() || dir != Path::new(".") || interactive(a) || a.ci)
-                && (dir.join("SKILL.md").exists()
-                    || dir.join("agent.py").exists()
-                    || dir.join("server.py").exists()
-                    || inventory(dir).is_ok()))
+                && inventory(dir).is_ok())
         {
             return Some(parsed);
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_directory_and_replay_keep_their_parser() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut args = vec![
+            "agc".to_owned(),
+            "init".into(),
+            tmp.path().display().to_string(),
+        ];
+        let path = tmp.path().join("SKILL.md");
+        std::fs::write(&path, "---\nname: review\n---\nReview.").unwrap();
+        assert!(parse(&args).is_none());
+        std::fs::write(
+            &path,
+            "---\nname: review\ndescription: Review parcels.\n---\nReview.",
+        )
+        .unwrap();
+        assert!(parse(&args).unwrap().is_ok());
+        std::fs::create_dir(tmp.path().join(".agc")).unwrap();
+        std::fs::write(tmp.path().join(".agc/project.toml"), "").unwrap();
+        assert!(parse(&args).is_none());
+        args[1] = "carousel".into();
+        args.push("--replay=one".into());
+        assert!(parse(&args).is_none());
+    }
 }

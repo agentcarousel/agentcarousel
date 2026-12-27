@@ -118,6 +118,9 @@ impl<'a> Chat<'a> {
     async fn send(&mut self, body: Value) -> Result<AssistantTurn, Error> {
         let pin = &self.checked.pin;
         self.server.verify_pin(pin).await?;
+        if std::env::var_os("AGC_OLLAMA_EXCLUSIVE").is_some() {
+            self.server.check_resident(pin).await?;
+        }
         let response: Envelope = self
             .server
             .request("/api/chat", Some(body), 1048576)
@@ -325,5 +328,32 @@ mod tests {
             assert_eq!(reply.is_ok(), ok);
             post.remove_async().await;
         }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn exclusive_client_refuses_foreign_residency() {
+    let mut mock = mockito::Server::new_async().await;
+    let api = Ollama::new(&mock.url(), std::time::Duration::from_secs(2)).unwrap();
+    let pin = Pin {
+        id: "example:7".into(),
+        digest: format!("sha256:{}", "a".repeat(64)),
+    };
+    let current = json!({"name":pin.id,"digest":pin.digest});
+    for (models, valid) in [
+        (json!([]), true),
+        (json!([current]), true),
+        (json!([current, current]), false),
+        (json!([{"name":"other:7","digest":pin.digest}]), false),
+    ] {
+        let response = mock
+            .mock("GET", "/api/ps")
+            .with_body(json!({"models":models}).to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        assert_eq!(api.check_resident(&pin).await.is_ok(), valid);
+        response.assert_async().await;
     }
 }

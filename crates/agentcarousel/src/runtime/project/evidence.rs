@@ -437,7 +437,11 @@ pub(super) fn verify_run(r: &Run) -> Result<(), String> {
     let mut invocations = HashSet::new();
     let mut attempts = r.attempts.iter();
     for gate in &r.modes {
-        let base = g.gate(gate.mode, &r.config.runtime, plan.is_some());
+        let base = g.gate(
+            gate.mode,
+            &r.config.runtime,
+            plan.is_some() && (r.config.runtime == Kind::Builtin || r.policy.agent.is_some()),
+        );
         if *gate != base
             && !(base.code == 0
                 && matches!(gate.code, 3 | 5)

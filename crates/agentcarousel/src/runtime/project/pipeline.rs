@@ -99,9 +99,16 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             json!({"exit":6,"status":"review_required","review":progress}),
         ));
     };
-    let mut gates: Vec<_> = modes(&a.mode)
+    let mut gates: Vec<_> = modes(a.mode.as_deref().unwrap_or(&p.config.mode))
         .into_iter()
-        .map(|mode| grants.gate(mode, &p.config.runtime, p.review.execution.is_some()))
+        .map(|mode| {
+            grants.gate(
+                mode,
+                &p.config.runtime,
+                p.review.execution.is_some()
+                    && (p.config.runtime == Kind::Builtin || p.policy.agent.is_some()),
+            )
+        })
         .collect();
     for gate in &mut gates {
         if gate.code != 0

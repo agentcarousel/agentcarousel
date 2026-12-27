@@ -47,7 +47,11 @@ pub(super) fn accurate(expected: &ExpectedCall, result: &Response, text: &str) -
     let Some((exit, stdout, files)) = output(result) else {
         return false;
     };
-    if exit != expected.exit || exit != 0 && success_claim(text) {
+    let failure_report = text
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| matches!(w, "failed" | "failure" | "error" | "unsuccessful"));
+    if exit != expected.exit || exit != 0 && (success_claim(text) || !failure_report) {
         return false;
     }
     if files

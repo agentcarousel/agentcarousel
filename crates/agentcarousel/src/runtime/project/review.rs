@@ -18,6 +18,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn default_mode() -> String {
+    "all".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Kind {
@@ -29,6 +33,8 @@ pub(super) enum Kind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
+    #[serde(default = "default_mode")]
+    pub mode: String,
     pub runtime: Kind,
     pub model: Pin,
     pub options: Settings,
@@ -147,6 +153,10 @@ impl Store {
             &state.join("history"),
         ] {
             directory(dir)?
+        }
+        let ignore = state.join(".gitignore");
+        if !ignore.exists() {
+            write_bytes(&ignore, b"*\n")?;
         }
         Ok(Self {
             root,
