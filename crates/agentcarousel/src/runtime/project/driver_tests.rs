@@ -113,6 +113,7 @@ async fn selection_precedes_loading_and_actual_result_reaches_model() {
             backend: Backend::Builtin,
             mode: id.mode,
             invocation: "test".into(),
+            target: Default::default(),
             tools: vec![ToolDefinition {
                 name: "run_ping".into(),
                 description: "ping".into(),

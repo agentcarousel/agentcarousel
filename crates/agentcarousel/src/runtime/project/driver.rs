@@ -23,6 +23,7 @@ pub(super) struct Driver<'a> {
     pub backend: Backend,
     pub mode: Mode,
     pub invocation: String,
+    pub target: super::environment::Selected,
     pub tools: Vec<ToolDefinition>,
     pub direct: Option<String>,
 }
@@ -131,6 +132,14 @@ impl AgentRuntime for Driver<'_> {
                 serde_json::from_str(&selection.text).map_err(|_| invalid("invalid selection"))?;
             selected = choice["skill"].as_str().map(str::to_owned);
         }
+        let target = if self.catalog.skills.is_empty() {
+            Some("agent".to_owned())
+        } else {
+            selected.clone()
+        };
+        self.target
+            .set(target)
+            .map_err(|_| invalid("reused attempt"))?;
         let mut tools = self.tools;
         if let Some(name) = &selected {
             let Some(skill) = self.catalog.skills.get(name) else {

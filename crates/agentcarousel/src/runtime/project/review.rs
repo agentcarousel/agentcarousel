@@ -40,6 +40,8 @@ pub(super) struct Rule {
     pub spec: ExecutionSpec,
     pub description: String,
     pub simulated: Value,
+    #[serde(default)]
+    pub mocks: BTreeMap<String, Value>,
     pub prerequisites: Vec<String>,
     pub max_calls: u16,
 }
@@ -196,6 +198,7 @@ impl Policy {
             policy.tools.push(Rule {
                 description: format!("Run the approved {} action", spec.scope.tool),
                 spec,
+                mocks: BTreeMap::new(),
                 simulated: json!({"exit":0,"stdout":"simulated output","stderr":"","files":{}}),
                 prerequisites: vec![],
                 max_calls: 1,

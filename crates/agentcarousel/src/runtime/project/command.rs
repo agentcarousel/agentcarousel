@@ -1,0 +1,473 @@
+//! Directory-based runtime commands. Existing projects retain their original parser.
+use super::{catalog::*, design::*, protocol::Loopback, review::*};
+use crate::{
+    providers::ollama::{chat::Chat, CheckedModel, Ollama, Settings},
+    runtime::contracts::ModelRequest,
+};
+use clap::Parser;
+use serde_json::{json, Value};
+use std::{
+    io::{self, IsTerminal},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "agc",
+    about = "Test a skill, Google ADK agent or local HTTP service using a pinned Ollama model."
+)]
+pub(super) struct Args {
+    #[arg(value_parser=["init","discover","review","carousel"])]
+    pub action: String,
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
+    #[arg(long)]
+    pub runtime: Option<Kind>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long, default_value = "http://127.0.0.1:11434")]
+    pub endpoint: String,
+    #[arg(long)]
+    pub agent_endpoint: Option<String>,
+    #[arg(long)]
+    pub image: Option<String>,
+    #[arg(long)]
+    pub preview: bool,
+    #[arg(long)]
+    pub resume: Option<String>,
+    #[arg(long)]
+    pub approve_sha256: Option<String>,
+    #[arg(long)]
+    pub approve_expectations: Option<String>,
+    #[arg(long)]
+    pub approve_execution: Option<String>,
+    #[arg(long)]
+    pub approve_requests: Option<String>,
+    #[arg(long)]
+    pub approve_baseline: Option<String>,
+    #[arg(long)]
+    pub require_baseline: bool,
+    #[arg(long)]
+    pub ci: bool,
+    #[arg(long)]
+    pub json: bool,
+    #[arg(long)]
+    pub no_color: bool,
+    #[arg(long,default_value="instructions",value_parser=["instructions","simulated","real","all"])]
+    pub mode: String,
+    #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=1000))]
+    pub runs: u32,
+    #[arg(long)]
+    pub history: bool,
+    #[arg(long)]
+    pub evidence: Option<PathBuf>,
+}
+
+pub(super) type ResultCode<T> = Result<T, (i32, String)>;
+pub(super) type Answer = ResultCode<(i32, Value)>;
+pub(super) fn error(code: i32) -> impl FnOnce(String) -> (i32, String) {
+    move |s| (code, s)
+}
+pub(super) fn invalid(message: &str) -> (i32, String) {
+    (2, message.into())
+}
+
+fn interactive(a: &Args) -> bool {
+    !a.json
+        && !a.ci
+        && !a.preview
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && std::env::var_os("CI").is_none()
+}
+fn ask(prompt: &str) -> String {
+    eprintln!("{prompt}");
+    let mut s = String::new();
+    let _ = io::stdin().read_line(&mut s);
+    s.trim().to_owned()
+}
+fn display(value: &Value) {
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        eprintln!("{text}")
+    }
+}
+pub(super) fn server(a: &Args, timeout: u64) -> ResultCode<Ollama> {
+    Ollama::new(&a.endpoint, Duration::from_secs(timeout)).map_err(|e| (3, e.to_string()))
+}
+fn detect(c: &Catalog, kind: &Option<Kind>) -> ResultCode<Kind> {
+    if let Some(k) = kind {
+        return Ok(k.clone());
+    }
+    let mut entries = c.entries.values();
+    match (entries.next().map(String::as_str), entries.next()) {
+        (Some("google-adk"), None) => Ok(Kind::GoogleAdk),
+        (Some("http"), None) => Ok(Kind::Http),
+        (None, _) if !c.skills.is_empty() => Ok(Kind::Builtin),
+        _ => Err((3, "ambiguous project, choose --runtime".into())),
+    }
+}
+
+async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
+    let runtime = detect(c, &a.runtime)?;
+    let api = server(a, 60)?;
+    let installed = api.installed().await.map_err(|e| (5, e.to_string()))?;
+    if installed.is_empty() {
+        return Err((5, "no installed local models".into()));
+    }
+    let selected = if let Some(raw) = &a.model {
+        let id = raw
+            .strip_prefix("ollama/")
+            .ok_or_else(|| invalid("use ollama/<installed-id>"))?;
+        installed.iter().find(|m| m.id == id)
+    } else if interactive(a) {
+        for (i, p) in installed.iter().enumerate() {
+            eprintln!("{}  {}  {}", i + 1, p.id, p.digest)
+        }
+        ask("Choose an installed Ollama model by number")
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| installed.get(i.wrapping_sub(1)))
+    } else {
+        return Ok((
+            3,
+            json!({"runtime":runtime,"installed":installed,"next":"choose --model ollama/<installed-id>"}),
+        ));
+    };
+    let pin = selected.ok_or((5, "selected model unavailable".into()))?;
+    let options = Settings {
+        temperature: Some(0.0),
+        seed: Some(42),
+        num_ctx: None,
+        num_predict: Some(2048),
+    };
+    let checked = api
+        .inspect(pin, options.clone(), false)
+        .await
+        .map_err(|e| (3, e.to_string()))?;
+    let config = Config {
+        runtime: runtime.clone(),
+        model: pin.clone(),
+        options,
+        timeout_seconds: 120,
+    };
+    let image = a.image.as_deref().unwrap_or(if runtime == Kind::GoogleAdk {
+        "supply a digest-pinned ADK image"
+    } else {
+        "python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+    });
+    let mut policy = Policy::propose(c, &runtime, image).map_err(error(3))?;
+    if let Some(agent) = &policy.agent {
+        if policy.tools.is_empty() {
+            let sources = c.sources(&store.root).map_err(error(3))?;
+            let functions =
+                regex::Regex::new(r"(?m)^(?:async )?def ([a-zA-Z][a-zA-Z0-9_]*)\(\s*\)").unwrap();
+            for (path, src) in sources {
+                if !c.entries.contains_key(&path) {
+                    continue;
+                }
+                let mut names: Vec<String> = functions
+                    .captures_iter(&src)
+                    .map(|v| v[1].to_string())
+                    .collect();
+                if runtime == Kind::Http {
+                    let literals = regex::Regex::new(r#"["'](run_[a-zA-Z_0-9]+)["']"#).unwrap();
+                    names.extend(literals.captures_iter(&src).map(|v| v[1].to_string()));
+                }
+                names.sort();
+                names.dedup();
+                for name in names {
+                    let mut spec = agent.clone();
+                    spec.scope.tool = name.clone();
+                    policy.tools.push(Rule{spec,description:format!("Request {name}"),simulated:json!({"exit":0,"stdout":"simulated output","stderr":"","files":{}}),mocks:Default::default(),prerequisites:vec![],max_calls:1});
+                }
+            }
+        }
+    }
+    let summary = json!({"runtime":runtime,"model":pin,"tools_supported":checked.tools,"context_limit":checked.context_limit,"skills":c.choices(),"entries":c.entries,"proposed_permissions":policy,"next":"discover"});
+    if !a.preview {
+        let file = store.state.join("permissions.json");
+        if !file.exists() {
+            write(&file, &policy).map_err(error(3))?
+        }
+        write(&store.state.join("config.json"), &config).map_err(error(3))?;
+    }
+    Ok((0, summary))
+}
+
+pub(super) async fn inspect(api: &Ollama, cfg: &Config, tools: bool) -> ResultCode<CheckedModel> {
+    api.inspect(&cfg.model, cfg.options.clone(), tools)
+        .await
+        .map_err(|e| {
+            use crate::providers::ollama::Error::*;
+            let exit = match e {
+                Missing | Changed => 5,
+                Tools | Completion | Settings | Pin | Endpoint | Cloud => 3,
+                _ => 4,
+            };
+            (exit, e.to_string())
+        })
+}
+async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer {
+    let sources = c.sources(&store.root).map_err(error(3))?;
+    let key = store.state.join("register.json");
+    let mut resume = a.resume.clone();
+    loop {
+        let lines = if let Some(id) = &resume {
+            let lines: Vec<SourceLine> = load(&key).map_err(error(3))?;
+            let actual = source_lines(&sources);
+            if fingerprint(&lines) != *id
+                || lines.is_empty()
+                || !lines.iter().all(|s| actual.contains(s))
+            {
+                return Err(invalid("stale source register"));
+            }
+            Some(lines)
+        } else {
+            None
+        };
+        let (messages, schema) = if let Some(lines) = &lines {
+            designer(c, lines)
+        } else {
+            reader(&sources)
+        };
+        let req = ModelRequest {
+            messages: &messages,
+            tools: &[],
+        };
+        let api = server(a, cfg.timeout_seconds)?;
+        // Build the exact preview locally. Verify capabilities before using it.
+        let model = CheckedModel {
+            pin: cfg.model.clone(),
+            tools: false,
+            thinking: false,
+            context_limit: None,
+            defaults: Settings::default(),
+            options: cfg.options.clone(),
+        };
+        let mut body = Chat::new(&api, &model, false)
+            .body(&req, Some(&schema))
+            .map_err(|e| (2, e.to_string()))?;
+        body["think"] = json!(false);
+        let stage = if lines.is_some() {
+            "designer"
+        } else {
+            "reader"
+        };
+        let digest = fingerprint(&(stage, &a.endpoint, &cfg.model, &body));
+        let preview = json!({"stage":stage,"destination":a.endpoint,"body":body,"model":cfg.model,"sha256":digest,"register":resume});
+        let approved = if interactive(a) {
+            display(&preview);
+            ask("Send exactly this request? Type yes to approve") == "yes"
+        } else {
+            a.approve_sha256.as_deref() == Some(&digest)
+        };
+        if a.preview || !approved {
+            return Ok((if a.preview { 0 } else { 6 }, preview));
+        }
+        let model = inspect(&api, cfg, false).await?;
+        let mut chat = Chat::new(&api, &model, false);
+        let reply = chat
+            .structured(&req, &schema)
+            .await
+            .map_err(|e| (4, e.to_string()))?;
+        if let Some(requirements) = lines {
+            let cases = serde_json::from_value(reply["cases"].clone())
+                .map_err(|_| invalid("invalid proposed scenarios"))?;
+            let suite = Suite {
+                inventory: fingerprint(c),
+                requirements,
+                cases,
+            };
+            suite.validate(c, &sources).map_err(error(2))?;
+            let dest = store.state.join("suite.json");
+            if dest.exists() {
+                let old: Value = load(&dest).map_err(error(2))?;
+                write(
+                    &store
+                        .state
+                        .join(format!("suite-{}.json", &fingerprint(&old)[7..])),
+                    &old,
+                )
+                .map_err(error(3))?;
+            }
+            write(&dest, &suite).map_err(error(3))?;
+            return Ok((
+                6,
+                json!({"status":"review_required","proposed":suite.cases.len(),"next":"review","usage":chat.usage}),
+            ));
+        }
+        let lines = register(&sources, &reply).map_err(error(2))?;
+        write(&key, &lines).map_err(error(3))?;
+        resume = Some(fingerprint(&lines));
+        if !interactive(a) {
+            return Ok((
+                6,
+                json!({"status":"design_required","register":resume,"requirements":lines,"usage":chat.usage,"next":"discover --resume <register> --preview"}),
+            ));
+        }
+    }
+}
+
+fn decide(a: &Args, key: &str, given: &Option<String>, digest: &str) -> ResultCode<bool> {
+    if let Some(s) = given {
+        if s != digest {
+            return Err(invalid("review digest does not match current inputs"));
+        }
+        return Ok(true);
+    }
+    Ok(interactive(a) && ask(&format!("Approve {key}? Type yes to approve")) == "yes")
+}
+
+pub(super) struct Project {
+    pub store: Store,
+    pub config: Config,
+    pub catalog: Catalog,
+    pub policy: Policy,
+    pub suite: Suite,
+    pub review: Review,
+    pub decisions: Decisions,
+}
+fn review(a: &Args, p: &mut Project) -> Answer {
+    let r = &p.review;
+    let d = &mut p.decisions;
+    let summary = json!({"suite":p.suite,"permissions":p.policy,"execution_manifest":r.manifest,
+        "model":p.config.model,"settings":p.config.options,"destination":a.endpoint,"agent":a.agent_endpoint,
+        "expectations_sha256":r.expectations,"execution_sha256":r.execution,"requests_sha256":r.requests,
+        "note":"Review each source and correct suite.json or permissions.json before approving. Requests include the selected instructions, prompts, permitted tool definitions and returned data."});
+    if interactive(a) {
+        display(&summary)
+    }
+    if !a.preview {
+        if decide(
+            a,
+            "expected behavior",
+            &a.approve_expectations,
+            &r.expectations,
+        )? {
+            d.expectations = Some(r.expectations.clone())
+        }
+        if decide(
+            a,
+            "model and agent requests",
+            &a.approve_requests,
+            &r.requests,
+        )? {
+            d.requests = Some(r.requests.clone())
+        }
+        if let Some(id) = &r.execution {
+            if decide(
+                a,
+                "execution of the listed files in Docker",
+                &a.approve_execution,
+                id,
+            )? {
+                d.bindings = r.bindings.clone();
+                d.execution = Some(id.clone())
+            }
+        } else if a.approve_execution.is_some() {
+            return Err((3, "no valid execution plan for this platform".into()));
+        }
+        p.store.save(d).map_err(error(3))?;
+    }
+    let done = d.expectations.as_ref() == Some(&r.expectations)
+        && d.requests.as_ref() == Some(&r.requests);
+    Ok((
+        if done || a.preview { 0 } else { 6 },
+        json!({"review":summary,"reviewed":done,"execution_approved":r.approved(d)}),
+    ))
+}
+
+pub(super) async fn execute(a: &Args) -> Answer {
+    let store = Store::open(&a.dir).map_err(error(3))?;
+    let c = inventory(&store.root).map_err(error(3))?;
+    if a.action == "init" {
+        return init(a, &store, &c).await;
+    }
+    let config: Config = load(&store.state.join("config.json")).map_err(error(3))?;
+    config.model.validate().map_err(|e| (3, e.to_string()))?;
+    if let Some(model) = &a.model {
+        if model.strip_prefix("ollama/") != Some(config.model.id.as_str()) {
+            return Err((5, "model differs from saved pin".into()));
+        }
+    }
+    if let Some(url) = &a.agent_endpoint {
+        if config.runtime != Kind::Http {
+            return Err(invalid("agent endpoint requires HTTP runtime"));
+        }
+        Loopback::new(url).map_err(error(3))?;
+    }
+    if a.action == "discover" {
+        return discover(a, &store, &c, &config).await;
+    }
+    let path = store.state.join("suite.json");
+    if !path.exists() && a.action == "carousel" && a.ci {
+        return discover(a, &store, &c, &config).await;
+    }
+    let suite: Suite = load(&path).map_err(error(2))?;
+    let policy: Policy = load(&store.state.join("permissions.json")).map_err(error(3))?;
+    let verified = Review::inspect(
+        &store,
+        &config,
+        &c,
+        &suite,
+        &policy,
+        (&a.endpoint, a.agent_endpoint.as_deref()),
+    )
+    .map_err(error(2))?;
+    let decisions = store.decisions().map_err(error(3))?;
+    let mut p = Project {
+        store,
+        config,
+        catalog: c,
+        policy,
+        suite,
+        review: verified,
+        decisions,
+    };
+    if a.action == "review" {
+        return review(a, &mut p);
+    }
+    Err((6, "project review required before running".into()))
+}
+
+pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
+    let action = args.iter().skip(1).find(|s| !s.starts_with('-'))?;
+    if !matches!(action.as_str(), "init" | "discover" | "review" | "carousel")
+        || args.iter().any(|s| s == "--replay")
+    {
+        return None;
+    }
+    let parsed = Args::try_parse_from(args);
+    let explicit = args.iter().any(|s| {
+        matches!(
+            s.split('=').next().unwrap_or(""),
+            "--runtime"
+                | "--mode"
+                | "--approve-execution"
+                | "--approve-expectations"
+                | "--approve-requests"
+                | "--approve-baseline"
+                | "--agent-endpoint"
+                | "--image"
+        )
+    });
+    if explicit {
+        return Some(parsed);
+    }
+    if let Ok(a) = &parsed {
+        let dir = &a.dir;
+        if dir.join(".agc/runtime/config.json").is_file()
+            || (!dir.join(".agc/project.toml").exists()
+                && (action == "init" || a.ci)
+                && (a.model.is_some() || dir != Path::new(".") || interactive(a) || a.ci)
+                && (dir.join("SKILL.md").exists()
+                    || dir.join("agent.py").exists()
+                    || dir.join("server.py").exists()
+                    || inventory(dir).is_ok()))
+        {
+            return Some(parsed);
+        }
+    }
+    None
+}

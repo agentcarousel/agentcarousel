@@ -160,6 +160,9 @@ enum Command {
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
     CompleteEnv::with_factory(Cli::command).complete();
+    if let Some(code) = crate::runtime::project::run_project() {
+        return code;
+    }
 
     let stdout_is_tty = std::io::stdout().is_terminal();
     // Let clap validate global flags even when the command is omitted.

@@ -85,7 +85,7 @@ impl<'a> Chat<'a> {
         }
         let messages: Vec<_> = request.messages.iter().map(native_message).collect();
         let mut body = json!({"model":self.checked.pin.id,"stream":false,"messages":messages,"options":self.checked.options});
-        if self.checked.thinking {
+        if self.checked.thinking || format.is_some() {
             body["think"] = json!(false)
         }
         if let Some(schema) = format {
