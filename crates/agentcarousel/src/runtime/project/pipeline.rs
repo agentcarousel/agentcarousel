@@ -148,14 +148,22 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             http: a.agent_endpoint.as_deref(),
             run_id: &run_id,
         };
+        if interactive(a) {
+            crate::cli::view::heading("Carousel");
+        }
         for gate in gates.iter().filter(|g| g.code == 0) {
             for case in &p.suite.cases {
+                if interactive(a) {
+                    super::terminal::case_heading(case, gate.mode);
+                }
                 for n in 1..=a.runs {
-                    attempts.push(
-                        runner
-                            .attempt(case, gate.mode, NonZeroU32::new(n).unwrap())
-                            .await?,
-                    );
+                    let attempt = runner
+                        .attempt(case, gate.mode, NonZeroU32::new(n).unwrap())
+                        .await?;
+                    if interactive(a) {
+                        super::terminal::attempt(&attempt, a.runs);
+                    }
+                    attempts.push(attempt);
                 }
             }
         }

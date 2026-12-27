@@ -42,7 +42,14 @@ class Fixture(BaseHTTPRequestHandler):
         fields = request.get("format", {}).get("properties", {})
         last = request["messages"][-1]
         message = {"role": "assistant"}
-        if "lines" in fields:
+        if getattr(self.server, "instructions", False) and "lines" in fields:
+            text = {"lines": [{"path": "SKILL.md", "line": 5}]}
+        elif getattr(self.server, "instructions", False) and "cases" in fields:
+            case = {"id": "hello", "prompt": "Run Hello World", "kind": "explicit",
+                    "links": [1], "direct": True, "skill": "hello-world", "calls": [],
+                    "contains": ["Hello, world!"], "confirmation": None}
+            text = {"cases": [case, {**case, "id": "other", "prompt": "Another request"}]}
+        elif "lines" in fields:
             text = {"lines": [{"path": "SKILL.md", "line": n} for n in range(5, 9)]}
         elif "cases" in fields:
             text = {"cases": [{

@@ -13,6 +13,7 @@ mod protocol;
 mod report;
 mod review;
 mod run;
+mod terminal;
 
 /// Route only the directory workflow. Let the existing parser handle legacy
 /// configurations, replay, adapter flags and commands not belonging to it.
@@ -32,6 +33,10 @@ pub(crate) fn run_project() -> Option<i32> {
             return Some(code);
         }
     };
+    if args.no_color || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(false);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -50,20 +55,35 @@ pub(crate) fn run_project() -> Option<i32> {
     }
     if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
-    } else if !args.preview && body["next"] == "discover" {
-        println!(
-            "Initialized in {} mode. Run agc discover.",
-            body["mode"].as_str().unwrap_or_default()
+    } else if let Some(error) = body["error"].as_str() {
+        eprintln!(
+            "{}  {}",
+            console::style("Error").red().bold(),
+            crate::cli::view::safe(error)
         );
-    } else if body["status"] == "review_required" {
+    } else if !args.preview && body["next"] == "discover" {
+        terminal::next(
+            &format!("Ready in {} mode", report::safe(&body["mode"])),
+            "agc discover",
+        );
+    } else if body["proposed"].is_number() && body["status"] == "review_required" {
         let noun = if body["proposed"] == 1 {
-            "case"
+            "test"
         } else {
-            "cases"
+            "tests"
         };
-        println!("Proposed {} test {noun}. Run agc review.", body["proposed"]);
+        terminal::next(
+            &format!("{} {noun} ready for review", body["proposed"]),
+            "agc review",
+        );
     } else if !args.preview && body["reviewed"] == true {
-        println!("Review complete. Run agc carousel.");
+        terminal::next("Review complete", "agc carousel");
+    } else if !args.preview && (body["reviewed"] == false || body["status"] == "review_required") {
+        println!("Review pending. Run agc review.");
+    } else if !args.preview && body["stage"].is_string() {
+        println!("Request pending. Run agc discover to review it.");
+    } else if command::interactive(&args) && body["rotations"].is_array() {
+        terminal::summary(&body);
     } else {
         println!("{}", report::text(&body));
     }

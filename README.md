@@ -14,7 +14,7 @@ This example needs 0.19.0. Until release, run `cargo install --locked --path cra
 
 ## Quick start — Hello World
 
-Set `MODEL_ENDPOINT` to a supported local endpoint. Select a model during setup.
+Set `MODEL_ENDPOINT` to a supported local endpoint. Choose a model and the **instructions** mode during setup.
 
 ```sh
 mkdir hello-world && cd hello-world
@@ -27,15 +27,15 @@ When asked to run Hello World, reply with exactly "Hello, world!".
 Do not call any tools.
 SKILL
 
-agc init --endpoint "$MODEL_ENDPOINT" --mode instructions
+agc init --endpoint "$MODEL_ENDPOINT"
 agc discover --endpoint "$MODEL_ENDPOINT"
 ```
 
-Discovery exits with code 6 for review. In `.agc/runtime/suite.json`, keep the `Hello, world!` case and set `direct` to `false`.
+Keep the **explicit** Hello World test by number. Exit 6 means it’s ready for review.
 
 ```sh
 agc review --endpoint "$MODEL_ENDPOINT"
 agc carousel --endpoint "$MODEL_ENDPOINT" --runs 3
 ```
 
-Each attempt should select `hello-world` and reply `Hello, world!`.
+Each attempt should reply `Hello, world!`.

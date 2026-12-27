@@ -1,5 +1,5 @@
 //! Directory-based runtime commands. Existing projects retain their original parser.
-use super::{catalog::*, design::*, protocol::Loopback, review::*};
+use super::{catalog::*, design::*, protocol::Loopback, review::*, terminal};
 use crate::{
     providers::ollama::{chat::Chat, CheckedModel, Ollama, Settings},
     runtime::contracts::ModelRequest,
@@ -91,26 +91,13 @@ pub(super) fn invalid(message: &str) -> (i32, String) {
     (2, message.into())
 }
 
-fn interactive(a: &Args) -> bool {
+pub(super) fn interactive(a: &Args) -> bool {
     !a.json
         && !a.ci
         && !a.preview
         && io::stdin().is_terminal()
         && io::stdout().is_terminal()
         && std::env::var_os("CI").is_none()
-}
-fn ask(prompt: &str) -> String {
-    eprintln!("{prompt}");
-    let mut s = String::new();
-    let _ = io::stdin().read_line(&mut s);
-    s.trim().to_owned()
-}
-fn display(value: &Value) {
-    let mut public = value.clone();
-    super::report::hide_local_details(&mut public);
-    if let Ok(text) = serde_json::to_string_pretty(&public) {
-        eprintln!("{text}")
-    }
 }
 pub(super) fn server(a: &Args, timeout: u64) -> ResultCode<Ollama> {
     Ollama::new(&a.endpoint, Duration::from_secs(timeout)).map_err(|e| (3, e.to_string()))
@@ -139,6 +126,18 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
     if installed.is_empty() {
         return Err((5, "no installed local models".into()));
     }
+    if interactive(a) {
+        crate::cli::view::heading("Init");
+        eprintln!();
+        for name in c.skills.keys() {
+            crate::cli::view::detail(
+                "Skill",
+                crate::cli::view::prompt(crate::cli::view::safe(name))
+                    .bold()
+                    .magenta(),
+            );
+        }
+    }
     let selected = if let Some(raw) = &a.model {
         let id = raw
             .strip_prefix("ollama/")
@@ -147,15 +146,15 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
     } else if a.ci && installed.len() == 1 {
         installed.first()
     } else if interactive(a) {
-        let mut choice = ask(&format!(
-            "Choose a model (1–{}) or type list to show installed names",
-            installed.len()
-        ));
+        let mut choice = terminal::ask(
+            "Choose a model",
+            &format!("[1–{} or list]", installed.len()),
+        );
         if choice == "list" {
             for (i, p) in installed.iter().enumerate() {
-                eprintln!("{}  {}", i + 1, p.id)
+                eprintln!("  {}  {}", i + 1, crate::cli::view::safe(&p.id))
             }
-            choice = ask("Choose a model by number");
+            choice = terminal::ask("Choose a model by number", "");
         }
         choice
             .parse::<usize>()
@@ -178,13 +177,17 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
         .inspect(pin, options.clone(), false)
         .await
         .map_err(|e| (3, e.to_string()))?;
+    if interactive(a) {
+        crate::cli::view::detail(
+            "Model endpoint",
+            crate::cli::view::prompt("Connected").green(),
+        );
+    }
     let mode = if let Some(mode) = &a.mode {
         mode.clone()
     } else if interactive(a) {
-        let answer = ask("Choose instructions, simulated, real or all [all]");
-        if answer.is_empty() {
-            "all".into()
-        } else if super::pipeline::modes(&answer).is_empty() {
+        let answer = terminal::choose_mode();
+        if super::pipeline::modes(&answer).is_empty() {
             return Err(invalid("unknown mode"));
         } else {
             answer
@@ -316,8 +319,7 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
         let digest = fingerprint(&(stage, &a.endpoint, &cfg.model, &body));
         let preview = json!({"stage":stage,"destination":a.endpoint,"body":body,"model":cfg.model,"sha256":digest,"register":resume});
         let approved = if interactive(a) {
-            display(&preview);
-            ask("Send this request to the configured model endpoint? Type yes to approve") == "yes"
+            terminal::discover(&sources, lines.as_deref(), &preview)
         } else {
             a.approve_sha256.as_deref() == Some(&digest)
         };
@@ -333,12 +335,19 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
         if let Some(requirements) = lines {
             let cases = serde_json::from_value(reply["cases"].clone())
                 .map_err(|_| invalid("invalid proposed scenarios"))?;
-            let suite = Suite {
+            let mut suite = Suite {
                 inventory: fingerprint(c),
                 requirements,
                 cases,
             };
             suite.validate(c, &sources).map_err(error(2))?;
+            if interactive(a) {
+                if let Some(chosen) = terminal::choose_cases(&suite) {
+                    let draft = format!("suite-{}.json", &fingerprint(&suite)[7..]);
+                    write(&store.state.join(draft), &suite).map_err(error(3))?;
+                    suite = chosen;
+                }
+            }
             let dest = store.state.join("suite.json");
             if dest.exists() {
                 let old: Value = load(&dest).map_err(error(2))?;
@@ -368,14 +377,20 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
     }
 }
 
-fn decide(a: &Args, key: &str, given: &Option<String>, digest: &str) -> ResultCode<bool> {
+fn decide(
+    a: &Args,
+    summary: &Value,
+    key: &str,
+    given: &Option<String>,
+    digest: &str,
+) -> ResultCode<bool> {
     if let Some(s) = given {
         if s != digest {
             return Err(invalid("review digest does not match current inputs"));
         }
         return Ok(true);
     }
-    Ok(interactive(a) && ask(&format!("Approve {key}? Type yes to approve")) == "yes")
+    Ok(interactive(a) && terminal::confirm(&format!("Approve {key}?"), summary))
 }
 
 pub(super) struct Project {
@@ -395,11 +410,16 @@ fn review(a: &Args, p: &mut Project) -> Answer {
         "expectations_sha256":r.expectations,"execution_sha256":r.execution,"requests_sha256":r.requests,
         "note":"Review each source and correct suite.json or permissions.json before approving. Requests include the selected instructions, prompts, permitted tool definitions and returned data."});
     if interactive(a) {
-        display(&summary)
+        terminal::review(
+            &p.suite,
+            &summary,
+            a.mode.as_deref().unwrap_or(&p.config.mode) == "instructions",
+        )
     }
     if !a.preview {
         if decide(
             a,
+            &summary,
             "expected behavior",
             &a.approve_expectations,
             &r.expectations,
@@ -408,7 +428,12 @@ fn review(a: &Args, p: &mut Project) -> Answer {
         }
         if decide(
             a,
-            "model and agent requests",
+            &summary,
+            if p.config.runtime == Kind::Builtin {
+                "model requests"
+            } else {
+                "model and agent requests"
+            },
             &a.approve_requests,
             &r.requests,
         )? {
@@ -421,7 +446,8 @@ fn review(a: &Args, p: &mut Project) -> Answer {
         {
             if decide(
                 a,
-                "execution of the listed files in Docker",
+                &summary,
+                "execution of the listed files in isolation",
                 &a.approve_execution,
                 id,
             )? {

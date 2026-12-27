@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::fmt::Write;
 use std::path::Path;
 
-fn rotation(a: &Attempt) -> Value {
+pub(super) fn rotation(a: &Attempt) -> Value {
     let mut classes = json!({});
     let mut calls = vec![];
     let mut selection = None;
@@ -122,7 +122,7 @@ fn mask_pin(pin: &mut Value) {
     }
 }
 
-fn label(n: &Value) -> &'static str {
+pub(super) fn label(n: &Value) -> &'static str {
     match n.as_i64() {
         Some(0) => "PASS",
         Some(1) => "FAIL",
@@ -134,20 +134,11 @@ fn label(n: &Value) -> &'static str {
         _ => "UNKNOWN",
     }
 }
-fn safe(v: &Value) -> String {
-    let raw = v
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| v.to_string());
-    raw.chars()
-        .flat_map(|ch| {
-            if ch.is_control() || matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
-                ch.escape_default().to_string().chars().collect::<Vec<_>>()
-            } else {
-                vec![ch]
-            }
-        })
-        .collect()
+pub(super) fn safe(v: &Value) -> String {
+    match v.as_str() {
+        Some(s) => crate::cli::view::safe(s),
+        None => crate::cli::view::safe(&v.to_string()),
+    }
 }
 pub(super) fn text(v: &Value) -> String {
     if let Some(history) = v["history"].as_array() {
