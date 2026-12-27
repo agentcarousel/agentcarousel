@@ -19,3 +19,5 @@ pub(crate) mod recorder;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod project;

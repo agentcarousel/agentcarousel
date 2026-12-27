@@ -112,7 +112,7 @@ pub(crate) struct Pin {
 }
 
 impl Pin {
-    fn validate(&self) -> Result<(), Error> {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
         if cloud_name(&self.id) {
             return Err(Error::Cloud);
         }
@@ -327,3 +327,5 @@ impl Ollama {
         Ok(checked)
     }
 }
+
+pub(crate) mod chat;

@@ -246,3 +246,19 @@ Update the affected entries in the same change as the implementation. For each n
 Remove obsolete entries and fix moved links, symbols and test commands. If the change affects what users can conclude, update the [plain-English walkthrough](assurance.md) too. Check the affected references and run the relevant tests. Confirm that each test filter matched the intended tests.
 
 Run `agc robots map` to check the mapped ranges. After source edits, run `agc robots map --write` and inspect the diff. Add a new entry as a relative link with the Rust function name in backticks as its label. The command fills in the lines for unique, multi-line functions formatted by rustfmt. For a rename or file move, fix the name or path first. Verify that each range still explains the claim.
+
+### What was available to the runtime?
+
+[`inventory` 88–207](../crates/agentcarousel/src/runtime/project/catalog.rs#L88-L207) reads regular files without importing project code. [`catalog_hides_bodies_and_binds_selection` 285–311](../crates/agentcarousel/src/runtime/project/catalog.rs#L285-L311) checks that the first choice exposes only names and descriptions and that altered instructions cannot load. [`inventory_rejects_linked_inputs` 314–318](../crates/agentcarousel/src/runtime/project/catalog.rs#L314-L318) covers linked files.
+
+A version 2 conversation binds each message to one invocation. [`receive` 84–108](../crates/agentcarousel/src/runtime/project/protocol.rs#L84-L108) checks sequence, version and capability negotiation. [`refuses_foreign_frames_and_unadvertised_tools` 173–202](../crates/agentcarousel/src/runtime/project/protocol.rs#L173-L202) exercises rejected frames. A final response alone supplies no tool evidence.
+
+[`dispatch` 333–354](../crates/agentcarousel/src/runtime/project/docker.rs#L333-L354) consumes an approved snapshot. [`effects` 260–292](../crates/agentcarousel/src/runtime/project/docker.rs#L260-L292) compares the final sandbox files with the approved inputs. A captured exit status describes the child process. It cannot establish that an external system changed.
+
+### Which model returned the tool requests?
+
+[`send` 108–157](../crates/agentcarousel/src/providers/ollama/chat.rs#L108-L157) checks the installed digest before and after each response. [`native_parallel_calls_and_tool_history` 231–281](../crates/agentcarousel/src/providers/ollama/chat.rs#L231-L281) covers repeated names and separate call IDs. [`structured_rejects_prefaces_and_truncated_replies` 283–312](../crates/agentcarousel/src/providers/ollama/chat.rs#L283-L312) checks the whole structured reply. Token counts and duration are provider reports.
+
+[`docker_lifecycle_and_effects` 408–467](../crates/agentcarousel/src/runtime/project/docker.rs#L408-L467) exercises a successful run, a failed process, a timeout, unexpected files, excessive output and cleanup. Run this ignored test with a local, digest-pinned Python image in `AGC_DOCKER_TEST_IMAGE`.
+
+[`source_lines` 248–264](../crates/agentcarousel/src/runtime/project/catalog.rs#L248-L264) binds the text of each proposed requirement to a relative path, file digest and line. A matching quotation confirms its source. A developer still decides what it requires.

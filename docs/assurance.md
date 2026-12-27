@@ -144,3 +144,9 @@ This example assumes eight binary checks with weight 0.125 each. Use a positive 
 The links from accepted fixtures to reviewed requirements are **unsigned local annotations**. Keep the source, review records and fixtures alongside your evidence if you need to reconstruct the reasoning. An archive alone cannot establish who approved an interpretation, that the tests cover every important risk, or that the next execution will pass.
 
 See the [scoring methodology](../METHODOLOGY.md), [guide to sharing evidence](carousel.md) and [assurance code map](assurance-code-map.md).
+
+## What a local runtime can show
+
+A catalog lists the skills the runner could choose. The selection and the instructions sent to the model are separate observations. For native Ollama chat, AGC checks the installed model digest on both sides of each request. A server can report the same digest without proving which weights it used.
+
+A tool request establishes what the agent asked for. A simulated response tests how the agent uses the result. A controlled run records the process exit, output and permitted file changes in a disposable container. An agent's own account of a hidden action gives no independent evidence that the action happened.

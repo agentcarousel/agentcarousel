@@ -241,7 +241,7 @@ type InputFiles = BTreeMap<String, Vec<u8>>;
 // Open one validated component at a time relative to a held descriptor. Checking
 // ancestors first and then opening a joined path would permit a symlink swap.
 #[cfg(unix)]
-fn open_input(directory: &File, relative: &str) -> Result<File, PermissionError> {
+pub(super) fn open_input(directory: &File, relative: &str) -> Result<File, PermissionError> {
     use std::{
         ffi::CString,
         os::unix::io::{AsRawFd, FromRawFd},
