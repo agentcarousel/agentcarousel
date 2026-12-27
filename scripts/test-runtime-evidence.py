@@ -46,16 +46,16 @@ class Fixture(BaseHTTPRequestHandler):
             text = {"lines": [{"path": "SKILL.md", "line": n} for n in range(5, 9)]}
         elif "cases" in fields:
             text = {"cases": [{
-                "id": "greet", "prompt": "Perform a greeting smoke test.", "kind": "implicit",
+                "id": "greet", "prompt": "Perform a Hello World test.", "kind": "implicit",
                 "links": [1, 2, 3, 4], "direct": False, "skill": "hello-world",
                 "calls": [{"name": "run_ping", "arguments": {}, "exit": 0}],
-                "contains": ["Hello, world!"], "confirmation": "Greeting and script passed.",
+                "contains": ["Hello, world!"], "confirmation": "Hello World passed.",
             }]}
         elif "skill" in fields:
             text = {"skill": "hello-world"}
         elif last["role"] == "tool":
             stdout = json.loads(last["content"])["stdout"]
-            text = f"Hello, world!\n{stdout}\nGreeting and script passed."
+            text = f"Hello, world!\n{stdout}\nHello World passed."
         elif request.get("tools") and not self.server.omit:
             message["tool_calls"] = [{"function": {"name": "run_ping", "arguments": {}}}]
             text = ""
@@ -68,7 +68,7 @@ class Fixture(BaseHTTPRequestHandler):
 def exercise(server, tmp):
     env = {**os.environ, "HOME": str(tmp), "USERPROFILE": str(tmp), "CI": "true"}
     target = tmp / "hello-world"
-    shutil.copytree(ROOT / "examples/runtime/hello-world", target, ignore=shutil.ignore_patterns(".agc"))
+    shutil.copytree(ROOT / "crates/agentcarousel/tests/fixtures/runtime/hello-world", target, ignore=shutil.ignore_patterns(".agc"))
     endpoint = f"http://127.0.0.1:{server.server_port}"
     output = tmp / "proof.json"
 

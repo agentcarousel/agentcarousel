@@ -132,6 +132,27 @@ fn piped_workflows_keep_their_status_and_report_actionable_errors() {
 }
 
 #[test]
+fn doctor_keeps_local_paths_and_bad_config_values_private() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let details = response(dir, &["doctor"], 0).to_string();
+    assert!(!details.contains("history.db"));
+    let config = dir.join("private-profile.toml");
+    fs::write(&config, "[judge]\nendpoint = 'private-host' invalid").unwrap();
+    let error = failure(
+        dir,
+        &["doctor", "--config", config.to_str().unwrap()],
+        3,
+        "config_error",
+    );
+    let text = error.to_string();
+    assert!(!text.contains("private-host") && !text.contains("private-profile"));
+    fs::rename(config, dir.join("agentcarousel.local.toml")).unwrap();
+    let error = failure(dir, &["doctor"], 3, "config_error");
+    assert!(!error.to_string().contains("private-host"));
+}
+
+#[test]
 fn explicit_json_preserves_the_complete_shell_script() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

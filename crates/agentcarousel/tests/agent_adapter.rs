@@ -1516,11 +1516,11 @@ fn probe_ack_distinguishes_evidence() {
 fn outcome_gate_tracks_scope_and_support() {
     let ws = Workspace::new();
     let fixture = "fixtures/adapter-demo/cases.yaml";
-    let cases = include_str!("../../../examples/outcomes/fixtures/library/cases.yaml");
+    let cases = include_str!("fixtures/outcomes/fixtures/library/cases.yaml");
     fs::write(ws.root().join(fixture), cases).unwrap();
     fs::write(
         ws.root().join("mocks/adapter-demo.json"),
-        include_str!("../../../examples/outcomes/mocks/library.json"),
+        include_str!("fixtures/outcomes/mocks/library.json"),
     )
     .unwrap();
     let gate = |id: &str, code: i32| {

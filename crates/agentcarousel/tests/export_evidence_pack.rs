@@ -446,7 +446,7 @@ fn signed_export_verifies_with_matching_key_only() {
             "compliance",
             "report",
             "--baseline",
-            "docs/frameworks/clinical-scribe-crosswalk.json",
+            "crates/agentcarousel/tests/fixtures/clinical-scribe-crosswalk.json",
             "--evidence",
             tarball.to_str().unwrap(),
             "--minisign-pubkey",

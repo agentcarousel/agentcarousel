@@ -40,7 +40,7 @@ def step(frame):
         else:
             start = state["start"]
             result = {"type": "model", "system": start["instructions"] or
-                      "Run run_ping for a greeting test. Quote its exact output.",
+                      "Run run_ping for a Hello World test. Quote its exact output.",
                       "user": start["prompt"]}
     return result
 

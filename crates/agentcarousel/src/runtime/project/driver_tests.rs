@@ -176,7 +176,7 @@ async fn exercise_bridge(
         }
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/runtime")
+        .join("tests/fixtures/runtime")
         .join(runtime)
         .canonicalize()
         .unwrap();

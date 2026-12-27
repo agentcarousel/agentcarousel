@@ -1,36 +1,41 @@
 # AgentCarousel
 
-AgentCarousel (AGC) repeats a task to check whether your AI agent follows instructions every time.
+AgentCarousel (`agc`) is a CLI for testing AI agents and skills. It repeats tasks to catch skipped tool calls and inconsistent answers that a single run can miss.
 
-The greeting test asks the agent to call `run_ping` once and quote its full output, including the time. A skipped call or an old timestamp fails the test.
+![Hello World in AgentCarousel 0.19.0](docs/hello-world.gif)
 
 ## Installation
 
-Build 0.19.0 from the repository root with Rust 1.95 or later.
+- **Script** `curl -fsSL https://install.agentcarousel.com | sh`
+- **Cargo** `cargo install agentcarousel`
+- **Homebrew** `brew install agentcarousel/agentcarousel/agentcarousel`
+
+This example needs 0.19.0. Until release, run `cargo install --locked --path crates/agentcarousel` from this checkout.
+
+## Quick start — Hello World
+
+Set `MODEL_ENDPOINT` to a supported local endpoint. Select a model during setup.
 
 ```sh
-cargo build --locked -p agentcarousel --bin agc
-export PATH="$PWD/target/debug:$PATH"
-agc --version
+mkdir hello-world && cd hello-world
+cat > SKILL.md <<'SKILL'
+---
+name: hello-world
+description: Respond to requests to run Hello World.
+---
+When asked to run Hello World, reply with exactly "Hello, world!".
+Do not call any tools.
+SKILL
+
+agc init --endpoint "$MODEL_ENDPOINT" --mode instructions
+agc discover --endpoint "$MODEL_ENDPOINT"
 ```
 
-## Quick start
-
-Start Ollama locally with a model that supports tools. [No model? Try an offline replay](docs/getting-started.md).
-
-Run one command at a time. At setup, choose `simulated` for sample output or `all` to include real calls in Docker.
+Discovery exits with code 6 for review. In `.agc/runtime/suite.json`, keep the `Hello, world!` case and set `direct` to `false`.
 
 ```sh
-cp -R examples/runtime/hello-world ./hello-world
-cd hello-world
-agc init
-agc discover
-agc review
-agc carousel
+agc review --endpoint "$MODEL_ENDPOINT"
+agc carousel --endpoint "$MODEL_ENDPOINT" --runs 3
 ```
 
-Exit 6 after `discover` means review is pending. Check the tests and model requests before approval. Running code requires separate permission.
-
-AGC shows five attempts per test in each mode. Rerun in CI with `agc carousel . --ci`.
-
-[Find and fix a failure](docs/runtime-quickstart.md) · [Google ADK, HTTP and CI](docs/runtime-reference.md)
+Each attempt should select `hello-world` and reply `Hello, world!`.

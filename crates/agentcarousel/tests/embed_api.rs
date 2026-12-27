@@ -2,8 +2,7 @@
 //!
 //! Every item `embed` re-exports is named here, and the main paths are exercised: load a
 //! fixture, run it in mock mode through `run_eval`, and read the results. If a change renames,
-//! removes or changes the signature of an embed item, this file stops compiling. Update
-//! `docs/embedding.md` and the CHANGELOG with any intentional change.
+//! removes or changes the signature of an embed item, this file stops compiling.
 use agentcarousel::embed::{
     generate_case_output, load_config, load_fixture, lookup_pricing, prefetch_pricing, run_eval,
     scrub_case_results, AgentAdapterConfig, AgentDescriptor, Case, CaseResult, CaseStatus,

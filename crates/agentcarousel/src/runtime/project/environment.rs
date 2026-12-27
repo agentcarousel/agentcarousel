@@ -124,7 +124,7 @@ mod tests {
 
     #[tokio::test]
     async fn simulation_checks_arguments_target_order_and_repeat_limit() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/runtime/hello-world");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/runtime/hello-world");
         let catalog = inventory(&root).unwrap();
         let mut policy = Policy::propose(&catalog, &Kind::Builtin, "unavailable").unwrap();
         let mut second = policy.tools[0].clone();

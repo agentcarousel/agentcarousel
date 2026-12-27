@@ -14,7 +14,7 @@ import tempfile
 import termios
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "examples/conflicting-instructions"
+EXAMPLE = ROOT / "crates/agentcarousel/tests/fixtures/conflicting-instructions"
 
 
 def terminal(project, args, answers="", width=96, **settings):

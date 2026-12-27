@@ -42,7 +42,21 @@ jobs:
       - name: Format check
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: |
+          # Keep HTTP calls behind the shared TLS policy.
+          cat > "$RUNNER_TEMP/clippy.toml" <<'TOML'
+          disallowed-methods = [
+            "reqwest::Client::new",
+            "reqwest::Client::builder",
+            "reqwest::ClientBuilder::new",
+            "reqwest::get",
+            "reqwest::blocking::Client::new",
+            "reqwest::blocking::Client::builder",
+            "reqwest::blocking::ClientBuilder::new",
+            "reqwest::blocking::get",
+          ]
+          TOML
+          CLIPPY_CONF_DIR="$RUNNER_TEMP" cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Install cargo-machete
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
@@ -95,7 +109,9 @@ jobs:
       # dependencies for, so there is no release build and no artifact hand-off.
       - name: Build binary
         run: cargo build --locked -p agentcarousel --all-features
-      - name: Check the calendar agent tutorial
+      - name: Check runtime approvals, privacy and evidence offline
+        run: python3 scripts/test-runtime-evidence.py target/debug/agc
+      - name: Check the calendar agent
         run: PATH="$PWD/target/debug:$PATH" python3 scripts/test-calendar-tutorial.py
       - name: Exercise isolated Python framework runners with deterministic models
         run: |
@@ -168,7 +184,7 @@ jobs:
         # JSON Schema checks structure only. oscal-cli also enforces the OSCAL model's
         # constraints (allowed prop names, references, allowed values). oscal-cli 3.2.0
         # bundles the OSCAL 1.2.1 model; 1.2.2 and 1.2.3 change no Assessment Results
-        # constraints. See .github/oscal/README.md for the stub assessment plan.
+        # constraints against the stub assessment plan.
         run: |
           archive="$RUNNER_TEMP/oscal-cli.zip"
           if [[ ! -f "$archive" ]]; then

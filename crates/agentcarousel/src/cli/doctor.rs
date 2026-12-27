@@ -141,22 +141,18 @@ fn output_json(checks: &[Check]) -> i32 {
 }
 
 fn check_api_keys() -> Check {
-    const PROVIDERS: &[(&str, &str)] = &[
-        ("ANTHROPIC_API_KEY", "Anthropic"),
-        ("OPENAI_API_KEY", "OpenAI"),
-        ("GEMINI_API_KEY", "Gemini"),
-        ("OPENROUTER_API_KEY", "OpenRouter"),
-        ("AGENTCAROUSEL_GENERATOR_KEY", "agentcarousel-generator"),
-        ("AGENTCAROUSEL_JUDGE_KEY", "agentcarousel-judge"),
-    ];
+    let configured = [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "AGENTCAROUSEL_GENERATOR_KEY",
+        "AGENTCAROUSEL_JUDGE_KEY",
+    ]
+    .iter()
+    .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty()));
 
-    let found: Vec<&str> = PROVIDERS
-        .iter()
-        .filter(|(env, _)| std::env::var(env).is_ok_and(|v| !v.is_empty()))
-        .map(|(_, name)| *name)
-        .collect();
-
-    if found.is_empty() {
+    if !configured {
         Check {
             label: "API keys",
             status: CheckStatus::Warn,

@@ -7,19 +7,20 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("failed to read config at {path}: {source}")]
+    #[error("cannot read the configuration file ({source})")]
     ReadError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("failed to parse config at {path}: {source}")]
+    // TOML's Display includes the offending line, which can contain a secret.
+    #[error("invalid TOML in the configuration file")]
     ParseError {
         path: PathBuf,
         source: toml::de::Error,
     },
     #[error("HOME environment variable is not set")]
     MissingHome,
-    #[error("config path not found: {path}")]
+    #[error("configuration file not found")]
     NotFound { path: PathBuf },
 }
 

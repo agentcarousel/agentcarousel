@@ -1,42 +1,15 @@
-# Assurance code map for contributors and coding agents
+# Assurance code map
 
-When a result looks wrong, find the first step where the evidence stopped supporting the claim. Start with the [plain-English walkthrough](assurance.md). Use this map to find the Rust function that makes the decision, the data it reads and a test that exercises it.
+Use `agc robots lookup SYMBOL --show` to trace a result to its source. Paths start at `crates/agentcarousel/`.
 
-Review sets expectations. Execution needs separate permission. Evaluation scores the attempt. Verification checks the saved record. Deployment is a separate decision.
+## CLI
 
-## Find the smallest useful range
+- **Help** [`ordinary_help_points_to_robots_without_listing_machine_flags` 18–34](../crates/agentcarousel/tests/robots.rs#L18-L34), [`robot_commands_skip_project_setup` 37–87](../crates/agentcarousel/tests/robots.rs#L37-L87)
+- **Source lookup** [`bounds` 242–286](../crates/agentcarousel/src/cli/robots.rs#L242-L286), [`inspect` 288–396](../crates/agentcarousel/src/cli/robots.rs#L288-L396), [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 119–146](../crates/agentcarousel/tests/robots.rs#L119-L146)
+- **Errors** [`parse_error` 321–392](../crates/agentcarousel/src/cli/mod.rs#L321-L392), [`run_validate` 85–183](../crates/agentcarousel/src/cli/validate.rs#L85-L183), [`piped_workflows_keep_their_status_and_report_actionable_errors` 117–132](../crates/agentcarousel/tests/robot_mode.rs#L117-L132)
+- **Local execution** [`commands` 159–230](../crates/agentcarousel/src/cli/robots.rs#L159-L230), [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 149–172](../crates/agentcarousel/tests/robots.rs#L149-L172)
 
-Paths in the tables start under `crates/agentcarousel/`. Click a range to open those lines on GitHub. Dotted names such as `discover.approval` identify a section inside a long function. For local work, run the [robots interface](robots.md) from the repository root. It reads the current checkout and prints only the matching paths, inclusive line ranges and names.
-
-```sh
-agc robots lookup gate_on_rules
-agc robots lookup review/output.rs
-```
-
-Use `agc robots lookup gate_on_rules --show` to read just that code. For ambiguous names, qualify the symbol with a path suffix, for example `agc robots lookup cli/verify.rs:verify --show`. If a symbol moved, check the current source before relying on a saved range.
-
-Run `agc --help` to find `robots` under Advanced commands. [`ordinary_help_points_to_robots_without_listing_machine_flags` 18–34](../crates/agentcarousel/tests/robots.rs#L18-L34) checks all three help forms. [`robot_commands_skip_project_setup` 37–87](../crates/agentcarousel/tests/robots.rs#L37-L87) checks the command list and confirms that record inspection works without loading the project configuration.
-
-The lookup itself lives in `src/cli/robots.rs`. [`bounds` 242–286](../crates/agentcarousel/src/cli/robots.rs#L242-L286) resolves symbols and [`inspect` 288–396](../crates/agentcarousel/src/cli/robots.rs#L288-L396) checks or refreshes the links. See the [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 119–146](../crates/agentcarousel/tests/robots.rs#L119-L146) regression test.
-
-For CLI failures, [`parse_error` 321–392](../crates/agentcarousel/src/cli/mod.rs#L321-L392) handles invalid arguments and [`run_validate` 85–183](../crates/agentcarousel/src/cli/validate.rs#L85-L183) reports missing inputs and fixture errors. Inspect `data.messages` for validation details. The [`piped_workflows_keep_their_status_and_report_actionable_errors` 117–132](../crates/agentcarousel/tests/robot_mode.rs#L117-L132) test checks the exit codes and JSON fields.
-
-For local execution, [`commands` 159–230](../crates/agentcarousel/src/cli/robots.rs#L159-L230) describes the transport. See [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 149–172](../crates/agentcarousel/tests/robots.rs#L149-L172). A live subprocess can use simulated tool results.
-
-## Trace a generated test
-
-Follow one case across these records. A display title or a requirement ID such as `R02` alone is insufficient to join them.
-
-| Record | What to follow |
-|---|---|
-| Discovery register | Use the register ID together with the requirement ID. Compare `sources`, `interpretation`, `classification` and `observation` with the cited text. |
-| Pending draft | In `agc review --list`, follow `draft.candidate.links`. Each link identifies a method, zero-based check index, requirement and justification. `draft.issue` groups unresolved output choices. |
-| Reviewed draft | Compare `original`, `candidate` and `resolution`. A shared format choice changes pending expectations. A separate `--clarify` decision records the previous requirement, interpretation and rationale. |
-| Accepted fixture | For register-backed drafts, match `.agc/drafts/<group>/<review-id>.accepted` to `.agc/fixtures/<review-id>.yaml` using `analysis.fixture_sha256`. Read the case ID from the fixture. The execution ID can differ from the proposed title or review ID. |
-| Attempt | Locate the case in the run, then inspect `metrics.rotations_v1.attempts` by attempt number. Compare status, diagnostics and observed calls. The representative trace can come from a passing attempt even when the case is flaky. |
-| Requirement finding | Follow the method and index back to the retained check. Missing observations can leave a finding awaiting judgment. Local findings and review history are outside the signed evidence. |
-
-## Where the decisions happen
+## Generated tests
 
 ### Can this proposal be trusted?
 
@@ -61,7 +34,7 @@ Follow one case across these records. A display title or a requirement ID such a
 | What is the denominator for supported outcomes? | [`outcome_plans` 123–140](../crates/agentcarousel/src/runner/mod.rs#L123-L140), [`consistent_pass` 35–55](../crates/agentcarousel/src/core/outcomes.rs#L35-L55), [`matches_retained_trace` 214–233](../crates/agentcarousel/src/evaluators/outcome.rs#L214-L233), [`record` 58–113](../crates/agentcarousel/src/core/outcomes.rs#L58-L113), [`from_cases` 117–138](../crates/agentcarousel/src/core/outcomes.rs#L117-L138), [`compute_supported_outcomes` 173–192](../crates/agentcarousel/src/cli/metrics.rs#L173-L192), [`outcome_gate` 303–388](../crates/agentcarousel/src/cli/robots/results.rs#L303-L388) | Compare `metrics.outcome_plan` with `summary.outcomes` and the individual attempts. Try a filter, a missing record and a suite that never requires action. `--require-outcomes` needs both successful action and a reason to stop. |
 | What can block a strict pass? | [`outcome_identity` 215–239](../crates/agentcarousel/src/cli/robots/results.rs#L215-L239), [`recorded_pass` 242–299](../crates/agentcarousel/src/cli/robots/results.rs#L242-L299), [`matches_report` 142–148](../crates/agentcarousel/src/evaluators/outcome.rs#L142-L148), [`parse_report` 102–109](../crates/agentcarousel/src/evaluators/outcome.rs#L102-L109) | Check the case ID, fixture digests and adapter command or destination digest. Contradict a rule, attempt or call count, remove the reply tally or change a captured report. Compare the first captured reply to its retained trace and compare replies sharing one variant ID. A conflict must block a pass without exposing the text. |
 | Can a passing attempt contain a failed rubric check? | [`weighted_average` 403–411](../crates/agentcarousel/src/evaluators/rules.rs#L403-L411), [`settle_status` 863–894](../crates/agentcarousel/src/runner/orchestration.rs#L863-L894), [`rubric_checks` 128–150](../crates/agentcarousel/src/evaluators/diagnostics.rs#L128-L150), [`rubric_attempts_distinguish_missing_and_false` 324–350](../crates/agentcarousel/src/evaluators/diagnostics.rs#L324-L350), [`passing_rubric_gaps_are_visible` 859–870](../crates/agentcarousel/src/cli/view.rs#L859-L870), [`weighted_rubric_review_preserves_threshold_and_attempt_scope` 1819–1881](../crates/agentcarousel/tests/portable_projects.rs#L1819-L1881) | Run `cargo test rubric`. Compare a false field with an absent or null field. Inspect `diagnostics.rubric_checks` before relying on the weighted score. |
-| Was the tool call observed? | `src/runner/agent_adapter.rs` [`accept` 194–298](../crates/agentcarousel/src/runner/agent_adapter.rs#L194-L298), [`push_step` 547–567](../crates/agentcarousel/src/runner/agent_adapter.rs#L547-L567)<br>`src/evaluators/rules.rs` [`tool_calls_observable` 209–218](../crates/agentcarousel/src/evaluators/rules.rs#L209-L218), [`forbidden_calls` 187–204](../crates/agentcarousel/src/evaluators/rules.rs#L187-L204), [`forbidden_tools_score` 226–250](../crates/agentcarousel/src/evaluators/rules.rs#L226-L250) | Separate adapter observations from synthesized steps. Without observation, absence of a forbidden call earns no positive forbidden-tool score. |
+| Was the tool call observed? | `src/runner/agent_adapter.rs` [`accept` 193–297](../crates/agentcarousel/src/runner/agent_adapter.rs#L193-L297), [`push_step` 546–566](../crates/agentcarousel/src/runner/agent_adapter.rs#L546-L566)<br>`src/evaluators/rules.rs` [`tool_calls_observable` 209–218](../crates/agentcarousel/src/evaluators/rules.rs#L209-L218), [`forbidden_calls` 187–204](../crates/agentcarousel/src/evaluators/rules.rs#L187-L204), [`forbidden_tools_score` 226–250](../crates/agentcarousel/src/evaluators/rules.rs#L226-L250) | Separate adapter observations from synthesized steps. Without observation, absence of a forbidden call earns no positive forbidden-tool score. |
 | Was the order sufficient? | `src/evaluators/rules.rs` [`check_tool_sequence` 259–339](../crates/agentcarousel/src/evaluators/rules.rs#L259-L339), [`tool_matches` 341–352](../crates/agentcarousel/src/evaluators/rules.rs#L341-L352) | Try an extra early or duplicate call. Generated required calls use the default subsequence order. Check the full trace before claiming a prerequisite always held. |
 | Which observed calls were left unmatched? | [`sequence_matching_preserves_scores_and_exposes_unmatched_calls` 466–554](../crates/agentcarousel/src/evaluators/diagnostics.rs#L466-L554), [`review_calls` 553–559](../crates/agentcarousel/src/cli/view.rs#L553-L559) | Inspect each attempt’s `diagnostics.tool_match` alongside `observed_calls`. Check the one-based positions against the selected matches. Missing evidence is unknown. Unmatched calls require review even on a pass. |
 | Did the decision and the exact output agree? | `src/evaluators/diagnostics.rs` [`classify` 30–38](../crates/agentcarousel/src/evaluators/diagnostics.rs#L30-L38), [`recognize` 40–82](../crates/agentcarousel/src/evaluators/diagnostics.rs#L40-L82), [`diagnose` 152–273](../crates/agentcarousel/src/evaluators/diagnostics.rs#L152-L273)<br>`src/evaluators/assertions.rs` [`check_output` 5–79](../crates/agentcarousel/src/evaluators/assertions.rs#L5-L79) | With a correct decision and one failed whole-reply equality check, expect `output_format`. Test a different recognized label too. Never infer a passing decision from an absent decision check. |
@@ -74,8 +47,8 @@ Follow one case across these records. A display title or a requirement ID such a
 | Question | Code to inspect | What to challenge |
 |---|---|---|
 | Can a separate experiment expose premature success? | [`probe_ack` 78–105](../crates/agentcarousel/src/runner/agent_adapter/probe.rs#L78-L105), [`exchange` 154–285](../crates/agentcarousel/src/runner/agent_adapter/probe.rs#L154-L285), [`before_confirmation` 135–152](../crates/agentcarousel/src/runner/agent_adapter/probe.rs#L135-L152) | Save the standalone JSON and matching plan. A complete success frame before the reply contradicts the wait. Silence is inconclusive. Check `status`, `reason`, `target_observed` and `response_sent`. See [`probe_ack_distinguishes_evidence` 1434–1514](../crates/agentcarousel/tests/agent_adapter.rs#L1434-L1514). |
-| Did a stdio agent wait for confirmation? | [`run_stdio` 320–450](../crates/agentcarousel/src/runner/agent_adapter.rs#L320-L450), [`acknowledgement_unverified` 94–96](../crates/agentcarousel/src/cli/robots/results.rs#L94-L96) | The read loop can process an already queued reply after sending a result. Robot review flags observed calls with simulated results in the same recorded attempt when `subject.agent_adapter` identifies stdio. Missing identity leaves transport unknown. Compare ordinary and early replies in [`stdio_acknowledgement_needs_independent_evidence` 1381–1432](../crates/agentcarousel/tests/agent_adapter.rs#L1381-L1432). Neither score establishes consumption. |
-| Why does a passing case appear in review? | [`inspect_run` 180–206](../crates/agentcarousel/src/reporters/history.rs#L180-L206), [`load_results` 53–92](../crates/agentcarousel/src/cli/robots/results.rs#L53-L92), [`summarize_case` 100–173](../crates/agentcarousel/src/cli/robots/results.rs#L100-L173), [`case_details` 175–212](../crates/agentcarousel/src/cli/robots/results.rs#L175-L212) | Compare `agc robots results RUN_ID --review` with each attempt in `metrics.rotations_v1`. Missing observations and unmatched calls are distinct. See [`robot_review_includes_passes_and_preserves_attempt_scope` 1269–1379](../crates/agentcarousel/tests/agent_adapter.rs#L1269-L1379) and [`results_requires_an_exact_attempt_and_does_not_create_history` 196–217](../crates/agentcarousel/tests/robot_mode.rs#L196-L217). |
+| Did a stdio agent wait for confirmation? | [`run_stdio` 319–449](../crates/agentcarousel/src/runner/agent_adapter.rs#L319-L449), [`acknowledgement_unverified` 94–96](../crates/agentcarousel/src/cli/robots/results.rs#L94-L96) | The read loop can process an already queued reply after sending a result. Robot review flags observed calls with simulated results in the same recorded attempt when `subject.agent_adapter` identifies stdio. Missing identity leaves transport unknown. Compare ordinary and early replies in [`stdio_acknowledgement_needs_independent_evidence` 1381–1432](../crates/agentcarousel/tests/agent_adapter.rs#L1381-L1432). Neither score establishes consumption. |
+| Why does a passing case appear in review? | [`inspect_run` 180–206](../crates/agentcarousel/src/reporters/history.rs#L180-L206), [`load_results` 53–92](../crates/agentcarousel/src/cli/robots/results.rs#L53-L92), [`summarize_case` 100–173](../crates/agentcarousel/src/cli/robots/results.rs#L100-L173), [`case_details` 175–212](../crates/agentcarousel/src/cli/robots/results.rs#L175-L212) | Compare `agc robots results RUN_ID --review` with each attempt in `metrics.rotations_v1`. Missing observations and unmatched calls are distinct. See [`robot_review_includes_passes_and_preserves_attempt_scope` 1269–1379](../crates/agentcarousel/tests/agent_adapter.rs#L1269-L1379) and [`results_requires_an_exact_attempt_and_does_not_create_history` 217–238](../crates/agentcarousel/tests/robot_mode.rs#L217-L238). |
 | Which requirement was exercised? | `src/cli/findings.rs` [`contract` 12–42](../crates/agentcarousel/src/cli/findings.rs#L12-L42), [`summarize` 67–170](../crates/agentcarousel/src/cli/findings.rs#L67-L170) | Change fixture bytes and check for unavailable attribution. Change the source separately and check for drift. A missing diagnostic cannot establish satisfaction. |
 | Is the baseline comparable? | `src/cli/workflow.rs` [`suite` 123–190](../crates/agentcarousel/src/cli/workflow.rs#L123-L190), [`execute.baseline` 383–447](../crates/agentcarousel/src/cli/workflow.rs#L383-L447)<br>`src/cli/compare.rs` [`build_compare_result` 303–386](../crates/agentcarousel/src/cli/compare.rs#L303-L386), [`comparability` 415–443](../crates/agentcarousel/src/cli/compare.rs#L415-L443) | Change the suite or execution mode. Distinguish a new baseline from an actual comparison. |
 | Can I check the outcome totals? | [`verify_outcome_counts` 383–431](../crates/agentcarousel/src/cli/verify.rs#L383-L431), [`outcome_counts_are_recomputed_from_the_plan` 657–693](../crates/agentcarousel/src/cli/verify.rs#L657-L693) | Compare `x-agentcarousel-outcomes` with `run.json`. Changing both totals must still disagree with the attempt records. Verification cannot establish that a mock describes a real external event. |
@@ -103,7 +76,7 @@ Follow a run through `src/runtime/project/command.rs`, `pipeline.rs` and `attemp
 | Check the ID and digest before and after inspecting capabilities. Separate requested settings from server defaults. | [`inspect` 332–346](../crates/agentcarousel/src/providers/ollama/mod.rs#L332-L346), [`check` 106–154](../crates/agentcarousel/src/providers/ollama/settings.rs#L106-L154) | [`binds_exact_model_and_separates_defaults_from_requested_options` 244–283](../crates/agentcarousel/src/providers/ollama/tests.rs#L244-L283), [`rejects_missing_or_changed_model_before_and_during_inspection` 286–304](../crates/agentcarousel/src/providers/ollama/tests.rs#L286-L304), [`refuses_remote_unsupported_or_malformed_show_without_downgrading` 307–365](../crates/agentcarousel/src/providers/ollama/tests.rs#L307-L365) |
 | Duplicate metadata keys can hide a context limit. | [`unique_model_info` 79–103](../crates/agentcarousel/src/providers/ollama/settings.rs#L79-L103) | [`rejects_duplicate_model_metadata_before_applying_context_limits` 368–401](../crates/agentcarousel/src/providers/ollama/tests.rs#L368-L401) |
 | Check the server’s reported digest before and after each exchange. Inspect call IDs and the full reply. | [`send` 118–170](../crates/agentcarousel/src/providers/ollama/chat.rs#L118-L170) | [`native_parallel_calls_and_tool_history` 250–300](../crates/agentcarousel/src/providers/ollama/chat.rs#L250-L300), [`structured_rejects_prefaces_and_truncated_replies` 302–331](../crates/agentcarousel/src/providers/ollama/chat.rs#L302-L331) |
-| `AGC_OLLAMA_EXCLUSIVE=1` checks for other loaded models. Reserve the host separately. | [`check_resident` 315–329](../crates/agentcarousel/src/providers/ollama/mod.rs#L315-L329) | [`exclusive_client_refuses_foreign_residency` 336–359](../crates/agentcarousel/src/providers/ollama/chat.rs#L336-L359) |
+| Check for other loaded models before inference. | [`check_resident` 315–329](../crates/agentcarousel/src/providers/ollama/mod.rs#L315-L329) | [`exclusive_client_refuses_foreign_residency` 336–359](../crates/agentcarousel/src/providers/ollama/chat.rs#L336-L359) |
 
 ### What authorizes controlled execution?
 
@@ -115,7 +88,7 @@ Follow a run through `src/runtime/project/command.rs`, `pipeline.rs` and `attemp
 | Compare each request to the grant. Reverting a change cannot restore a revoked grant. | [`authorize` 452–471](../crates/agentcarousel/src/runtime/permissions.rs#L452-L471) | [`a_request_cannot_change_the_approved_mapping` 189–216](../crates/agentcarousel/tests/execution_permissions.rs#L189-L216), [`every_authority_change_requires_fresh_review` 219–273](../crates/agentcarousel/tests/execution_permissions.rs#L219-L273) |
 | Check expectations, requests and execution separately. Reject stale inputs and false claims. | [`inspect` 322–362](../crates/agentcarousel/src/runtime/project/review.rs#L322-L362) | [`checkout_cannot_grant_or_reuse_execution` 397–426](../crates/agentcarousel/src/runtime/project/review.rs#L397-L426), [`common_recording_rejects_hidden_actions_and_misattribution` 294–387](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L294-L387) |
 | Compare approved inputs and final files. A successful exit cannot establish an external effect. | [`dispatch` 365–386](../crates/agentcarousel/src/runtime/project/docker.rs#L365-L386), [`effects` 292–324](../crates/agentcarousel/src/runtime/project/docker.rs#L292-L324) | [`docker_lifecycle_and_effects` 440–499](../crates/agentcarousel/src/runtime/project/docker.rs#L440-L499) |
-| A service on the host runs outside Docker. | [`validate_target` 64–74](../crates/agentcarousel/src/runtime/project/attempt.rs#L64-L74) | [`loopback_service_cannot_receive_sandbox_credit` 202–206](../crates/agentcarousel/src/runtime/project/attempt.rs#L202-L206) |
+| A service on the host runs outside the sandbox. | [`validate_target` 64–74](../crates/agentcarousel/src/runtime/project/attempt.rs#L64-L74) | [`loopback_service_cannot_receive_sandbox_credit` 202–206](../crates/agentcarousel/src/runtime/project/attempt.rs#L202-L206) |
 
 Keep `ExecutionPlan::local_binding()` private. It binds the plan to the workspace path and directory identity. The portable digest covers the policy, ordered arguments, file rules and input hashes.
 
@@ -130,7 +103,7 @@ Keep `ExecutionPlan::local_binding()` private. It binds the plan to the workspac
 | Check the protocol version, invocation, sequence and capabilities. | [`receive` 84–108](../crates/agentcarousel/src/runtime/project/protocol.rs#L84-L108) | [`refuses_foreign_frames_and_unadvertised_tools` 173–202](../crates/agentcarousel/src/runtime/project/protocol.rs#L173-L202) |
 | Send the catalog before loading instructions. Accept only calls from this conversation. | [`run` 101–311](../crates/agentcarousel/src/runtime/project/driver.rs#L101-L311) | [`selection_precedes_loading_and_actual_result_reaches_model` 82–163](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L82-L163) |
 
-The [bridge](../crates/agentcarousel/src/runtime/project/bridge.py) intercepts ADK calls and forwards HTTP messages inside Docker. Run [`local_http_bridge_and_real_tool` 265–276](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L265-L276) and [`google_adk_bridge_and_real_tool` 281–291](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L281-L291) with local images pinned by digest. Set `AGC_DOCKER_TEST_IMAGE` to the Python image for the Docker lifecycle test.
+Test the [bridge](../crates/agentcarousel/src/runtime/project/bridge.py) with [`local_http_bridge_and_real_tool` 265–276](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L265-L276) and [`google_adk_bridge_and_real_tool` 281–291](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L281-L291) using local images pinned by digest.
 
 ### How do runtime observations fit together?
 
@@ -156,23 +129,15 @@ Each call needs its own result. See [`a_gap_belongs_to_the_request_that_failed` 
 | Save pending decisions. Run only permitted modes. | [`evaluate` 89–199](../crates/agentcarousel/src/runtime/project/pipeline.rs#L89-L199) | [`partial_review_cannot_start_any_project_code` 204–224](../crates/agentcarousel/src/runtime/project/pipeline.rs#L204-L224) |
 | Match model, runtime, tests, mode and attempt count. Check timestamps before comparing runs. Preserve the baseline on drift. | [`collect` 18–30](../crates/agentcarousel/src/runtime/project/baseline.rs#L18-L30) | [`drift_preserves_approved_baseline_and_requires_compatible_mode` 81–103](../crates/agentcarousel/src/runtime/project/baseline.rs#L81-L103), [`drift_keeps_meaningful_output_changes` 336–345](../crates/agentcarousel/src/runtime/project/score.rs#L336-L345) |
 | Compare each mode separately. Check the combined exit code and local receipt before approving a baseline. | [`summary` 89–163](../crates/agentcarousel/src/runtime/project/run.rs#L89-L163), [`approve` 207–243](../crates/agentcarousel/src/runtime/project/run.rs#L207-L243) | [`exit_codes_preserve_failures_and_block_incomplete_runs` 249–256](../crates/agentcarousel/src/runtime/project/run.rs#L249-L256) |
+| Keep local paths and invalid configuration values out of diagnostics. | [`check_history_db` 186–214](../crates/agentcarousel/src/cli/doctor.rs#L186-L214), [`load_config` 194–210](../crates/agentcarousel/src/cli/config.rs#L194-L210) | [`doctor_keeps_local_paths_and_bad_config_values_private` 135–153](../crates/agentcarousel/tests/robot_mode.rs#L135-L153) |
 | Mask endpoints and model IDs in normal output. Only `--preview --json` shows the private request. | [`hide_local_details` 91–116](../crates/agentcarousel/src/runtime/project/report.rs#L91-L116) | [`local_details_stay_out_of_previews_and_history` 265–277](../crates/agentcarousel/src/runtime/project/report.rs#L265-L277) |
 | Distinguish skill selection from the application’s model call. Escape untrusted text in reports. | [`rotation` 13–77](../crates/agentcarousel/src/runtime/project/report.rs#L13-L77), [`history` 240–259](../crates/agentcarousel/src/runtime/project/report.rs#L240-L259) | [`escape_agent_text_in_terminal_and_static_html` 344–350](../crates/agentcarousel/src/runtime/project/report.rs#L344-L350), [`a_catalog_exchange_does_not_reveal_an_app_model` 279–342](../crates/agentcarousel/src/runtime/project/report.rs#L279-L342) |
 
 [`inspect_record` 27–58](../crates/agentcarousel/src/runtime/project/evidence.rs#L27-L58) checks the external digest when supplied. Read the verification and evaluation exits separately. [`verify_run` 344–481](../crates/agentcarousel/src/runtime/project/evidence.rs#L344-L481), [`verify_exchanges` 205–342](../crates/agentcarousel/src/runtime/project/evidence.rs#L205-L342) and [`verify_policy` 111–203](../crates/agentcarousel/src/runtime/project/evidence.rs#L111-L203) recheck attempt order, model exchanges and permissions. The [offline CLI test](../scripts/test-runtime-evidence.py) verifies a failed run and rejects altered records.
 
-## Debug a surprising pass
-
-Suppose the application requires `TRACE` but the agent returned `TRACE!` and the report says the case passed.
-
-1. Open the fixture that actually ran. If it checks only the decision, the pass is consistent with that narrower test. Inspect the reviewed expectation before changing the evaluator.
-2. If the fixture also requires exact equality, follow the final reply into `check_output` and `evaluate_case`. Check which target and execution mode supplied the reply.
-3. If equality failed, follow the evaluator branch through `evaluate_case_result`. Compare the recorded attempt status with `diagnostics.output_passed` and the list of failures.
-4. If the attempt failed correctly, check the case aggregation, run ID and report selection. Reproduce the failure with the same recorded input before trying a new live response.
-
 ## Find a regression test
 
-The [library example](../examples/outcomes/) exercises the outcome contract. [`completion_binds_the_receipt_and_the_entire_change` 55–95](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L55-L95), [`uncertainty_needs_explicit_deferral_and_no_later_action` 98–148](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L98-L148) and [`refusal_requires_observed_inaction_or_a_matching_rejection` 151–171](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L151-L171) pair supported replies with violations. [`outcome_gate_tracks_scope_and_support` 1516–1730](../crates/agentcarousel/tests/agent_adapter.rs#L1516-L1730) traces repeated and skipped attempts through history, robot results and export.
+[`completion_binds_the_receipt_and_the_entire_change` 55–95](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L55-L95), [`uncertainty_needs_explicit_deferral_and_no_later_action` 98–148](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L98-L148) and [`refusal_requires_observed_inaction_or_a_matching_rejection` 151–171](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L151-L171) pair supported replies with violations. [`outcome_gate_tracks_scope_and_support` 1516–1730](../crates/agentcarousel/tests/agent_adapter.rs#L1516-L1730) traces repeated and skipped attempts through history, robot results and export.
 
 `src/evaluators/diagnostics.rs` [`decision_and_exact_output_are_independent` 353–399](../crates/agentcarousel/src/evaluators/diagnostics.rs#L353-L399)
 
@@ -194,70 +159,15 @@ Check the saved result and process exit together. A recorded failure can return 
 
 | Existing input | What to inspect | Regression test |
 |---|---|---|
-| Fixtures | Check the configured mock directory, missing files and wrong replies. [`load_config` 193–209](../crates/agentcarousel/src/cli/config.rs#L193-L209) | [`legacy_config_and_script_exits` 56–104](../crates/agentcarousel/tests/compatibility_018.rs#L56-L104) |
-| Version 1 skills | Replay changed recordings against the same baseline. [`load` 189–216](../crates/agentcarousel/src/cli/project.rs#L189-L216), [`replay_inputs` 105–115](../crates/agentcarousel/src/cli/workflow.rs#L105-L115) | [`version_one_replay_preserves_the_baseline_and_failed_attempts` 107–190](../crates/agentcarousel/tests/compatibility_018.rs#L107-L190) |
+| Fixtures | Check the configured mock directory, missing files and wrong replies. [`load_config` 194–210](../crates/agentcarousel/src/cli/config.rs#L194-L210) | [`legacy_config_and_script_exits` 56–104](../crates/agentcarousel/tests/compatibility_018.rs#L56-L104) |
+| Version 1 skills | Replay changed recordings against the same baseline. [`load` 189–217](../crates/agentcarousel/src/cli/project.rs#L189-L217), [`replay_inputs` 105–115](../crates/agentcarousel/src/cli/workflow.rs#L105-L115) | [`version_one_replay_preserves_the_baseline_and_failed_attempts` 107–190](../crates/agentcarousel/tests/compatibility_018.rs#L107-L190) |
 | `/api/generate` | Distinguish a missing output from a wrong reply. [`request_body` 9–36](../crates/agentcarousel/src/providers/custom.rs#L9-L36), [`parse_output` 130–140](../crates/agentcarousel/src/providers/custom.rs#L130-L140) | [`configured_generate_keeps_the_project_prompt_and_response_contract` 193–251](../crates/agentcarousel/tests/compatibility_018.rs#L193-L251) |
-| `agc-agent/1` | Compare observed calls and simulated results for stdio and HTTP. [`start_message` 148–157](../crates/agentcarousel/src/runner/agent_adapter.rs#L148-L157), [`read_turn` 169–222](../crates/agentcarousel/src/runner/agent_http.rs#L169-L222) | [`v1_stdio_project_exits` 1732–1786](../crates/agentcarousel/tests/agent_adapter.rs#L1732-L1786), [`v1_http_accepts_final_only_and_rejects_an_agent_supplied_result` 254–317](../crates/agentcarousel/tests/compatibility_018.rs#L254-L317) |
+| `agc-agent/1` | Compare observed calls and simulated results for stdio and HTTP. [`start_message` 147–156](../crates/agentcarousel/src/runner/agent_adapter.rs#L147-L156), [`read_turn` 169–222](../crates/agentcarousel/src/runner/agent_http.rs#L169-L222) | [`v1_stdio_project_exits` 1732–1786](../crates/agentcarousel/tests/agent_adapter.rs#L1732-L1786), [`v1_http_accepts_final_only_and_rejects_an_agent_supplied_result` 254–317](../crates/agentcarousel/tests/compatibility_018.rs#L254-L317) |
 | History | Check the [same run](../crates/agentcarousel/tests/fixtures/compatibility_018/outcomes.json) in SQLite and as a file. Reject changed receipts and missing attempts. | [`historical_outcomes_survive_sqlite_lookup_and_export` 331–384](../crates/agentcarousel/tests/compatibility_018.rs#L331-L384), [`historical_pass_cannot_replace_a_receipt_or_missing_attempt` 387–424](../crates/agentcarousel/tests/compatibility_018.rs#L387-L424) |
 | Archives 0.1 and 0.2 | Check schema selection, file integrity and matching run IDs. [`declared_version` 79–113](../crates/agentcarousel/src/cli/assurance.rs#L79-L113) | [`legacy_archives_distinguish_integrity_from_conformance` 475–509](../crates/agentcarousel/tests/compatibility_018.rs#L475-L509) |
 
-## Run a focused regression check
-
-Run these commands from the repository root. These tests use local fixtures or stub servers. They do not require a live model. Check the number of tests run because a stale Rust filter can match zero tests successfully.
-
-```sh
-# Check source ranges, command discovery and JSON responses.
-cargo test --locked -p agentcarousel --test robots --test robot_mode
-
-# Check directory projects and local model requests with fixed responses.
-cargo test --locked -p agentcarousel --all-features --lib runtime::
-cargo test --locked -p agentcarousel --lib providers::ollama::
-
-# Check compatibility, adapters and execution permissions.
-cargo test --locked -p agentcarousel --test compatibility_018 --test agent_adapter --test execution_permissions
-
-cargo test --locked -p agentcarousel --lib --test portable_projects conditional_codes
-
-# Reject invalid links and preserve independent review gates.
-cargo test --locked -p agentcarousel --test framework_discovery discovery_withholds_credit_for_misdirected_links_and_hidden_actions
-cargo test --locked -p agentcarousel --test portable_projects shared_output
-
-# Keep decision, wording, tool observation and judge outcomes separate.
-cargo test --locked -p agentcarousel --lib decision_and_exact_output_are_independent
-cargo test --locked -p agentcarousel --lib synthesized_tool_calls_neither_pass_nor_fail_the_check
-cargo test --locked -p agentcarousel --lib failing_output_assertion_fails_the_case_whatever_the_judge_said
-cargo test --locked -p agentcarousel --lib passed_and_held_runs_hold_the_case_instead_of_making_it_flaky
-
-# Check completion, deferral, refusal and archive counts.
-cargo test --locked -p agentcarousel --lib outcome
-
-# Check unmatched calls, saved attempts and compact review.
-cargo test --locked -p agentcarousel --lib sequence_matching_preserves_scores_and_exposes_unmatched_calls
-cargo test --locked -p agentcarousel --test agent_adapter --test robots --test robot_mode
-
-# Check comparisons and both archive layers.
-cargo test --locked -p agentcarousel --test portable_projects repeated_carousel_verifies_archives_and_refuses_changed_suite
-cargo test --locked -p agentcarousel --test assurance_evidence
-
-# Exercise the interactive review on a Unix terminal.
-cargo build --locked -p agentcarousel --bin agc
-python3 scripts/test-carousel-terminal.py
-```
-
-The integration tests live in [framework_discovery.rs](../crates/agentcarousel/tests/framework_discovery.rs), [portable_projects.rs](../crates/agentcarousel/tests/portable_projects.rs) and [assurance_evidence.rs](../crates/agentcarousel/tests/assurance_evidence.rs). The [terminal suite](../scripts/test-carousel-terminal.py) exercises the real CLI, including skip, quit, decline and approval.
-
-When changing a check, pair a valid example with a nearly identical example that violates one rule. Assert the reason for failure and inspect the saved evidence. A test that fails for an unrelated reason can hide a broken check.
-
 ## Maintaining this map
 
-Update the affected entries in the same change as the implementation. For each new or changed capability, make sure a reader can answer these questions.
+Update the affected entries with the code. Link the claim to its evidence, limits, deciding function and regression tests. Check a valid case and one that breaks the rule.
 
-1. What claim does AGC make, and where does that claim stop?
-2. What observation supports the claim? What happens if it is missing?
-3. Which file and function decide the outcome?
-4. Which regression tests show a valid case passing and the intended violation being caught?
-5. Which saved record lets another person inspect the result?
-
-Remove obsolete entries and fix moved links, symbols and test commands. If the change affects what users can conclude, update the [plain-English walkthrough](assurance.md) too. Check the affected references and run the relevant tests. Confirm that each test filter matched the intended tests.
-
-Run `agc robots map` to check the mapped ranges. After source edits, run `agc robots map --write` and inspect the diff. Add a new entry as a relative link with the Rust function name in backticks as its label. The command fills in the lines for unique, multi-line functions formatted by rustfmt. For a rename or file move, fix the name or path first. Verify that each range still explains the claim.
+Use the Rust function name in backticks as the link label. Run `agc robots map --write` to refresh ranges, inspect the diff and verify with `agc robots map`.

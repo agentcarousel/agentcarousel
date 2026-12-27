@@ -190,9 +190,10 @@ pub(super) fn load() -> Result<Project, String> {
     let file = Path::new(".agc/project.toml");
     framework::checked_under(Path::new("."), file)?;
     let raw = fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let value: toml::Table = toml::from_str(&raw).map_err(|e| e.to_string())?;
+    let value: toml::Table = toml::from_str(&raw).map_err(|_| "Invalid .agc/project.toml")?;
     if value.contains_key("instructions") {
-        let skill: Skill = toml::from_str(&raw).map_err(|e| e.to_string())?;
+        let skill: Skill =
+            toml::from_str(&raw).map_err(|_| "Invalid skill in .agc/project.toml")?;
         if skill.version != 1 {
             return Err("Unsupported skill project version".into());
         }

@@ -5,13 +5,13 @@ from google.adk.tools import FunctionTool
 
 
 def run_ping() -> dict:
-    """Return the time for this greeting smoke test."""
+    """Return the time for this Hello World test."""
     return {"time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
 
 root_agent = LlmAgent(
     name="greeter",
     model="local",
-    instruction="For a greeting smoke test call run_ping once and quote the exact output.",
+    instruction="For a Hello World test call run_ping once and quote the exact output.",
     tools=[FunctionTool(func=run_ping)],
 )
