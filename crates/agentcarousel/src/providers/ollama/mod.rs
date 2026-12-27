@@ -136,14 +136,16 @@ impl Pin {
     }
 }
 
-// A server can echo its host as a registry prefix or as the model name.
-// Normalize IPv4 aliases just as we do when opening the connection.
+// A server can echo its host anywhere in a model path. Normalize IPv4
+// aliases as we do when opening the connection. Numeric tags are valid.
 fn is_authority(name: &str, tag: &str) -> bool {
-    let prefix = name.split_once('/').map_or(name, |(first, _)| first);
-    Url::parse(&format!("http://{prefix}")).is_ok_and(|url| {
-        local_host(&url)
-            || url.domain() == Some("localhost.")
-            || (prefix == name && url.domain().is_none() && tag.bytes().all(|b| b.is_ascii_digit()))
+    let bare_port = !name.contains('/') && tag.bytes().all(|b| b.is_ascii_digit());
+    name.split('/').any(|part| {
+        Url::parse(&format!("http://{part}")).is_ok_and(|url| {
+            local_host(&url)
+                || url.domain() == Some("localhost.")
+                || (bare_port && url.domain().is_none())
+        })
     })
 }
 

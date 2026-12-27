@@ -195,11 +195,18 @@ async fn rejects_server_authorities_but_accepts_numeric_model_tags() {
 }
 
 #[tokio::test]
-async fn rejects_private_host_prefixes_on_discovered_and_saved_pins() {
+async fn rejects_private_hosts_in_discovered_and_saved_model_paths() {
     let server = Server::start().await;
     let host = server.listener.local_addr().unwrap().ip();
     for id in [
         format!("{host}/library/test:latest"),
+        format!("studio/{}", server.listener.local_addr().unwrap()),
+        "studio/localhost:11434".into(),
+        "studio/LOCALHOST./model:latest".into(),
+        "studio/127.1/model:7".into(),
+        "studio/library/0x7f000001:tiny".into(),
+        "studio/10.0.0.1:tiny".into(),
+        "studio/192.168.0.1/model:latest".into(),
         "LOCALHOST./model:7".into(),
         "localhost:tiny".into(),
         "127.1/model:tiny".into(),
@@ -216,19 +223,21 @@ async fn rejects_private_host_prefixes_on_discovered_and_saved_pins() {
         assert_eq!(Pin { id, ..pin() }.validate(), Err(Error::Pin));
     }
 
-    let id = "studio/example3.5:7";
-    let listing = json!({"models":[{"name":id,"model":id,"digest":pin().digest}]});
-    let pins = server
-        .run(vec![reply(listing)], server.client.installed())
-        .await
-        .unwrap();
-    assert_eq!(
-        pins,
-        [Pin {
-            id: id.into(),
-            ..pin()
-        }]
-    );
+    for id in ["studio/example3.5:7", "studio/model3.5:11434"] {
+        let listing = json!({"models":[{"name":id,"model":id,"digest":pin().digest}]});
+        let pins = server
+            .run(vec![reply(listing)], server.client.installed())
+            .await
+            .unwrap();
+        assert_eq!(
+            pins,
+            [Pin {
+                id: id.into(),
+                ..pin()
+            }]
+        );
+        assert!(pins[0].validate().is_ok());
+    }
 }
 
 #[tokio::test]
