@@ -17,11 +17,11 @@ Use `agc robots lookup gate_on_rules --show` to read just that code. For ambiguo
 
 Run `agc --help` to find `robots` under Advanced commands. [`ordinary_help_points_to_robots_without_listing_machine_flags` 18–34](../crates/agentcarousel/tests/robots.rs#L18-L34) checks all three help forms.
 
-The lookup itself lives in `src/cli/robots.rs`. [`bounds` 243–287](../crates/agentcarousel/src/cli/robots.rs#L243-L287) resolves symbols and [`inspect` 289–397](../crates/agentcarousel/src/cli/robots.rs#L289-L397) checks or refreshes the links. See the [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 100–127](../crates/agentcarousel/tests/robots.rs#L100-L127) regression test.
+The lookup itself lives in `src/cli/robots.rs`. [`bounds` 242–286](../crates/agentcarousel/src/cli/robots.rs#L242-L286) resolves symbols and [`inspect` 288–396](../crates/agentcarousel/src/cli/robots.rs#L288-L396) checks or refreshes the links. See the [`check_is_read_only_and_refresh_requires_complete_unambiguous_sources` 100–127](../crates/agentcarousel/tests/robots.rs#L100-L127) regression test.
 
 For CLI failures, [`parse_error` 321–392](../crates/agentcarousel/src/cli/mod.rs#L321-L392) handles invalid arguments and [`run_validate` 85–183](../crates/agentcarousel/src/cli/validate.rs#L85-L183) reports missing inputs and fixture errors. Inspect `data.messages` for validation details. The [`piped_workflows_keep_their_status_and_report_actionable_errors` 117–132](../crates/agentcarousel/tests/robot_mode.rs#L117-L132) test checks the exit codes and JSON fields.
 
-For local execution, [`commands` 160–231](../crates/agentcarousel/src/cli/robots.rs#L160-L231) describes the transport. See [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 130–153](../crates/agentcarousel/tests/robots.rs#L130-L153). A live subprocess can use simulated tool results.
+For local execution, [`commands` 159–230](../crates/agentcarousel/src/cli/robots.rs#L159-L230) describes the transport. See [`stdio_discovery_explains_transport_and_mocks_without_project_setup` 130–153](../crates/agentcarousel/tests/robots.rs#L130-L153). A live subprocess can use simulated tool results.
 
 ## Trace a generated test
 
@@ -301,7 +301,7 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 ### Can a failed run still have valid evidence?
 
-[`inspect_record` 27–57](../crates/agentcarousel/src/runtime/project/evidence.rs#L27-L57) checks the optional external digest and distinguishes the verification exit from the evaluation exit. [`verify_run` 343–480](../crates/agentcarousel/src/runtime/project/evidence.rs#L343-L480) verifies the mode, identity and order of each attempt and recalculates the checks. [`verify_exchanges` 204–341](../crates/agentcarousel/src/runtime/project/evidence.rs#L204-L341) compares model requests with the trace. [`verify_policy` 110–202](../crates/agentcarousel/src/runtime/project/evidence.rs#L110-L202) checks returned data against the permission mapping. The [offline CLI test](../scripts/test-runtime-evidence.py) verifies a deliberately failed evaluation and rejects changes to its evidence.
+[`inspect_record` 27–57](../crates/agentcarousel/src/runtime/project/evidence.rs#L27-L57) checks the optional external digest and distinguishes the verification exit from the evaluation exit. [`verify_run` 343–480](../crates/agentcarousel/src/runtime/project/evidence.rs#L343-L480) verifies the mode, identity and order of each attempt and recalculates the checks. [`verify_exchanges` 204–341](../crates/agentcarousel/src/runtime/project/evidence.rs#L204-L341) compares model requests with the trace. [`verify_policy` 110–202](../crates/agentcarousel/src/runtime/project/evidence.rs#L110-L202) checks returned data against the permission mapping. The [offline CLI test](../scripts/test-runtime-evidence.py) checks command discovery, verifies a deliberately failed evaluation and rejects changes to its evidence.
 
 [`check_resident` 315–329](../crates/agentcarousel/src/providers/ollama/mod.rs#L315-L329) can reject an unexpected resident model before a chat request. [`exclusive_client_refuses_foreign_residency` 336–359](../crates/agentcarousel/src/providers/ollama/chat.rs#L336-L359) covers missing and conflicting residents. The check cannot reserve a host.
 

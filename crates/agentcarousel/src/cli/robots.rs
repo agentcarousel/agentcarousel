@@ -103,7 +103,6 @@ pub(super) fn run(args: Args) -> i32 {
             "commands": "[PATH...] [--brief]",
             "lookup": "SYMBOL|PATH [--show]",
             "map": "[--write]",
-            "runtime":"FILE [--sha256 DIGEST] (returns evaluation exit)",
             "results":"RUN [--review | --case ID]",
             "probe-ack":"PLAN -- CMD (1=violation)",
             "output": "JSON",

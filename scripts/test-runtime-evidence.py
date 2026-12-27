@@ -81,6 +81,8 @@ def exercise(server, tmp):
     def project(status, command, *args):
         return call(status, command, target, "--endpoint", endpoint, *args)
 
+    command = call(0, "robots", "commands", "robots", "runtime", "--brief")
+    assert "file*" in command["arguments"] and "--sha256=VALUE" in command["arguments"]
     initial = project(6, "carousel", "--ci", "--mode", "all", "--model", f"ollama/{MODEL}")
     assert initial["stage"] == "reader" and initial["destination"] == endpoint
     assert initial["body"]["model"] == MODEL

@@ -15,7 +15,7 @@ agc robots map
 
 ## Verify directory runs
 
-Use `agc robots runtime run.json --sha256 DIGEST` to check a [portable runtime record](runtime-reference.md#compare-and-verify) and return the evaluation exit code. For a separate integrity check, `agc verify --runtime run.json --sha256 DIGEST --json` returns 0 for any consistent record that matches the digest, even when the evaluation failed. Both commands work offline.
+Find the options with `agc robots commands robots runtime --brief`. Use `agc robots runtime run.json --sha256 DIGEST` to check a [portable runtime record](runtime-reference.md#compare-and-verify) and return the evaluation exit code. For a separate integrity check, `agc verify --runtime run.json --sha256 DIGEST --json` returns 0 for any consistent record that matches the digest, even when the evaluation failed. Both commands work offline.
 
 ## Interface design
 
