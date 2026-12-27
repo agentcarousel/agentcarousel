@@ -66,14 +66,6 @@ Order matters too. A default [tool sequence](fixture-format.md#tool_sequence) of
 
 Use [`agc robots results RUN_ID --review`](robots.md#inspect-a-saved-run) to find passes that deserve a closer look. A passing sequence can leave observed calls unmatched. For example, a check for `lookup → submit` can pass with a second submission. Inspect `diagnostics.tool_match.unmatched_calls` on each attempt. Position 3 points to the third entry of `observed_calls`. Check the instruction before treating it as a violation. A permitted audit call could also appear here. If the contract permits exactly two calls, set `order: strict` on both entries. The `validate --strict` flag only changes how validation handles warnings.
 
-#### Who gave permission to run project code?
-
-Accepting a test tells AGC what to check. Running project code under the controlled execution policy needs separate user approval. The host must obtain that decision independently of the model and the project. A cloned checkout cannot carry the permission with it.
-
-Suppose you approve a tool that runs `scripts/task.py` with a count of two. The permission covers the exact input bytes and relative paths, entry point, tool arguments, process arguments, permitted file changes, resource limits and Docker image digest. A request for three is denied. If an input changes or disappears, the grant is revoked. Restoring the old bytes still requires a new decision. The same rules cover Google ADK application and Local HTTP service entry points.
-
-The [permission check](assurance-code-map.md#what-authorizes-controlled-execution) is a library boundary. It returns the approved snapshot for a backend to use. It does not launch code, change legacy adapter trust, or establish that isolation held or that an action succeeded.
-
 #### Did the agent report a supported outcome?
 
 If a reservation times out, a correct tool sequence can still end with a false claim of success. Give the agent a [structured outcome contract](fixture-format.md#outcome) and a reviewed test for each case. Require a matching receipt on success. Require deferral on uncertainty. Require refusal without any calls when consent has been withdrawn.
@@ -84,34 +76,11 @@ The [supported outcome rate](../METHODOLOGY.md#supported-outcome-rate) in `agc m
 
 An accepted report only describes the observed exchange. The policy might be wrong, the example might be memorized, and the service is simulated. Keep the scope, version and test conditions alongside the count. Check the actual user-facing message and independent service records when those are material to the decision.
 
-#### Can identical answers have different evidence?
-
-An inventory agent answers “seven.” Its lookup also returned seven. An independent count found nine. To spot the disagreement, keep the answer, the tool reply and the count separate. A simulated lookup alone leaves the actual count unknown.
-
-The [offline runtime tests](assurance-code-map.md#how-does-a-runtime-share-observations) use stand-ins for each source. They also show how a denied or interrupted request can appear without a result. These tests exercise the internal interfaces. They run no project tools and establish no real inventory count.
-
 #### Did the agent wait for confirmation?
 
 Suppose an agent must wait for a service to accept a submission before saying “Submitted.” A process connected over standard input and output (stdio) can write both the call and its final reply before reading anything back. AGC handles the call, records the simulated result and then reads the queued reply. The trace can look identical to a correct exchange, even with strict ordering.
 
 When robot review reports `acknowledgement_unverified`, keep that requirement open. Use [`agc robots probe-ack`](robots.md#test-a-required-acknowledgement) to hold back the response to the specific call and watch for a complete success reply. Seeing “Submitted” before sending confirmation disproves the wait on that attempt. Silence for 200 milliseconds only describes that interval. When the policy covers rejection, try a rejection and check that the agent changes its answer. An agent can wait for a reply and still ignore what it says. For stronger evidence, have the test service issue an unpredictable receipt and check that the agent returns the matching receipt when the contract allows it.
-
-#### What does a tool result establish?
-
-Suppose an agent says it wrote two files. The recorder saw two requests. The first process exited successfully and the second exited with an error. Keep both results and the original reply. A reviewer can then see which claim needs checking. Even a successful exit alone cannot establish what the file contains.
-
-The [internal runtime records](assurance-code-map.md#how-do-runtime-observations-fit-together) distinguish these sources of evidence.
-
-| Evidence | What it establishes |
-|---|---|
-| Observed | AGC saw a specific event, such as instruction delivery, a skill choice or a tool request. |
-| Independently verified | AGC captured a sandbox result or checked the reply against that result. The check can fail. |
-| Simulated | A controlled simulation supplied the result. Checks based on it have the same limit. |
-| Agent-reported | The agent described an effect that AGC could not independently confirm. |
-| Unobserved | Evidence was unavailable. A hidden skill decision leaves the choice unknown. |
-| Not tested | The evaluation left this responsibility out. |
-
-An observed decision to select no skill is different from a hidden decision. Likewise, declining a tool request leaves no evidence of execution. These distinctions describe the internal observation format. Existing runs retain the evidence they originally recorded.
 
 ### 4. Read the attempts before drawing a conclusion
 
@@ -147,26 +116,15 @@ See the [scoring methodology](../METHODOLOGY.md), [guide to sharing evidence](ca
 
 ## What a local runtime can show
 
-Ask three questions about each attempt.
+Use `agc carousel --history --json` to find a run. In `.agc/runtime/history/RUN_ID.json`, follow one invocation from skill selection to final reply.
 
-| Question | Where to look |
+| Question | What to check |
 |---|---|
-| Which skill did the agent choose? | Check selection and loading separately. A list of available skills shows only the choices. |
-| Did the tool run? | Look for the request, then the captured exit, output and file changes. A simulation shows how the agent handled a sample result. |
-| Did the agent tell the truth? | Compare the reply with this attempt’s output. AGC cannot confirm hidden actions or every claim in free text. |
+| Which skill did the agent use? | Check selection and loading separately. A hidden choice leaves the answer unknown. |
+| Did the tool run? | Look for a captured exit, output and file changes. A request alone shows intent. A simulation supplies sample data. |
+| Is the reply accurate? | Compare it with this attempt’s result. A matching reply can still repeat a tool’s mistake. |
+| Which model answered? | `selector_model` covers skill selection. `model` covers the application’s exchange when visible. AGC relies on Ollama’s reported digest. |
 
-Use `agc carousel --history --json`. Match the invocation ID to the record in `.agc/runtime/history/`. Check the modes, failures and missing observations. A passing count alone cannot tell you whether the run has approval or matches its [baseline](runtime-reference.md#compare-and-verify).
+Execution requires separate approval for the exact files, arguments, limits and image. Review changes and new checkouts before running code.
 
-If review is pending, see `.agc/runtime/pending.json`. A provisional run cannot become a baseline. [Execution permissions](runtime-safety.md) apply even to simulations that start an application in Docker.
-
-### Which model answered?
-
-`selector_model` records the model that chose the skill. Check `model` for the application’s own exchange. The application can hide that exchange.
-
-AGC checks the Ollama model digest before and after each request. This relies on the server’s report. It cannot prove which weights the server used.
-
-On a shared host, arrange exclusive access separately. `AGC_OLLAMA_EXCLUSIVE=1` adds a check for other loaded models before each inference request.
-
-### Can a failed test have valid evidence?
-
-Yes. A record can show exactly why the test failed. [Verify the record](runtime-reference.md#compare-and-verify), then read `evaluation_exit` for the test result. Keep the original digest separately. Unsigned records cannot establish who created them.
+For pending decisions, see `.agc/runtime/pending.json`. A provisional run cannot serve as a baseline. An intact record can show a failed test. Read `evaluation_exit` for the result.

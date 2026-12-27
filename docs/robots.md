@@ -1,6 +1,6 @@
 # Agent and automation commands
 
-Use `agc robots` to find a check in the [assurance code map](assurance-code-map.md) or inspect CLI options without running a project. Inspection works offline. Only [probe-ack](#test-a-required-acknowledgement) runs an explicitly supplied program. A results lookup by history ID reads configuration to locate the history database. Find `robots` under Advanced commands in `agc --help`. Run `agc robots --help` for its commands and `agc robots results --help` for review filters.
+Use `agc robots` to inspect CLI options and the [assurance code map](assurance-code-map.md) offline. Only `probe-ack` runs a supplied program. Looking up results by ID reads the configured history database.
 
 From the AgentCarousel repository root, build the local CLI with `cargo build --locked -p agentcarousel --bin agc`. Use `./target/debug/agc` in place of `agc` below if the installed version is older.
 
@@ -15,12 +15,7 @@ agc robots map
 
 ## Verify directory runs
 
-A valid [record](runtime-reference.md#compare-and-verify) can show a failed test. Both commands work offline.
-
-- `agc verify --runtime run.json --sha256 DIGEST --json` returns 0 if the record checks out.
-- `agc robots runtime run.json --sha256 DIGEST` returns the test result after it checks the record.
-
-List the options with `agc robots commands robots runtime --brief`.
+`agc robots runtime run.json --sha256 DIGEST` verifies a saved run offline and returns the test result. Use `agc verify --runtime run.json --sha256 DIGEST` to check only the record’s integrity.
 
 ## Interface design
 

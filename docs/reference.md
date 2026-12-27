@@ -1,8 +1,8 @@
 # CLI Reference
 
-For a project with `.agc/runtime/`, use the [directory commands](runtime-reference.md). This page covers the earlier project format.
+This page covers `.agc/project.toml` projects. For `.agc/runtime/`, see [directory commands](runtime-reference.md).
 
-Run `agc <command> --help` to see the options in your version. The installer and Homebrew also provide the older `agentcarousel` name. Cargo installs only `agc`.
+Run `agc <command> --help` for options. The installer and Homebrew also provide the `agentcarousel` alias.
 
 ## Project directories
 
@@ -1050,4 +1050,4 @@ Public downloads (`agc update` and model pricing tables) prefer post-quantum key
 | `AGENTCAROUSEL_FEATURES` | string | unset | No | Legacy compatibility option, equivalent to the ignored installer `--feature` flag. |
 | `TMPDIR` | path | `/tmp` | No | Parent directory for installer staging files. |
 
-[Installation and troubleshooting](getting-started.md)
+[Install AgentCarousel](getting-started.md#install-agentcarousel)

@@ -4,31 +4,15 @@ AgentCarousel runs the same test tasks against an AI agent so you can see what c
 
 ## 0.19.0 — Unreleased
 
-Test a skill or agent directory with a locally installed Ollama model.
-[Run the greeting example](docs/runtime-quickstart.md) to see whether the
-agent chooses the right skill, calls the permitted tool and reports the
-output of that attempt.
+Test a skill, Google ADK 2.17.0 agent or local HTTP service with Ollama.
+The [greeting example](docs/runtime-quickstart.md) checks whether the agent
+called a tool and quoted its output.
 
-- Use `agc init`, `agc discover`, `agc review` and `agc carousel` with an
-  optional directory. Choose a standalone skill, a supported
-  [Google ADK 2.17.0 agent](docs/runtime-adk.md) or a
-  [Local HTTP service](docs/runtime-http.md).
-- Inspect the proposed model requests and source-linked tests. Review
-  expectations and execution permissions separately. Model pins include
-  the exact installed tag and digest.
-- Run five rotations by default in each requested mode. Test instructions,
-  simulated calls or [controlled Docker execution](docs/runtime-safety.md).
-  Controlled execution needs a local Docker engine on macOS or Linux.
-  It is unavailable on native Windows.
-- Use [CI mode](docs/runtime-ci.md) to require an approved baseline, detect
-  drift and distinguish a confirmed failure from insufficient evidence.
-  Compare the terminal, JSON, HTML and history reports.
-- Save portable records for passing and failing evaluations. Check them
-  offline with `agc verify --runtime` or `agc robots runtime`. Keep the
-  digest separately. Runtime records are unsigned.
+- Review tests, model requests and execution permissions separately.
+- Simulate calls or run approved code in Docker on macOS or Linux.
+- Compare runs in CI and verify saved records offline.
 
-Existing project files, replay, generation, `agc-agent/1` adapters and
-archive verification retain their earlier workflows.
+Existing projects, replay, `agc-agent/1` adapters and archives still work.
 
 ## 0.18.0 — 2026-12-22
 
