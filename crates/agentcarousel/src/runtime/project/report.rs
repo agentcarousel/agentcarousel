@@ -14,6 +14,7 @@ fn rotation(a: &Attempt) -> Value {
     let mut classes = json!({});
     let mut calls = vec![];
     let mut selection = None;
+    let mut selecting = false;
     let mut final_answer = None;
     for key in [
         "catalog",
@@ -36,7 +37,10 @@ fn rotation(a: &Attempt) -> Value {
     }
     for row in &a.observations {
         let key = match &row.event {
-            Event::CatalogSupplied { .. } => "catalog",
+            Event::CatalogSupplied { .. } => {
+                selecting = true;
+                "catalog"
+            }
             Event::SkillSelection { choice } => {
                 selection = Some(choice);
                 "selection"
@@ -52,6 +56,10 @@ fn rotation(a: &Attempt) -> Value {
             },
             Event::Returned { request, .. } => match &request.action {
                 Action::Tool { .. } => "result",
+                Action::Model { .. } if selecting => {
+                    selecting = false;
+                    "selector_model"
+                }
                 Action::Model { .. } => "model",
             },
             Event::OutcomeChecked { .. } => "outcome",
@@ -219,6 +227,71 @@ pub(super) fn history(store: &Store) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_catalog_exchange_does_not_reveal_an_app_model() {
+        use super::super::score::Verdict;
+        use crate::core::{CaseId, RunId};
+        use std::num::NonZeroU32;
+        let id = AttemptIdentity {
+            run_id: RunId("r".into()),
+            case_id: CaseId("greet".into()),
+            attempt: NonZeroU32::MIN,
+            invocation_id: "i".into(),
+            mode: Mode::Simulated,
+            model: ModelIdentity::Unavailable,
+            runtime: RuntimeIdentity {
+                name: "http".into(),
+                digest: "fixture".into(),
+                sandbox_plan: None,
+            },
+        };
+        let event = Event::Returned {
+            request: Request {
+                id: RequestId("model/1".into()),
+                action: Action::Model {
+                    input_sha256: "input".into(),
+                },
+            },
+            result: Response::Model {
+                output_sha256: "output".into(),
+            },
+            tool_output: None,
+        };
+        let observations = [
+            Event::CatalogSupplied { skills: vec![] },
+            event,
+            Event::FinalResponse {
+                text: "claimed success".into(),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, event)| Observation {
+            attempt: id.clone(),
+            turn: NonZeroU32::MIN,
+            sequence: NonZeroU32::new(i as u32 + 1).unwrap(),
+            source: Source::Runtime,
+            class: EvidenceClass::Observed,
+            event,
+        })
+        .collect();
+        let a = Attempt {
+            id,
+            observations,
+            exchanges: vec![],
+            usage: vec![],
+            verdict: Verdict {
+                code: 6,
+                failures: vec![],
+                gaps: vec![],
+                behavior: "fixture".into(),
+            },
+        };
+        let report = rotation(&a);
+        assert_eq!(report["evidence"]["selector_model"], "observed");
+        assert_eq!(report["evidence"]["model"], "unobserved");
+        assert_eq!(report["evidence"]["request"], "unobserved");
+    }
     #[test]
     fn escape_agent_text_in_terminal_and_static_html() {
         let data = json!({"rotations":[{"mode":"real","response":"<script>\u{1b}[1m & \"example\"","exit":1}],"modes":[{"mode":"real","exit":1}],"exit":1});

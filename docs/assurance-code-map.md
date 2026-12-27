@@ -297,7 +297,7 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 ### Where can I see a rotation?
 
-[`rotation` 13–69](../crates/agentcarousel/src/runtime/project/report.rs#L13-L69) projects observed events into each report. [`history` 198–217](../crates/agentcarousel/src/runtime/project/report.rs#L198-L217) reopens saved runs. [`escape_agent_text_in_terminal_and_static_html` 223–229](../crates/agentcarousel/src/runtime/project/report.rs#L223-L229) exercises untrusted markup and terminal control characters.
+[`rotation` 13–77](../crates/agentcarousel/src/runtime/project/report.rs#L13-L77) projects observed events into each report. [`history` 206–225](../crates/agentcarousel/src/runtime/project/report.rs#L206-L225) reopens saved runs. [`escape_agent_text_in_terminal_and_static_html` 296–302](../crates/agentcarousel/src/runtime/project/report.rs#L296-L302) exercises untrusted markup and terminal control characters.
 
 ### Can a failed run still have valid evidence?
 
@@ -306,3 +306,5 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 [`check_resident` 315–329](../crates/agentcarousel/src/providers/ollama/mod.rs#L315-L329) can reject an unexpected resident model before a chat request. [`exclusive_client_refuses_foreign_residency` 336–359](../crates/agentcarousel/src/providers/ollama/chat.rs#L336-L359) covers missing and conflicting residents. The check cannot reserve a host.
 
 [`legacy_directory_and_replay_keep_their_parser` 579–601](../crates/agentcarousel/src/runtime/project/command.rs#L579-L601) checks routing for an older skill, an initialized project and replay. Explicit directory options select the runtime workflow.
+
+[`a_catalog_exchange_does_not_reveal_an_app_model` 231–294](../crates/agentcarousel/src/runtime/project/report.rs#L231-L294) keeps the selector's model exchange separate when an HTTP app supplies only its final response.
