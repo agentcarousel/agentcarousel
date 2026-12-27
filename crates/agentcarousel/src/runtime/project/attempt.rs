@@ -12,7 +12,7 @@ use super::{
 use crate::{
     core::{CaseId, RunId},
     providers::ollama::{
-        chat::{Chat, Usage},
+        chat::{Chat, Exchange, Usage},
         CheckedModel, Ollama,
     },
     runtime::{
@@ -30,6 +30,7 @@ pub(super) struct Attempt {
     pub id: AttemptIdentity,
     pub observations: Vec<Observation>,
     pub usage: Vec<Usage>,
+    pub exchanges: Vec<Exchange>,
     pub verdict: Verdict,
 }
 
@@ -105,7 +106,9 @@ impl Runner<'_> {
                     .agent
                     .as_ref()
                     .ok_or((3, "agent entry point missing".into()))?;
-                Backend::Isolated(authorize(root, spec, &p.decisions).map_err(error(6))?)
+                Backend::Isolated(Box::new(
+                    authorize(root, spec, &p.decisions).map_err(error(6))?,
+                ))
             }
             _ => return Err(invalid("unexpected external agent")),
         };
@@ -159,6 +162,7 @@ impl Runner<'_> {
             id,
             observations: checked.observations().to_vec(),
             usage: model.usage,
+            exchanges: model.exchanges,
             verdict,
         })
     }

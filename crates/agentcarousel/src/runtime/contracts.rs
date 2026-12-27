@@ -2,19 +2,21 @@
 //! Only the recorder sees provider metadata and independent execution captures.
 //! The caller supplies a fresh runtime, environment and recorder for each attempt.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::Future;
 
 /// Transport values for a model exchange. These carry no permissions or scores.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ToolDefinition {
     pub name: String,
     pub description: String,
     pub parameters: Value,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ToolRequest {
     /// Correlate replies even when a turn requests the same tool twice.
     pub id: String,
@@ -25,13 +27,15 @@ pub(crate) struct ToolRequest {
 /// A tool can return an error to the model without aborting the attempt.
 pub(crate) type ToolOutput = Result<Value, String>;
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct AssistantTurn {
     pub text: String,
     pub requests: Vec<ToolRequest>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) enum ChatMessage {
     System(String),
     User(String),

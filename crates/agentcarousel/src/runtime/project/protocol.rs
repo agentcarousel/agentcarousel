@@ -68,7 +68,7 @@ impl Channel {
     pub fn send(&mut self, body: Body) -> Result<Frame, String> {
         if self.finished
             || self.seq >= 128
-            || self.seq % 2 != 0
+            || !self.seq.is_multiple_of(2)
             || matches!(body, Body::Open { .. }) != (self.seq == 0)
         {
             return Err("invalid outgoing frame".into());
@@ -86,7 +86,7 @@ impl Channel {
             || f.protocol != VERSION
             || f.invocation != self.id
             || f.sequence != self.seq + 1
-            || self.seq % 2 == 0
+            || self.seq.is_multiple_of(2)
         {
             return Err("unexpected invocation or sequence".into());
         }

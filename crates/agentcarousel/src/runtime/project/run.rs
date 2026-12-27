@@ -189,11 +189,16 @@ impl Record {
         {
             return Err("inconsistent runtime evidence".into());
         }
-        Ok(())
+        super::evidence::verify_run(&self.run)
     }
     pub fn save(&self, p: &Project) -> ResultCode<()> {
         let name = format!("{}.json", self.run.id);
-        write(&p.store.state.join("history").join(&name), self).map_err(error(4))?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|_| (4, "cannot encode evidence".to_string()))?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err((4, "evidence exceeds 64 MiB, use fewer rotations".into()));
+        }
+        write_bytes(&p.store.state.join("history").join(&name), &bytes).map_err(error(4))?;
         // A copied record, even with a matching content hash, cannot authorize
         // a baseline. Keep the local receipt outside the project.
         write(&p.store.private.join(name), &self.digest).map_err(error(4))

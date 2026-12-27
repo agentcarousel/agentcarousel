@@ -166,6 +166,7 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
             let sources = c.sources(&store.root).map_err(error(3))?;
             let functions =
                 regex::Regex::new(r"(?m)^(?:async )?def ([a-zA-Z][a-zA-Z0-9_]*)\(\s*\)").unwrap();
+            let literals = regex::Regex::new(r#"["'](run_[a-zA-Z_0-9]+)["']"#).unwrap();
             for (path, src) in sources {
                 if !c.entries.contains_key(&path) {
                     continue;
@@ -175,7 +176,6 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
                     .map(|v| v[1].to_string())
                     .collect();
                 if runtime == Kind::Http {
-                    let literals = regex::Regex::new(r#"["'](run_[a-zA-Z_0-9]+)["']"#).unwrap();
                     names.extend(literals.captures_iter(&src).map(|v| v[1].to_string()));
                 }
                 names.sort();

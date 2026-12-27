@@ -189,7 +189,7 @@ fn valid_arguments(arguments: &Value, argv: &[String]) -> bool {
 }
 
 impl ExecutionSpec {
-    fn validate(&self) -> Result<(), PermissionError> {
+    pub(crate) fn validate(&self) -> Result<(), PermissionError> {
         use PermissionError::Invalid;
         // A conservative subset of tag-free repository names and digest pins.
         static PIN: LazyLock<regex::Regex> = LazyLock::new(|| {

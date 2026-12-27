@@ -15,7 +15,7 @@ use tokio::{
 pub(super) enum Backend {
     Builtin,
     Service(Loopback),
-    Isolated(ApprovedExecution),
+    Isolated(Box<ApprovedExecution>),
 }
 
 pub(super) struct Driver<'a> {
@@ -196,7 +196,7 @@ impl AgentRuntime for Driver<'_> {
             Backend::Service(http) => peer = Some(http),
             Backend::Isolated(approval) => {
                 bridge = Some(
-                    Bridge::start(approval)
+                    Bridge::start(*approval)
                         .await
                         .map_err(AttemptError::Runtime)?,
                 )

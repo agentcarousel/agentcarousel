@@ -98,6 +98,10 @@ impl Suite {
         if self.requirements.is_empty() || self.requirements.iter().any(|l| !lines.contains(l)) {
             return Err("unverified source link".into());
         }
+        self.validate_cases(c)
+    }
+
+    pub fn validate_cases(&self, c: &Catalog) -> Result<(), String> {
         let mut ids = HashSet::new();
         if self.cases.is_empty() || self.cases.len() > 128 {
             return Err("invalid case count".into());

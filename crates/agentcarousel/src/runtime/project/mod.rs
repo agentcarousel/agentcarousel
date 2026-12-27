@@ -5,6 +5,7 @@ mod design;
 mod docker;
 mod driver;
 mod environment;
+mod evidence;
 mod pipeline;
 mod protocol;
 mod report;
@@ -17,6 +18,9 @@ pub(crate) fn run_project() -> Option<i32> {
     let argv = std::env::args_os()
         .map(|x| x.into_string().ok())
         .collect::<Option<Vec<_>>>()?;
+    if let Some(code) = evidence::inspect(&argv) {
+        return Some(code);
+    }
     let args = match command::parse(&argv)? {
         Ok(a) => a,
         Err(e) => {

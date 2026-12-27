@@ -321,9 +321,9 @@ impl Review {
         config.model.validate().map_err(|e| e.to_string())?;
         let expectations = fingerprint(&("expectations-v1", suite));
         let requests = fingerprint(&(
-            "requests-v1",
+            "requests-v2",
             config,
-            servers,
+            fingerprint(&servers),
             &expectations,
             &policy,
             catalog,

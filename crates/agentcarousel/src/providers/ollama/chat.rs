@@ -61,7 +61,16 @@ fn native_message(m: &ChatMessage) -> Value {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Exchange {
+    pub messages: Vec<ChatMessage>,
+    pub tools: Vec<ToolDefinition>,
+    pub answer: Option<AssistantTurn>,
+}
+
 pub(crate) struct Chat<'a> {
+    pub exchanges: Vec<Exchange>,
     pub server: &'a Ollama,
     pub checked: &'a CheckedModel,
     pub usage: Vec<Usage>,
@@ -73,6 +82,7 @@ impl<'a> Chat<'a> {
             server,
             checked,
             usage: Vec::new(),
+            exchanges: vec![],
             select,
         }
     }
@@ -181,6 +191,12 @@ impl ModelProvider for &mut Chat<'_> {
         &mut self,
         request: &ModelRequest<'_>,
     ) -> Result<(AssistantTurn, Self::Metadata), String> {
+        self.exchanges.push(Exchange {
+            messages: request.messages.to_vec(),
+            tools: request.tools.to_vec(),
+            answer: None,
+        });
+        let index = self.exchanges.len() - 1;
         if self.select {
             self.select = false;
             let schema = json!({"type":"object","properties":{"skill":{"type":["string","null"]}},"required":["skill"],"additionalProperties":false});
@@ -191,19 +207,19 @@ impl ModelProvider for &mut Chat<'_> {
             let choice = value["skill"].as_str().map_or(Selection::Declined, |name| {
                 Selection::Selected(name.to_string())
             });
-            return Ok((
-                AssistantTurn {
-                    text: value.to_string(),
-                    requests: vec![],
-                },
-                Some(choice),
-            ));
+            let answer = AssistantTurn {
+                text: value.to_string(),
+                requests: vec![],
+            };
+            self.exchanges[index].answer = Some(answer.clone());
+            return Ok((answer, Some(choice)));
         }
         let body = self.body(request, None).map_err(|e| e.to_string())?;
         let reply = self.send(body).await.map_err(|e| e.to_string())?;
         if request.tools.is_empty() && !reply.requests.is_empty() && !self.checked.tools {
             return Err(Error::Tools.to_string());
         }
+        self.exchanges[index].answer = Some(reply.clone());
         Ok((reply, None))
     }
 }

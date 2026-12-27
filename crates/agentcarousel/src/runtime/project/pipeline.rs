@@ -21,6 +21,8 @@ pub(super) struct Gate {
 #[serde(deny_unknown_fields)]
 pub(super) struct Grants {
     pub requests: String,
+    pub destination: String,
+    pub bindings: Vec<String>,
     pub expectations: Option<String>,
     pub execution: Option<String>,
     pub external: bool,
@@ -34,6 +36,12 @@ impl Grants {
         }
         Some(Self {
             requests: r.requests.clone(),
+            destination: super::catalog::fingerprint(&(&a.endpoint, a.agent_endpoint.as_deref())),
+            bindings: if r.approved(d) {
+                r.bindings.clone()
+            } else {
+                vec![]
+            },
             expectations: d.expectations.clone().filter(|e| *e == r.expectations),
             execution: r.execution.clone().filter(|_| r.approved(d)),
             external: a.agent_endpoint.is_some(),
@@ -164,6 +172,11 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
     let record = Record::new(run).map_err(error(4))?;
     record.check().map_err(error(4))?;
     record.save(p)?;
+    if let Some(path) = &a.evidence {
+        let bytes =
+            serde_json::to_vec(&record).map_err(|_| (4, "cannot encode evidence".to_string()))?;
+        write_bytes(path, &bytes).map_err(error(4))?;
+    }
     let mut view = super::report::view(&record);
     view["review"] = review;
     let html = p
@@ -184,6 +197,8 @@ mod tests {
     fn partial_review_cannot_start_any_project_code() {
         let mut grants = Grants {
             requests: "reviewed".into(),
+            destination: String::new(),
+            bindings: vec![],
             expectations: None,
             execution: None,
             external: false,
