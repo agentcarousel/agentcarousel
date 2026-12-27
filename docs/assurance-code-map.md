@@ -262,3 +262,11 @@ A version 2 conversation binds each message to one invocation. [`receive` 84–1
 [`docker_lifecycle_and_effects` 408–467](../crates/agentcarousel/src/runtime/project/docker.rs#L408-L467) exercises a successful run, a failed process, a timeout, unexpected files, excessive output and cleanup. Run this ignored test with a local, digest-pinned Python image in `AGC_DOCKER_TEST_IMAGE`.
 
 [`source_lines` 248–264](../crates/agentcarousel/src/runtime/project/catalog.rs#L248-L264) binds the text of each proposed requirement to a relative path, file digest and line. A matching quotation confirms its source. A developer still decides what it requires.
+
+### What did the driver actually send?
+
+[`run` 100–302](../crates/agentcarousel/src/runtime/project/driver.rs#L100-L302) supplies a catalog before instruction delivery and passes only requests from the active conversation to the session. [`selection_precedes_loading_and_actual_result_reaches_model` 82–162](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L82-L162) checks direct delivery, valid selection, refusal and an unknown choice. The [isolated bridge](../crates/agentcarousel/src/runtime/project/bridge.py) intercepts ADK function calls or forwards frames over in-container loopback. A host loopback reply cannot establish isolation.
+
+[`register` 51–70](../crates/agentcarousel/src/runtime/project/design.rs#L51-L70) resolves the reader's source links before design. [`only_existing_source_lines_enter_review` 172–180](../crates/agentcarousel/src/runtime/project/design.rs#L172-L180) covers out-of-range and unknown references. [`validate` 93–165](../crates/agentcarousel/src/runtime/project/design.rs#L93-L165) checks scenario references against the current files before use.
+
+The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../examples/runtime/google-adk/agent.py) have their own isolated checks. [`local_http_bridge_and_real_tool` 264–275](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L264-L275) and [`google_adk_bridge_and_real_tool` 280–290](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L280-L290) require local pinned images. The tests exercise an intercepted call and a separate real execution.
