@@ -13,22 +13,19 @@ use std::{
 };
 
 #[derive(Debug, Parser)]
-#[command(
-    name = "agc",
-    about = "Test a skill, Google ADK agent or local HTTP service using a pinned Ollama model."
-)]
+#[command(name = "agc", about = "Test a skill or agent with a local model.")]
 pub(super) struct Args {
     #[arg(value_parser=["init","discover","review","carousel"])]
     pub action: String,
     #[arg(default_value = ".")]
     pub dir: PathBuf,
-    /// Select a standalone skill, Google ADK or Local HTTP.
+    /// Select a skill, agent or local HTTP service.
     #[arg(long)]
     pub runtime: Option<Kind>,
-    /// Choose ollama/NAME:TAG from installed models.
+    /// Select an installed model by its full identifier.
     #[arg(long)]
     pub model: Option<String>,
-    /// Use this local Ollama server for this command.
+    /// Use this local model endpoint.
     #[arg(long, default_value = "http://127.0.0.1:11434")]
     pub endpoint: String,
     /// Connect to an existing loopback HTTP service without isolation credit.
@@ -37,7 +34,7 @@ pub(super) struct Args {
     /// Propose a digest-pinned Docker image during setup.
     #[arg(long)]
     pub image: Option<String>,
-    /// Inspect setup, discovery or review without approval.
+    /// Inspect without approval. Add --json to see private model and endpoint details.
     #[arg(long)]
     pub preview: bool,
     /// Continue discovery using this saved register.
@@ -109,7 +106,9 @@ fn ask(prompt: &str) -> String {
     s.trim().to_owned()
 }
 fn display(value: &Value) {
-    if let Ok(text) = serde_json::to_string_pretty(value) {
+    let mut public = value.clone();
+    super::report::hide_local_details(&mut public);
+    if let Ok(text) = serde_json::to_string_pretty(&public) {
         eprintln!("{text}")
     }
 }
@@ -148,10 +147,17 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
     } else if a.ci && installed.len() == 1 {
         installed.first()
     } else if interactive(a) {
-        for (i, p) in installed.iter().enumerate() {
-            eprintln!("{}  {}  {}", i + 1, p.id, p.digest)
+        let mut choice = ask(&format!(
+            "Choose a model (1–{}) or type list to show installed names",
+            installed.len()
+        ));
+        if choice == "list" {
+            for (i, p) in installed.iter().enumerate() {
+                eprintln!("{}  {}", i + 1, p.id)
+            }
+            choice = ask("Choose a model by number");
         }
-        ask("Choose an installed Ollama model by number")
+        choice
             .parse::<usize>()
             .ok()
             .and_then(|i| installed.get(i.wrapping_sub(1)))
@@ -311,7 +317,7 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
         let preview = json!({"stage":stage,"destination":a.endpoint,"body":body,"model":cfg.model,"sha256":digest,"register":resume});
         let approved = if interactive(a) {
             display(&preview);
-            ask("Send exactly this request? Type yes to approve") == "yes"
+            ask("Send this request to the configured model endpoint? Type yes to approve") == "yes"
         } else {
             a.approve_sha256.as_deref() == Some(&digest)
         };
@@ -408,7 +414,11 @@ fn review(a: &Args, p: &mut Project) -> Answer {
         )? {
             d.requests = Some(r.requests.clone())
         }
-        if let Some(id) = &r.execution {
+        if let Some(id) = r
+            .execution
+            .as_ref()
+            .filter(|_| !r.bindings.is_empty() || a.approve_execution.is_some())
+        {
             if decide(
                 a,
                 "execution of the listed files in Docker",

@@ -86,6 +86,42 @@ pub(super) fn view(r: &Record) -> Value {
     result["rotations"] = json!(r.run.attempts.iter().map(rotation).collect::<Vec<_>>());
     result
 }
+// Mask only the runtime's connection metadata. Changing a case, a tool
+// argument or the original request would misrepresent what is approved.
+pub(super) fn hide_local_details(v: &mut Value) {
+    if let Some(history) = v.get_mut("history").and_then(Value::as_array_mut) {
+        for run in history {
+            hide_local_details(run);
+        }
+    }
+    if let Some(review) = v.get_mut("review") {
+        hide_local_details(review);
+    }
+    if let Some(installed) = v.get_mut("installed").and_then(Value::as_array_mut) {
+        for pin in installed {
+            mask_pin(pin);
+        }
+    }
+    if let Some(pin) = v.get_mut("model") {
+        mask_pin(pin);
+    }
+    if v["body"]["model"].is_string() {
+        v["body"]["model"] = json!("<configured model>");
+    }
+    for (field, label) in [("destination", "model"), ("agent", "agent")] {
+        if v[field].is_string() {
+            v[field] = json!(format!("<{label} endpoint>"));
+        }
+    }
+}
+
+fn mask_pin(pin: &mut Value) {
+    if pin.is_object() {
+        pin["id"] = json!("<configured model>");
+        pin["digest"] = json!("<hidden>");
+    }
+}
+
 fn label(n: &Value) -> &'static str {
     match n.as_i64() {
         Some(0) => "PASS",
@@ -121,15 +157,13 @@ pub(super) fn text(v: &Value) -> String {
         return serde_json::to_string_pretty(v).unwrap_or_default();
     }
     let mut s = format!(
-        "AgentCarousel {}    {}    {} / {} checks passed\nRun {}    {}    {}  {}\n",
+        "AgentCarousel {}    {}    {} / {} checks passed\nRun {}    {}\n",
         safe(&v["version"]),
         label(&v["exit"]),
         v["passed"],
         v["attempts"],
         safe(&v["run"]),
-        safe(&v["runtime"]),
-        safe(&v["model"]["id"]),
-        safe(&v["model"]["digest"])
+        safe(&v["runtime"])
     );
     if v["provisional"] == true {
         s.push_str("Provisional results. Review pending decisions before using this run.\n")
@@ -227,6 +261,20 @@ pub(super) fn history(store: &Store) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_details_stay_out_of_previews_and_history() {
+        let pin = json!({"id":"private-name","digest":"private-pin"});
+        let mut data = json!({
+            "installed":[pin], "history":[{"model":pin}],
+            "review":{"destination":"private-url","agent":"private-service","model":pin},
+            "body":{"model":"private-name","messages":[{"content":"Hello"}]},
+            "sha256":"approval"
+        });
+        hide_local_details(&mut data);
+        assert!(!data.to_string().contains("private-"));
+        assert_eq!(data["body"]["messages"][0]["content"], "Hello");
+        assert_eq!(data["sha256"], "approval");
+    }
     #[test]
     fn a_catalog_exchange_does_not_reveal_an_app_model() {
         use super::super::score::Verdict;

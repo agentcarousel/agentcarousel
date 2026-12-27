@@ -37,6 +37,7 @@ pub(crate) fn inspect_record(file: &Path, expected: Option<&str>, robot: bool, j
             let code = if robot { r.summary.exit } else { 0 };
             if robot || json {
                 let mut body = view(&r);
+                super::report::hide_local_details(&mut body);
                 body["valid"] = json!(true);
                 body["evaluation_exit"] = json!(r.summary.exit);
                 body["exit"] = json!(code);

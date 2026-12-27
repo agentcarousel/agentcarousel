@@ -36,7 +36,7 @@ pub(crate) fn run_project() -> Option<i32> {
         .enable_all()
         .build()
         .ok()?;
-    let (code, body) = match rt.block_on(async {
+    let (code, mut body) = match rt.block_on(async {
         tokio::select! {
             response = command::execute(&args)=>response,
             _ = cancelled()=>Err((4, "evaluation interrupted".into()))
@@ -45,8 +45,25 @@ pub(crate) fn run_project() -> Option<i32> {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
+    if args.history || !args.preview || !args.json {
+        report::hide_local_details(&mut body);
+    }
     if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
+    } else if !args.preview && body["next"] == "discover" {
+        println!(
+            "Initialized in {} mode. Run agc discover.",
+            body["mode"].as_str().unwrap_or_default()
+        );
+    } else if body["status"] == "review_required" {
+        let noun = if body["proposed"] == 1 {
+            "case"
+        } else {
+            "cases"
+        };
+        println!("Proposed {} test {noun}. Run agc review.", body["proposed"]);
+    } else if !args.preview && body["reviewed"] == true {
+        println!("Review complete. Run agc carousel.");
     } else {
         println!("{}", report::text(&body));
     }

@@ -160,13 +160,13 @@ fn check_api_keys() -> Check {
         Check {
             label: "API keys",
             status: CheckStatus::Warn,
-            detail: "no provider keys found — offline/mock mode only (set ANTHROPIC_API_KEY etc for live eval)".to_string(),
+            detail: "no provider keys found".to_string(),
         }
     } else {
         Check {
             label: "API keys",
             status: CheckStatus::Ok,
-            detail: format!("{} configured", found.join(", ")),
+            detail: "configured".into(),
         }
     }
 }
@@ -182,8 +182,7 @@ fn check_config_file() -> Check {
         Check {
             label: "agentcarousel.toml",
             status: CheckStatus::Warn,
-            detail: "not found — using defaults (copy agentcarousel.example.toml to customize)"
-                .to_string(),
+            detail: "using defaults".to_string(),
         }
     }
 }
@@ -195,7 +194,7 @@ fn check_history_db() -> Check {
             return Check {
                 label: "History DB",
                 status: CheckStatus::Fail,
-                detail: format!("cannot create parent dir {}: {err}", parent.display()),
+                detail: format!("cannot create history directory ({err})"),
             };
         }
     }
@@ -208,12 +207,12 @@ fn check_history_db() -> Check {
         Ok(_) => Check {
             label: "History DB",
             status: CheckStatus::Ok,
-            detail: db_path.display().to_string(),
+            detail: "writable".to_string(),
         },
         Err(err) => Check {
             label: "History DB",
             status: CheckStatus::Fail,
-            detail: format!("{}: {err}", db_path.display()),
+            detail: format!("cannot open history database ({err})"),
         },
     }
 }
@@ -254,16 +253,13 @@ fn check_schema_file(config: &ResolvedConfig) -> Check {
         Check {
             label: "JSON Schema",
             status: CheckStatus::Ok,
-            detail: schema_path.display().to_string(),
+            detail: "configured schema found".to_string(),
         }
     } else {
         Check {
             label: "JSON Schema",
             status: CheckStatus::Fail,
-            detail: format!(
-                "{} not found — reinstall or set validate.schema_dir in agentcarousel.toml",
-                schema_path.display()
-            ),
+            detail: "schema missing — check validate.schema_dir in agentcarousel.toml".to_string(),
         }
     }
 }
