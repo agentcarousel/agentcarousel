@@ -288,3 +288,99 @@ async fn google_adk_bridge_and_real_tool() {
     )
     .await;
 }
+
+#[test]
+fn common_recording_rejects_hidden_actions_and_misattribution() {
+    use crate::runtime::contracts::ObservationRecorder;
+    let digest = super::super::catalog::hash("test");
+    let mut summaries = vec![];
+    for name in ["builtin", "google-adk", "http"] {
+        let id = AttemptIdentity {
+            run_id: RunId("r".into()),
+            case_id: CaseId("c".into()),
+            attempt: std::num::NonZeroU32::MIN,
+            invocation_id: format!("i-{name}"),
+            mode: Mode::Simulated,
+            runtime: RuntimeIdentity {
+                name: name.into(),
+                digest: digest.clone(),
+                sandbox_plan: None,
+            },
+            model: ModelIdentity::Known {
+                provider: "offline".into(),
+                model: "example:1".into(),
+                digest: digest.clone(),
+            },
+        };
+        let mut r = Recorder::new(id.clone()).unwrap().with_local_loader();
+        let src = InstructionSource {
+            skill: "hello".into(),
+            path: "SKILL.md".into(),
+            sha256: digest.clone(),
+        };
+        r.reported(Event::SkillLoaded {
+            instruction: src.clone(),
+        })
+        .unwrap();
+        r.reported(Event::InstructionsSupplied { instruction: src })
+            .unwrap();
+        let call = ToolRequest {
+            id: "t".into(),
+            name: "run_ping".into(),
+            arguments: json!({}),
+        };
+        let req = ModelRequest {
+            messages: &[ChatMessage::User("go".into())],
+            tools: &[],
+        };
+        r.consulting(&req).unwrap();
+        let reply = AssistantTurn {
+            text: String::new(),
+            requests: vec![call],
+        };
+        r.exchanged(&req, &reply, None).unwrap();
+        let request = &reply.requests[0];
+        r.requested(request).unwrap();
+        r.resolved(
+            request,
+            &Ok(json!("measured")),
+            Capture::simulated(json!("measured")),
+        )
+        .unwrap();
+        let rows = r.finish(Ok("invented".into())).unwrap();
+        let checked = crate::runtime::recorder::verify_outcomes(&id, rows, |_, _, text| {
+            Some(text == "measured")
+        })
+        .unwrap();
+        let records = checked.observations();
+        assert!(matches!(
+            records.last().unwrap().event,
+            Event::OutcomeChecked { matches: false, .. }
+        ));
+        summaries.push(
+            records
+                .iter()
+                .map(|r| (r.event.clone(), r.class))
+                .collect::<Vec<_>>(),
+        );
+        let mut other = id.clone();
+        other.invocation_id = "another".into();
+        assert!(AttemptEvidence::bind(&other, records.to_vec()).is_err());
+        let mut hidden = Recorder::new(id).unwrap();
+        assert!(hidden
+            .reported(Event::OutcomeChecked {
+                request_id: RequestId("hidden".into()),
+                matches: true
+            })
+            .is_err());
+        assert_eq!(
+            hidden
+                .finish(Ok("success".into()))
+                .unwrap()
+                .observations()
+                .len(),
+            1
+        );
+    }
+    assert!(summaries.windows(2).all(|s| s[0] == s[1]));
+}

@@ -12,6 +12,7 @@ pub(crate) struct Recorder {
     turn: NonZeroU32,
     current: Turn,
     consulted: bool,
+    witness: bool,
     ids: HashSet<RequestId>,
     pending: Vec<Request>,
 }
@@ -45,9 +46,17 @@ impl Recorder {
             turn: NonZeroU32::MIN,
             current: Turn::default(),
             consulted: false,
+            witness: false,
             ids: HashSet::new(),
             pending: Vec::new(),
         })
+    }
+
+    /// Used only by AGC's own catalog loader. Protocol messages cannot mark
+    /// hidden operations as witnessed by the host.
+    pub(crate) fn with_local_loader(mut self) -> Self {
+        self.witness = true;
+        self
     }
 
     fn append(&mut self, source: Source, event: Event) -> Result<(), String> {
@@ -131,7 +140,13 @@ impl ObservationRecorder for Recorder {
             Event::CatalogSupplied { .. }
             | Event::SkillSelection { .. }
             | Event::InstructionsSupplied { .. }
-            | Event::SkillLoaded { .. } => Source::AgentReport,
+            | Event::SkillLoaded { .. } => {
+                if self.witness {
+                    Source::Runtime
+                } else {
+                    Source::AgentReport
+                }
+            }
             Event::Unavailable {
                 responsibility:
                     Responsibility::Selection
