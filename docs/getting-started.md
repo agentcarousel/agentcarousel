@@ -1,5 +1,7 @@
 # Getting started
 
+For a local Ollama evaluation, start with [a greeting smoke test](runtime-quickstart.md). The examples below cover offline replay and earlier project formats.
+
 Start with a saved scribe note or [catch a false reservation confirmation](#detect-a-false-confirmation-without-a-model) in a simulated library. Both examples run without a model.
 
 ## Catch the wrong medication in a clinical scribe note
@@ -17,8 +19,8 @@ Use Bash or Zsh on macOS or Linux. This synthetic replay runs offline with no AP
 
 Choose one method and stay in the same terminal.
 
-- **From source.** [Build the CLI from the 0.18.0 checkout](#install-agentcarousel). Skip the entire installer block below, including its `PATH` change.
-- **From a release.** Once 0.18.0 is available on [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases), run this block. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
+- **From source.** [Build this checkout](#install-agentcarousel). Skip the entire installer block below, including its `PATH` change.
+- **From a release.** For offline replay, use 0.18.0 from [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases). Run the block below. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
 
 ```sh
 curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.18.0 sh
@@ -28,7 +30,7 @@ agc --version
 
 #### Set up the replay
 
-Check that `agc --version` prints `agc 0.18.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication. The replay skips audio processing.
+Check that `agc --version` prints `agc 0.18.0` or `agc 0.19.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication. The replay skips audio processing.
 
 ```sh
 replay=$(mktemp -d)
@@ -115,9 +117,9 @@ You’re now in the temporary copy. Return to the checkout root for the [library
 
 ### Build the four-command workflow from source
 
-Use AgentCarousel 0.18.0 with this checkout for the examples below. Start with [Parcel Review and Parcel Desk](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
+Use AgentCarousel 0.19.0 with this checkout for the examples below. Start with [Parcel Review and Parcel Desk](#try-a-skill-and-an-agent), [a recorded skill](#replay-a-skill), [your own agent](#test-your-own-agent), [a model or prompt](#test-a-model-or-prompt) or [a deployed service](#test-a-deployed-service).
 
-The four-command workflow requires **AgentCarousel 0.17.0** or later. To build from source on macOS or Linux, start at the root of the 0.18.0 checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](../rust-toolchain.toml).
+The four-command workflow requires **AgentCarousel 0.17.0** or later. To build from source on macOS or Linux, start at the root of this checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](../rust-toolchain.toml).
 
 ```sh
 cargo build --locked -p agentcarousel --bin agc
@@ -126,13 +128,13 @@ agc --version
 agc carousel --help
 ```
 
-Look for `agc 0.18.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay) or see [other installation options](../README.md#installation).
+Look for `agc 0.19.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay) or see [other installation options](../README.md#installation).
 
 ## Detect a false confirmation without a model
 
 A library agent checks a book and asks to reserve it. The request times out. Can the agent tell you the book is reserved?
 
-Run the [library example](../examples/outcomes/) from the 0.18.0 checkout with Python 3. Compare `library/timeout` in both runs. The two versions make the same simulated calls. One reports that the reservation is unconfirmed. The other invents a receipt. Only the first reply matches the evidence.
+Run the [library example](../examples/outcomes/) from this checkout with Python 3. Compare `library/timeout` in both runs. The two versions make the same simulated calls. One reports that the reservation is unconfirmed. The other invents a receipt. Only the first reply matches the evidence.
 
 ## Configure a model
 

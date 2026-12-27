@@ -6,6 +6,8 @@ mod docker;
 mod driver;
 mod environment;
 mod evidence;
+pub(crate) use evidence::inspect_record;
+use std::io::IsTerminal;
 mod pipeline;
 mod protocol;
 mod report;
@@ -18,9 +20,6 @@ pub(crate) fn run_project() -> Option<i32> {
     let argv = std::env::args_os()
         .map(|x| x.into_string().ok())
         .collect::<Option<Vec<_>>>()?;
-    if let Some(code) = evidence::inspect(&argv) {
-        return Some(code);
-    }
     let args = match command::parse(&argv)? {
         Ok(a) => a,
         Err(e) => {
@@ -46,7 +45,7 @@ pub(crate) fn run_project() -> Option<i32> {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
-    if args.json {
+    if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
     } else {
         println!("{}", report::text(&body));

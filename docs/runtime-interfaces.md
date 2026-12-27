@@ -4,7 +4,7 @@ AGC records what the agent asked for, what the execution environment did and wha
 
 Create a fresh `Recorder` with the expected `AttemptIdentity`. Pass it to `run_attempt` with the runtime, input, provider and execution environment. The runtime receives only its input and a session. Leave reviewed answers, approval state and outcome checks outside the agent.
 
-These are internal interfaces under `crates/agentcarousel/src/runtime/`. Existing adapters, project files, fixtures, CLI commands and saved evidence keep their existing contracts. The offline tests use stand-ins. No production backend is enabled by these interfaces.
+These are internal interfaces under `crates/agentcarousel/src/runtime/`. Existing adapters, project files, fixtures, CLI commands and saved evidence keep their existing contracts. The directory CLI connects them to local Ollama, the built-in runner, the Google ADK bridge, Local HTTP and the Docker backend.
 
 ## Where to connect each integration
 
@@ -12,12 +12,12 @@ These are internal interfaces under `crates/agentcarousel/src/runtime/`. Existin
 |---|---|---|
 | Ollama provider | `ModelProvider::exchange` in `contracts.rs` | Translate full history, tool definitions and correlated results. Return an assistant turn with unique call IDs and optional observed selection. Bind the actual model and digest before the attempt. |
 | Standalone skills | `AgentRuntime::run` and `Session` in `contracts.rs` | Supply catalog and instruction fingerprints, report loading and choice separately, consult the model and submit each call. Record a hidden choice as unavailable. |
-| Google ADK and Local HTTP | `Session::report` and `submit` in `contracts.rs`, `Capture::reported` in `execution.rs` | Translate protocol events into reports. Keep application claims separate from independent observations. Preserve legacy protocol handling. |
+| Google ADK and Local HTTP | `Session::report` and `submit` in `contracts.rs`, `Channel::receive` in `project/protocol.rs` | Translate protocol events into reports. Keep application claims separate from independent observations. Preserve legacy protocol handling. |
 | Discovery and review | `ExecutionSpec`, `ExecutionPlan` and `ExecutionReviewer` in `permissions.rs` | Propose mappings and inspect exact inputs. Only the trusted host may obtain user approval. |
 | Execution and Docker | `ExecutionEnvironment` in `contracts.rs`, `Controlled` in `execution.rs` | Supply a disabled or simulated environment, or authorize the current scope and consume only the approved snapshot in a restricted Docker backend. Never execute on the host. Keep backend captures separate from tool output. |
 | Evaluation and reporting | `Recorder` and `verify_outcomes` in `recorder.rs`, `AttemptEvidence::bind` in `observations.rs` | Bind ordered events to an independently supplied identity. Compare the captured or simulated result with the reviewed expectation. Preserve source, class, gaps and failed checks when saving and reading records. |
 
-The shared interface owner maintains `mod.rs`, `contracts.rs` and the combined checks in `tests.rs`. Keep integration code in separate modules. Suggested filenames for new work are `ollama.rs` for the provider, `skills.rs` for standalone skills, `protocol.rs` for the shared protocol, `adk.rs` and `http.rs` for the two adapters, `discovery.rs` for static inspection and `docker.rs` for isolated dispatch. Register each module in `mod.rs` when implemented. Keep the existing v1 transports in `../runner/`.
+The directory implementation lives under `project/`. Start with `command.rs`, follow `pipeline.rs` to `attempt.rs` and compare `score.rs` with `evidence.rs`. Legacy transports remain under `../runner/`.
 
 ## Follow a call through the session
 

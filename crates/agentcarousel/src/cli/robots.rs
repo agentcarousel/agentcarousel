@@ -51,6 +51,14 @@ enum Action {
         #[arg(long)]
         brief: bool,
     },
+    /// Check a directory workflow record and return its evaluation exit code
+    Runtime {
+        /// Portable JSON record from carousel --evidence
+        file: PathBuf,
+        /// Require this separately stored digest
+        #[arg(long)]
+        sha256: Option<String>,
+    },
     /// Inspect a saved run, including passes that need review
     Results(results::Results),
     /// Run one acknowledgement experiment with a trusted stdio program
@@ -95,6 +103,7 @@ pub(super) fn run(args: Args) -> i32 {
             "commands": "[PATH...] [--brief]",
             "lookup": "SYMBOL|PATH [--show]",
             "map": "[--write]",
+            "runtime":"FILE [--sha256 DIGEST] (returns evaluation exit)",
             "results":"RUN [--review | --case ID]",
             "probe-ack":"PLAN -- CMD (1=violation)",
             "output": "JSON",
@@ -110,6 +119,9 @@ pub(super) fn run(args: Args) -> i32 {
             fs::read(plan)
                 .map_err(|_| failure("Cannot read probe plan"))
                 .and_then(|raw| crate::runner::probe_ack(&raw, &command).map_err(failure))
+        }
+        Some(Action::Runtime { file, sha256 }) => {
+            return crate::runtime::project::inspect_record(&file, sha256.as_deref(), true, true);
         }
         Some(Action::Results(args)) => results::results(args),
         Some(Action::Commands { path, brief }) => commands(&path, brief),

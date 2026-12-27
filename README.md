@@ -1,10 +1,31 @@
 # AgentCarousel
 
-**Can I trust my AI agent to do what it’s supposed to do, every time?**
+AgentCarousel tests whether your agent does what you expect. Give `agc` a skill or an agent directory, choose an installed Ollama model and review the tests it proposes. Run them repeatedly to see which skill the agent chose, which tools it requested and whether its answer matches what happened.
 
-AgentCarousel (`agc`) reads your agent or skill instructions and proposes tests. You review the scenarios, edit the expected outcomes and approve the tests. Then `agc` runs each test repeatedly to measure how often your agent gets it right.
+## Test a greeting
 
-You can try two examples without a model. [Catch a medication error in a saved note](#quick-start) with just `agc`. If you have Python 3 and a source checkout, [spot a false reservation confirmation](examples/outcomes/).
+[Build this checkout](#installation) for the 0.19.0 directory workflow. With local Ollama and a tool-capable model, start at the repository root. Real execution also needs [a local Docker engine and the pinned Python image](docs/runtime-safety.md). Work in a copy so you can change the instructions.
+
+```sh
+cp -R examples/runtime/hello-world ./hello-world
+agc init ./hello-world
+agc discover ./hello-world
+agc review ./hello-world
+agc carousel ./hello-world
+```
+
+Keep a greeting smoke test that selects `hello-world` and calls `run_ping` once. Check its arguments and review the script before approving execution. Look for the current timestamp in the recorded output and in the agent’s reply. Each case gets five attempts per mode. A perfect run describes those attempts only.
+
+Use the same project in CI. A fresh project stops for missing decisions. Once you have approved a compatible baseline, require it on every run.
+
+```sh
+agc carousel ./hello-world --ci --mode all
+agc carousel ./hello-world --ci --mode all --require-baseline
+```
+
+[Follow the greeting step by step](docs/runtime-quickstart.md) · [Google ADK](docs/runtime-adk.md) · [Local HTTP](docs/runtime-http.md) · [CI and exit codes](docs/runtime-ci.md) · [Reference and evidence](docs/runtime-reference.md)
+
+Prefer to try AGC without a model? [Replay a saved scribe note](#quick-start) or [spot a false reservation confirmation](examples/outcomes/).
 
 ## Quick start
 
@@ -23,8 +44,8 @@ Use Bash or Zsh on macOS or Linux. The replay runs offline with no API key or mo
 
 Choose one method and stay in the same terminal.
 
-- **From source.** [Build the CLI from the 0.18.0 checkout](#installation). Skip the entire installer block below, including its `PATH` change.
-- **From a release.** Once 0.18.0 is available on [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases), run this block. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
+- **From source.** [Build the CLI from this checkout](#installation). Skip the entire installer block below, including its `PATH` change.
+- **From a release.** For the replay only, you can also use 0.18.0 from [GitHub Releases](https://github.com/agentcarousel/agentcarousel/releases). Run the block below. The installer needs `curl`, `tar` and either `shasum` or `sha256sum`.
 
 ```sh
 curl -fsSL https://install.agentcarousel.com | AGENTCAROUSEL_VERSION=0.18.0 sh
@@ -34,7 +55,7 @@ agc --version
 
 #### Set up the replay
 
-Check that `agc --version` prints `agc 0.18.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication.
+Check that `agc --version` prints `agc 0.18.0` or `agc 0.19.0`. This block creates an empty directory and writes two files for the [clinical scribe demo](https://agentcarousel.com/scribe-demo). The first defines the expected line. The second holds the draft with the wrong medication.
 
 ```sh
 replay=$(mktemp -d)
@@ -92,7 +113,7 @@ Keep taking trazodone 50 mg at bedtime.
 
 **Human review.** Listen at 0:32 and compare the recording with the full note. [Fix the draft in a copy](docs/getting-started.md#fix-the-draft) to see the rule pass. This exact-line rule can reject a valid paraphrase or miss contradictions elsewhere in a note. Replay checks the rule against saved answers. You need fresh answers to measure observed reliability.
 
-[Test your own agent or skill](#test-your-own-agent-or-skill)
+[Test your own agent or skill](docs/runtime-quickstart.md)
 
 <p align="center">
   <img src="docs/assets/agc-carousel.svg" width="610" alt="Set up with agc init, propose tests with agc discover, approve them with agc review, then run and compare results with agc carousel.">
@@ -114,18 +135,18 @@ The recording shows the second run on the 0.17.0 source build at 12× speed. [Re
 
 ## Installation
 
-The four-command workflow requires **AgentCarousel 0.17.0** or later. These examples use [AgentCarousel 0.18.0](CHANGELOG.md).
+Build from source to use the [0.19.0 directory workflow](CHANGELOG.md). Released versions have their own command reference.
 
-To build from source, start at the root of the 0.18.0 checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](rust-toolchain.toml).
+To build from source, start at the root of this checkout with Cargo and Rust 1.95 or later. If you use rustup, it selects the [repository’s pinned toolchain](rust-toolchain.toml).
 
 ```sh
 cargo build --locked -p agentcarousel --bin agc
 export PATH="$PWD/target/debug:$PATH"
 agc --version
-agc carousel --help
+agc carousel --mode all --help
 ```
 
-Look for `agc 0.18.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay), then return to the checkout root for the other examples.
+Look for `agc 0.19.0`. The `PATH` change keeps this build available in the same shell when you change directories. [Set up the replay](#set-up-the-replay), then return to the checkout root for the other examples.
 
 <details>
 <summary>Other ways to install a released version</summary>
@@ -152,7 +173,9 @@ Download binaries from [Releases](https://github.com/agentcarousel/agentcarousel
 
 </details>
 
-## Test your own agent or skill
+## Existing projects and adapters
+
+The following examples describe the earlier project format with `.agc/project.toml`, its adapters and its baseline rules. For a new Ollama project with `.agc/runtime/`, use the [directory guide](docs/runtime-quickstart.md).
 
 ### Choose a model once
 
@@ -202,7 +225,7 @@ From the checkout root, run `python3 scripts/getting-started.py` for the [guided
 
 ## CLI commands
 
-These commands describe AgentCarousel 0.18.0.
+This table covers existing projects. See the [directory options](docs/runtime-reference.md) for controlled execution, separate baseline approval and runtime records.
 
 Use `agc --help` to list commands and `agc eval --help` to see every option for a command.
 Replace values in angle brackets with your own. Find run IDs with `agc report list`.

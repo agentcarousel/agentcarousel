@@ -106,6 +106,9 @@ def exercise(server, tmp):
                            separators=(",", ":"), ensure_ascii=False).encode()
     assert "sha256:" + hashlib.sha256(canonical).hexdigest() == original["digest"]
     call(0, "verify", "--runtime", output, "--sha256", stable["digest"])
+    assert call(0, "verify", output, "--runtime")["valid"]
+    assert call(0, "robots", "runtime", output, "--sha256", stable["digest"])["valid"]
+    call(4, "robots", "runtime", output, "--sha256", "sha256:" + "0" * 64)
     call(4, "verify", "--runtime", output, "--sha256", "sha256:" + "0" * 64)
     for change in ("remove", "repeat", "rebind", "result", "plan", "turn", "total", "score", "drift"):
         record = copy.deepcopy(original)

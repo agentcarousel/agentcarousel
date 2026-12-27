@@ -22,46 +22,65 @@ pub(super) struct Args {
     pub action: String,
     #[arg(default_value = ".")]
     pub dir: PathBuf,
+    /// Select a standalone skill, Google ADK or Local HTTP.
     #[arg(long)]
     pub runtime: Option<Kind>,
+    /// Choose ollama/NAME:TAG from installed models.
     #[arg(long)]
     pub model: Option<String>,
+    /// Use this local Ollama server for this command.
     #[arg(long, default_value = "http://127.0.0.1:11434")]
     pub endpoint: String,
+    /// Connect to an existing loopback HTTP service without isolation credit.
     #[arg(long)]
     pub agent_endpoint: Option<String>,
+    /// Propose a digest-pinned Docker image during setup.
     #[arg(long)]
     pub image: Option<String>,
+    /// Inspect setup, discovery or review without approval.
     #[arg(long)]
     pub preview: bool,
+    /// Continue discovery using this saved register.
     #[arg(long)]
     pub resume: Option<String>,
+    /// Approve the exact discovery request digest.
     #[arg(long)]
     pub approve_sha256: Option<String>,
+    /// Accept this reviewed suite digest.
     #[arg(long)]
     pub approve_expectations: Option<String>,
+    /// Permit the reviewed execution plan.
     #[arg(long)]
     pub approve_execution: Option<String>,
+    /// Allow this set of model requests.
     #[arg(long)]
     pub approve_requests: Option<String>,
+    /// Use a compatible passing run ID for comparison.
     #[arg(long)]
     pub approve_baseline: Option<String>,
+    /// Require a compatible approved baseline for each mode.
     #[arg(long)]
     pub require_baseline: bool,
+    /// Run without prompts and return the CI exit code.
     #[arg(long)]
     pub ci: bool,
     #[arg(long)]
     pub json: bool,
     #[arg(long)]
     pub no_color: bool,
+    /// Choose the test mode.
     #[arg(long,value_parser=["instructions","simulated","real","all"])]
     pub mode: Option<String>,
+    /// Set rotations per case and mode.
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=1000))]
     pub runs: u32,
+    /// List recorded directory runs.
     #[arg(long)]
     pub history: bool,
+    /// Save portable evidence, including failed evaluations.
     #[arg(long)]
     pub evidence: Option<PathBuf>,
+    /// Write the HTML report.
     #[arg(long)]
     pub html: Option<PathBuf>,
 }
@@ -138,7 +157,7 @@ async fn init(a: &Args, store: &Store, c: &Catalog) -> Answer {
             .and_then(|i| installed.get(i.wrapping_sub(1)))
     } else {
         return Ok((
-            3,
+            if a.preview { 0 } else { 3 },
             json!({"runtime":runtime,"installed":installed,"next":"choose --model ollama/<installed-id>"}),
         ));
     };
@@ -563,7 +582,11 @@ pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
         if dir.join(".agc/runtime/config.json").is_file()
             || (!dir.join(".agc/project.toml").exists()
                 && (action == "init" || a.ci)
-                && (a.model.is_some() || dir != Path::new(".") || interactive(a) || a.ci)
+                && (a.model.is_some()
+                    || a.preview
+                    || dir != Path::new(".")
+                    || interactive(a)
+                    || a.ci)
                 && inventory(dir).is_ok())
         {
             return Some(parsed);

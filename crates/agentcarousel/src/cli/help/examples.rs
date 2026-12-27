@@ -16,6 +16,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Return a rejection", "reject.json -- ./agent"),
             ("Withhold the reply", "missing.json -- python3 agent.py"),
         ],
+        "agc robots runtime" => [
+            ("Read a portable record", "run.json"),
+            ("Check a separate digest", "run.json --sha256 DIGEST"),
+            ("Inspect a failed evaluation", "failed.json"),
+        ],
         "agc robots results" => [
             ("Summarize a run", "RUN_ID"),
             ("Find cases to review", "RUN_ID --review"),
@@ -179,7 +184,10 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
                 "Check the signature with a public key",
                 "evidence.tar.gz --minisign-pubkey agc.pub",
             ),
-            ("Check extracted files", "./evidence/"),
+            (
+                "Check a runtime record",
+                "--runtime run.json --sha256 DIGEST",
+            ),
         ],
         "agc completions" => [
             ("Print Bash completions", "bash"),

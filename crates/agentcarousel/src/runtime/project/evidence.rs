@@ -17,36 +17,17 @@ use crate::{
         permissions::FileAccess,
     },
 };
-use clap::Parser;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
-    path::PathBuf,
+    path::Path,
 };
 
-#[derive(Parser)]
-struct Inspect {
-    file: PathBuf,
-    #[arg(long)]
-    sha256: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-pub(super) fn inspect(argv: &[String]) -> Option<i32> {
-    let robot = argv.get(1)?.as_str() == "robots" && argv.get(2)?.as_str() == "runtime";
-    if !robot && !(argv[1] == "verify" && argv.get(2)?.as_str() == "--runtime") {
-        return None;
-    }
-    let input = match Inspect::try_parse_from(argv[2..].iter()) {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = e.print();
-            return Some(e.exit_code());
-        }
-    };
-    let result = load::<Record>(&input.file).and_then(|record| {
+/// Verify the record offline. The robots command also returns the evaluation status.
+pub(crate) fn inspect_record(file: &Path, expected: Option<&str>, robot: bool, json: bool) -> i32 {
+    let result = load::<Record>(file).and_then(|record| {
         record.check()?;
-        if input.sha256.as_ref().is_some_and(|s| s != &record.digest) {
+        if expected.is_some_and(|s| s != record.digest) {
             return Err("external digest does not match".into());
         }
         Ok(record)
@@ -54,7 +35,7 @@ pub(super) fn inspect(argv: &[String]) -> Option<i32> {
     match result {
         Ok(r) => {
             let code = if robot { r.summary.exit } else { 0 };
-            if robot || input.json {
+            if robot || json {
                 let mut body = view(&r);
                 body["valid"] = json!(true);
                 body["evaluation_exit"] = json!(r.summary.exit);
@@ -66,11 +47,11 @@ pub(super) fn inspect(argv: &[String]) -> Option<i32> {
                     r.run.id, r.summary.exit, r.digest
                 )
             }
-            Some(code)
+            code
         }
         Err(message) => {
             println!("{}", json!({"valid":false,"error":message,"exit":4}));
-            Some(4)
+            4
         }
     }
 }

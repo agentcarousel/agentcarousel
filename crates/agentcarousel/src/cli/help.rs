@@ -153,6 +153,12 @@ fn render(cmd: &mut Command) -> String {
     if path == "agc" {
         out.push_str("\n  Test how reliably your skill or agent behaves.\n  agc init → agc discover → agc review → agc carousel\n");
     }
+    if matches!(
+        path,
+        "agc init" | "agc discover" | "agc review" | "agc carousel"
+    ) {
+        out.push_str("\n  For directory workflow options, run agc carousel --mode all --help.\n");
+    }
     section(&mut out, "Usage");
     out.push_str("  ");
     for token in usage.trim_start_matches("Usage: ").split_whitespace() {
