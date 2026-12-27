@@ -5,15 +5,23 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn config_label(path: &Path) -> &'static str {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some("agentcarousel.toml") => "agentcarousel.toml",
+        Some("config.toml") => "config.toml",
+        _ => "the configuration file",
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("cannot read the configuration file ({source})")]
+    #[error("cannot read {} ({source})", config_label(.path))]
     ReadError {
         path: PathBuf,
         source: std::io::Error,
     },
     // TOML's Display includes the offending line, which can contain a secret.
-    #[error("invalid TOML in the configuration file")]
+    #[error("invalid TOML in {}", config_label(.path))]
     ParseError {
         path: PathBuf,
         source: toml::de::Error,
