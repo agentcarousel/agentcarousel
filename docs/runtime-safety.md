@@ -1,32 +1,39 @@
-# Review execution before you allow it
+# What can the agent run?
 
-AGC executes project code only when you grant the specific directory workflow permission to do so. Read every proposed file, including top-level application code, imported code you approve and script arguments. Use a trusted machine and image. An approval lets that code run inside its container. A script can still produce false output.
+The greeting test expects one `run_ping` call. That expectation gives the agent no permission to run code.
+
+Before you approve execution, read `.agc/runtime/permissions.json`. Check the exact file, arguments, image and limits. Read any code the application imports, too.
 
 ## Check the local environment
 
-Use Docker on macOS or Linux with a local Unix socket. Native Windows keeps existing CLI workflows. Controlled execution is unavailable there. The built-in simulation needs no Docker engine. An instrumented application runs in Docker even for instruction or simulation tests unless you explicitly supply a separately running loopback HTTP service.
+- **Built-in skill.** You can run `instructions` and `simulated` without Docker. The `real` mode needs Docker.
+- **ADK or Local HTTP.** AGC runs the application in Docker in all three modes.
+- **Your own HTTP service.** A service you start yourself runs outside these controls. It can use the network. Keep it away from live transactions.
 
-The greeting and HTTP examples use the following Python image. Have the exact approved image installed in the local engine. The example references a Linux AMD64 image. On other architectures, supply a compatible reviewed Python image with `--image REPOSITORY@sha256:DIGEST` during setup.
+Use a local Docker engine with a Unix socket on macOS or Linux. Native Windows supports the existing CLI but cannot run these controlled tests.
+
+The greeting and HTTP examples use this Linux AMD64 image.
 
 ```sh
 docker version
 docker image inspect python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
 ```
 
-AGC never pulls missing images. Verify the image came from a source you trust. Check its contents, included packages and environment. An image digest identifies bytes and cannot guarantee that the image is safe.
+AGC never downloads an image. For another platform, choose a compatible Python image with `agc init --image REPOSITORY@sha256:DIGEST`. A digest identifies the image. Check its source and contents before you trust it.
 
-## Check the boundary
+## What Docker limits
 
-* The CLI inspects the local engine and image. It refuses image volumes and starts a disposable, non-root Linux container without a host directory mount, host credentials, the Docker socket or outbound networking.
-* The container uses a read-only root, a bounded temporary workspace, dropped capabilities and no new privileges. Its plan limits CPU, memory, storage, processes, output and elapsed time. Only the approved input snapshot is copied. AGC runs the mapped Python entry, with literal reviewed arguments.
-* The model runs outside the container. The application communicates with AGC through a bounded pipe. The local service and its client share loopback inside the container. The application and real tool calls use separate disposable environments. Tool calls do not share a working directory.
-* File evidence compares the initial and final sandbox files. A write is allowed only for a matching `create` or `modify` rule. Nothing is copied back into the project. This comparison cannot reconstruct a transient write that was undone.
-* AGC removes containers when the operation ends, fails, times out or is cancelled normally. After a machine failure, forced kill or daemon outage, inspect Docker for leftover containers before rerunning. Isolation depends on the host kernel and Docker daemon.
+AGC copies only approved files into a temporary workspace. Keep credentials out of the files and image. Each real tool call gets a fresh container.
+
+- The container has a read-only root filesystem. The process has no root privileges, outbound network access, host mounts or Docker socket.
+- AGC limits CPU, memory, storage, processes, output and time. It rejects images that declare volumes.
+- AGC compares files before and after the call. Only `create` and `modify` rules allow changes. A temporary change can escape this comparison.
+- AGC copies no changes back. It removes containers after success, failure, timeout or normal cancellation.
+
+After a crash or forced shutdown, check Docker for leftover containers. Isolation depends on the host kernel and Docker engine. Even an isolated script can print a false result.
 
 ## Keep decisions local
 
-A test expectation describes what should happen. A tool rule describes what may happen. A rule cannot prove a request was made, and a generated expectation cannot authorize execution. Decisions and baseline receipts are in a per-directory folder under the user's home directory in `.agc-trust`. Protect that account. A new checkout must be reviewed separately.
+Check the destination before you send prompts, code or tool output. Use synthetic data.
 
-The request decision covers prompts, instructions, tool schemas and returned data. Use synthetic data. Inspect the target server and port. An independently running HTTP service is outside Docker protection and may have its own network access. A final response cannot establish hidden tool calls. Do not connect a service that can perform external transactions.
-
-Keep `.agc/runtime/`, exported evidence, HTML reports and CI logs private. The runtime directory gets a local ignore file. Check your version control status, especially if you place exports elsewhere.
+AGC stores approvals and baseline receipts under `~/.agc-trust` for each project directory. Review a new checkout separately. Keep that account, `.agc/runtime/`, reports, exported records and CI logs private.

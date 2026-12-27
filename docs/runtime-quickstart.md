@@ -1,10 +1,18 @@
-# Test a greeting end to end
+# Did the agent run the script?
 
-Ask for a greeting smoke test. The [skill](../examples/runtime/hello-world/SKILL.md) tells the agent to greet you, request `run_ping` once, copy its output and confirm success only after it succeeds. The [script](../examples/runtime/hello-world/scripts/ping.py) prints the operating system and the current time. A saved timestamp from another run should fail.
+Here is the task you will test.
+
+> Please perform a greeting smoke test.
+
+The [skill](../examples/runtime/hello-world/SKILL.md) tells the agent to say hello and call `run_ping` once.
+
+The [script](../examples/runtime/hello-world/scripts/ping.py) prints a different time each run. The agent must copy the whole line. That is how AGC catches an old answer.
 
 ## 1. Choose a model
 
-[Build this checkout](../README.md#installation). Use a local Ollama server with an installed model that supports completion and tools. Keep the server local and disable cloud features. For real runs, [check Docker and the image](runtime-safety.md). From the repository root, use a fresh directory.
+[Build AGC](../README.md#installation). Start local Ollama with cloud features off. Use an installed model that supports tools.
+
+From the repository root, work in a copy.
 
 ```sh
 cp -R examples/runtime/hello-world ./hello-world
@@ -12,17 +20,26 @@ cd hello-world
 agc init
 ```
 
-Choose the installed model by number. Choose `all` for the full test, or `simulated` for the built-in runner without Docker. AGC saves the model ID, digest, generation settings and mode. It does not pull a model or image. If a model tag moves, inspect the replacement and initialize again.
+Pick a model by number. Choose `all` with Docker or `simulated` without it.
 
-## 2. Read the proposed tests
+| Mode | What happens |
+|---|---|
+| `instructions` | The agent gets no tools. |
+| `simulated` | AGC answers the tool call with a sample result. |
+| `real` | AGC runs the script in [Docker](runtime-safety.md) and returns its output. |
+
+## 2. Check the proposed test
 
 ```sh
 agc discover
 ```
 
-Inspect the local destination, files, settings and request before typing `yes`. A second request uses the source references from the first response to propose tests. Inspect that request separately. AGC saves the proposed suite and stops for review with exit 6. It reads the source without running project code.
+The model first finds instructions in your files. Then it suggests tests. Check each request before you type `yes`.
 
-Open `.agc/runtime/suite.json`. Check the numbered `requirements` against the original lines. Edit `cases` using a text editor. For the first run keep one scenario. With the four skill requirements in their original order, this is a suitable entry in the `cases` array.
+Exit 6 means AGC needs your review. In `.agc/runtime/suite.json`, check `requirements` against the skill. Keep one test in `cases`.
+
+<details>
+<summary>Show the greeting test to put between the brackets in <code>cases</code></summary>
 
 ```json
 {
@@ -39,36 +56,63 @@ Open `.agc/runtime/suite.json`. Check the numbered `requirements` against the or
 }
 ```
 
-Keep the generated inventory and actual requirement records. Adjust `links` to the one-based positions in your register. If a requirement is missing, correct the register or repeat discovery before relying on the result. A direct test supplies the selected skill by name. Set `direct` to `false` to test selection.
+`links` refers to requirements by number, starting at 1. Adjust the numbers if necessary. `direct: false` tests skill selection.
 
-## 3. Decide what to trust
+</details>
+
+## 3. Check three decisions
 
 ```sh
 agc review
 ```
 
-Review the suite, then decide which requests AGC can send. Inspect the separate `permissions.json` mapping, the script, allowed arguments, files, Docker image and limits before granting execution. Each decision has its own digest. Correct a proposal before accepting it. Answering no leaves an unapproved request pending. Changes to a reviewed input can require a new approval.
+1. **What should happen?** Expect one `run_ping` call with no arguments.
+2. **What may AGC send?** Check the model, destination and request contents.
+3. **What may AGC run?** Check `.agc/runtime/permissions.json`, the script, image and limits before you approve.
 
-## 4. Compare the answer with the work
+## 4. Read the result
 
 ```sh
 agc carousel
-agc carousel --history --json
 ```
 
-With `all` and one case, expect 15 attempts. The instructions mode withholds tools. A simulation returns the reviewed mock. In real mode, find the invocation ID in `.agc/runtime/history/RUN_ID.json`. Compare the captured exit and stdout with the final response. Each response must quote the output from its own attempt. HTML next to the record shows the same rotations.
+AGC tries each test five times per mode. One test gives you five attempts in `simulated` or 15 in `all`.
 
-For a deliberate failure, add `"a phrase the greeting never contains"` to `contains`, review the changed expectations and requests, then run `agc carousel --mode simulated --runs 1`. A missing phrase causes exit 1. Remove that phrase, review again and repeat. A model that also makes other mistakes can still fail.
+```text
+AgentCarousel 0.19.0    PASS    15 / 15 checks passed
+```
 
-## 5. Protect a good result
+In a `real` attempt, check three things.
 
-Inspect a passing run. Substitute its actual run ID before approving it. Baselines require an explicit decision.
+1. Does `Selected` show `hello-world`?
+2. Does `Calls` show exactly one `run_ping`?
+3. Does `Response` match the script output for this attempt?
+
+Find that output under `stdout` in `.agc/runtime/history/RUN_ID.json`.
+
+## 5. Make it fail
+
+In `.agc/runtime/suite.json`, add `"a phrase the greeting never contains"` to `contains`.
 
 ```sh
-agc review --approve-baseline RUN_ID
-agc carousel . --ci --mode all --require-baseline --evidence run.json --html report.html --json
-agc verify --runtime run.json --sha256 DIGEST
-agc robots runtime run.json
+agc review
+agc carousel --mode simulated --runs 1
 ```
 
-Use the digest from the second run’s report for `DIGEST`. Keep that digest separately from the record. A changed number of attempts needs a different baseline. See [CI](runtime-ci.md), [the reference](runtime-reference.md) and [what the evidence establishes](assurance.md).
+Look for `required response missing` and exit 1. Remove the phrase and repeat both commands. Check any remaining failures.
+
+## Compare future runs
+
+Choose a passing run as your **baseline**. Replace `RUN_ID` with its ID from the history.
+
+Use the same modes and attempt count. For a simulation, replace `--mode all` with `--mode simulated`.
+
+```sh
+agc carousel --history --json
+agc review --approve-baseline RUN_ID
+agc carousel . --ci --mode all --require-baseline
+```
+
+AGC compares each mode with the run you chose.
+
+[Save and verify a result](runtime-reference.md#compare-and-verify) · [Read the exit codes](runtime-ci.md#read-the-decision)

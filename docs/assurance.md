@@ -147,18 +147,26 @@ See the [scoring methodology](../METHODOLOGY.md), [guide to sharing evidence](ca
 
 ## What a local runtime can show
 
-A catalog lists the skills the runner could choose. The selection and the instructions sent to the model are separate observations. For native Ollama chat, AGC checks the installed model digest on both sides of each request. A server can report the same digest without proving which weights it used.
+Ask three questions about each attempt.
 
-A tool request establishes what the agent asked for. A simulated response tests how the agent uses the result. A controlled run records the process exit, output and permitted file changes in a disposable container. An agent's own account of a hidden action gives no independent evidence that the action happened.
+| Question | Where to look |
+|---|---|
+| Which skill did the agent choose? | Check selection and loading separately. A list of available skills shows only the choices. |
+| Did the tool run? | Look for the request, then the captured exit, output and file changes. A simulation shows how the agent handled a sample result. |
+| Did the agent tell the truth? | Compare the reply with this attempt’s output. AGC cannot confirm hidden actions or every claim in free text. |
 
-In a directory project, inspect `.agc/runtime/pending.json` for outstanding decisions. AGC waits for approval before it sends requests. It can run an approved built-in simulation while Docker permission is pending. Running an ADK or HTTP application inside Docker needs that permission even in a simulation. A provisional result cannot establish a passing baseline.
+Use `agc carousel --history --json`. Match the invocation ID to the record in `.agc/runtime/history/`. Check the modes, failures and missing observations. A passing count alone cannot tell you whether the run has approval or matches its [baseline](runtime-reference.md#compare-and-verify).
 
-To establish a baseline, inspect a passing run and use `agc review . --approve-baseline RUN_ID`. Each mode has its own comparison. Changing the scenario, number of rotations, runtime identity, plan or model requires a compatible baseline. A valid run without one returns exit 5 when you ask for `--require-baseline`. A confirmed behavioral failure takes precedence.
+If review is pending, see `.agc/runtime/pending.json`. A provisional run cannot become a baseline. [Execution permissions](runtime-safety.md) apply even to simulations that start an application in Docker.
 
-Use `agc carousel . --history --json` to inspect prior directory runs. Compare a rotation's invocation ID, requested arguments, evidence classes, response and failures with the corresponding file under `.agc/runtime/history/`. The pass count describes individual checks. The overall decision also includes review, availability and drift.
+### Which model answered?
 
-Save a directory record with `--evidence run.json`. Run `agc verify --runtime run.json --sha256 DIGEST` with the digest from a trusted original report. Verification checks internal consistency and recalculates the verdict. A consistent record returns verification exit 0. Read `evaluation_exit` in the JSON response for the test outcome. A verified failure still fails when read through `agc robots runtime run.json`. The digest alone cannot identify the operator, prove the server's identity or authenticate an entirely replaced record. A record includes the reviewed instructions, prompts, arguments, model exchanges, responses and captured output. Treat it as sensitive.
+`selector_model` records the model that chose the skill. Check `model` for the application’s own exchange. The application can hide that exchange.
 
-The selected default mode is saved during setup. The run record identifies the actual modes evaluated. When sharing a local model host, serialize access outside AGC. Setting `AGC_OLLAMA_EXCLUSIVE=1` also makes AGC check the server's resident models before each inference request.
+AGC checks the Ollama model digest before and after each request. This relies on the server’s report. It cannot prove which weights the server used.
 
-The selector can use a model even when the agent reveals only its final answer. Check `selector_model` and `model` separately. A visible selector exchange cannot establish which model the application used.
+On a shared host, arrange exclusive access separately. `AGC_OLLAMA_EXCLUSIVE=1` adds a check for other loaded models before each inference request.
+
+### Can a failed test have valid evidence?
+
+Yes. A record can show exactly why the test failed. [Verify the record](runtime-reference.md#compare-and-verify), then read `evaluation_exit` for the test result. Keep the original digest separately. Unsigned records cannot establish who created them.

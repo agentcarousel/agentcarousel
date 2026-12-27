@@ -1,10 +1,8 @@
 # CLI Reference
 
-For Ollama directory projects, see [directory commands, permissions and portable records](runtime-reference.md). The options below apply to the existing project format.
+For a project with `.agc/runtime/`, use the [directory commands](runtime-reference.md). This page covers the earlier project format.
 
-`agc` is the command line program for running and reviewing AgentCarousel tests. This page lists its commands and options. To see the available options in your installed version, run `agc <command> --help`. [Run your first eval](../README.md#quick-start).
-
-The binary is `agc`. Homebrew and the curl installer also add an `agentcarousel` link to it for older scripts; `cargo install agentcarousel` installs `agc` only.
+Run `agc <command> --help` to see the options in your version. The installer and Homebrew also provide the older `agentcarousel` name. Cargo installs only `agc`.
 
 ## Project directories
 

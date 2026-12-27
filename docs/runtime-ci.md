@@ -1,10 +1,32 @@
-# Run a directory project in CI
+# Run the tests in CI
 
-Use a trusted checkout and an approved local model for a real evaluation. Test pull requests with deterministic stand-ins. A pull request can change both the program and its tests, so keep it away from approval files, model servers, Docker sockets and credentials.
+Use the same directory and account you used for [review](runtime-quickstart.md). CI cannot answer approval prompts.
+
+```sh
+agc carousel . --ci --mode all
+```
+
+Add `--require-baseline` to compare each mode with an approved run. Keep the same number of attempts.
+
+## Read the decision
+
+| Exit | What it means |
+|---|---|
+| 0 | All required checks passed. |
+| 1 | A check failed or behavior drifted from the baseline. |
+| 2 | Check the arguments or test definition. |
+| 3 | Check the project setup and execution environment. |
+| 4 | AGC could not run the test or verify the evidence. |
+| 5 | A model, image or required baseline is missing. |
+| 6 | AGC needs a review or more evidence. Results may be provisional. |
+
+A confirmed failure takes priority. Otherwise, an error or missing resource takes priority over a pending review.
 
 ## Check incoming changes offline
 
-This example runs the Rust runtime tests, including the local provider fixtures. The ignored Docker tests need a separate controlled machine. Start the job with the locked dependencies already cached or vendored.
+A pull request can change the tests and the code. Keep it away from credentials, approvals, model servers and Docker sockets.
+
+This job downloads dependencies and runs offline tests. Skip the fetch if you have all the dependencies.
 
 ```yaml
 name: Offline runtime tests
@@ -23,11 +45,9 @@ jobs:
       - run: cargo test --offline --locked --lib providers::ollama
 ```
 
-The fetch step downloads public dependencies. Omit it with a complete local cache. No model credentials are needed.
-
 ## Evaluate an approved project
 
-Use a separate, restricted runner with a trusted installed AGC, a loopback Ollama server and preloaded Docker images. Prepare the project, permissions and baseline on that machine under the same account and directory. Protect the workflow and its environment. The directory must contain only the reviewed sources. A different checkout needs its own approval.
+Use a separate runner with a trusted CLI, a local Ollama server and the approved Docker images. Keep the checkout, reports and logs private. Never run untrusted branches here.
 
 ```yaml
 name: Approved agent checks
@@ -45,18 +65,4 @@ jobs:
         run: agc carousel . --ci --mode all --require-baseline --json
 ```
 
-Configure exclusive host access separately. CI concurrency only coordinates jobs sharing the same group. Keep output and evidence private. Use a dedicated runner that never accepts jobs from untrusted branches.
-
-## Read the decision
-
-| Exit | Meaning |
-|---|---|
-| 0 | All requested checks passed |
-| 1 | Confirmed failure or prohibited drift |
-| 2 | Invalid arguments or scenario definition |
-| 3 | Missing configuration or required execution environment |
-| 4 | Runtime or evidence error |
-| 5 | Missing model, image or required baseline |
-| 6 | Review needed, preliminary results or incomplete observations |
-
-An observed failure takes precedence. Otherwise an error or missing resource takes precedence over a pending review. Read the separate mode results before acting. Rerun with `--runs N` for a different number of rotations. A different count requires a matching baseline.
+The concurrency group covers only jobs in that group. Arrange exclusive access to the model host separately.

@@ -1,29 +1,35 @@
 # Follow one agent attempt
 
-AGC records what the agent asked for, what the execution environment did and what the agent told the user. The evaluator can then check the reply against the recorded result.
+A request tells you what the agent asked for. A result tells you what the tool returned. The final reply tells you what the agent claimed.
 
-Create a fresh `Recorder` with the expected `AttemptIdentity`. Pass it to `run_attempt` with the runtime, input, provider and execution environment. The runtime receives only its input and a session. Leave reviewed answers, approval state and outcome checks outside the agent.
-
-These are internal interfaces under `crates/agentcarousel/src/runtime/`. Existing adapters, project files, fixtures, CLI commands and saved evidence keep their existing contracts. The directory CLI connects them to local Ollama, the built-in runner, the Google ADK bridge, Local HTTP and the Docker backend.
+AGC keeps these three events separate. Each attempt gets an ID so one run cannot take credit for another.
 
 ## Where to connect each integration
 
-| Owner | Interface and file | Responsibility |
-|---|---|---|
-| Ollama provider | `ModelProvider::exchange` in `contracts.rs` | Translate full history, tool definitions and correlated results. Return an assistant turn with unique call IDs and optional observed selection. Bind the actual model and digest before the attempt. |
-| Standalone skills | `AgentRuntime::run` and `Session` in `contracts.rs` | Supply catalog and instruction fingerprints, report loading and choice separately, consult the model and submit each call. Record a hidden choice as unavailable. |
-| Google ADK and Local HTTP | `Session::report` and `submit` in `contracts.rs`, `Channel::receive` in `project/protocol.rs` | Translate protocol events into reports. Keep application claims separate from independent observations. Preserve legacy protocol handling. |
-| Discovery and review | `ExecutionSpec`, `ExecutionPlan` and `ExecutionReviewer` in `permissions.rs` | Propose mappings and inspect exact inputs. Only the trusted host may obtain user approval. |
-| Execution and Docker | `ExecutionEnvironment` in `contracts.rs`, `Controlled` in `execution.rs` | Supply a disabled or simulated environment, or authorize the current scope and consume only the approved snapshot in a restricted Docker backend. Never execute on the host. Keep backend captures separate from tool output. |
-| Evaluation and reporting | `Recorder` and `verify_outcomes` in `recorder.rs`, `AttemptEvidence::bind` in `observations.rs` | Bind ordered events to an independently supplied identity. Compare the captured or simulated result with the reviewed expectation. Preserve source, class, gaps and failed checks when saving and reading records. |
+Start in [`src/runtime/`](../crates/agentcarousel/src/runtime/). In `project/`, follow `command.rs` to `pipeline.rs` and `attempt.rs`. For scoring and verification, compare `score.rs` with `evidence.rs`.
 
-The directory implementation lives under `project/`. Start with `command.rs`, follow `pipeline.rs` to `attempt.rs` and compare `score.rs` with `evidence.rs`. Legacy transports remain under `../runner/`.
+| Task | Code |
+|---|---|
+| Start an attempt | `AgentRuntime::run` and `Session` in `contracts.rs` |
+| Ask the model | `ModelProvider::exchange` in `contracts.rs` |
+| Read ADK or HTTP messages | `Channel::receive` in `project/protocol.rs` |
+| Check approval | `ExecutionSpec`, `ExecutionPlan` and `ExecutionReviewer` in `permissions.rs` |
+| Run an approved tool | `ExecutionEnvironment` in `contracts.rs` and `Controlled` in `execution.rs` |
+| Check the outcome | `Recorder` and `verify_outcomes` in `recorder.rs` |
+| Match events to the attempt | `AttemptEvidence::bind` in `observations.rs` |
 
 ## Follow a call through the session
 
-1. Use `report` for a runtime's account of catalog delivery, loading, instructions or choice. These are agent reports. A provider can supply an observed selection in exchange metadata. If the application hides the decision, report `Unavailable`. An explicit `Declined` requires evidence of a decision.
-2. Call `consult` with the full history and tool definitions. Each exchange opens a turn. The recorder fingerprints the input before the provider runs and records its returned calls before dispatch. Reserve the `model/` prefix for model exchanges. Give every tool call a unique ID across the attempt.
-3. Use `submit` for a proposed call or an adapter's own distinct call. Changing arguments under an existing ID stops the attempt. A denial returns an error in the tool message. Include that message in the next exchange. An unanswered call retains its original ID and an unavailable result.
-4. Inspect the terminal event in `AttemptEvidence`. A successful return from `run_attempt` means a record exists. The record can still describe a failed attempt. Give `verify_outcomes` the expected identity and a reviewed check that returns `Some(true)`, `Some(false)` or `None` when no check applies. A missing check earns no credit. Simulation can support only a simulated check.
+1. Create a `Recorder` for the expected `AttemptIdentity`. Pass it to `run_attempt`. Keep expected answers and approvals outside the agent.
+2. Use `report` for the agent’s account of skill selection and loading. Record each separately. Use `Unavailable` for a hidden choice. Use `Declined` only if you observed a decision.
+3. Use `consult` for the full conversation and tool definitions. The recorder saves the proposed calls before dispatch. Give each call a unique ID. Reserve `model/` for model exchanges.
+4. Use `submit` to request a tool. Changing arguments under the same ID stops the attempt. Return any denial to the model. Keep the original ID if the tool never answers.
+5. Only the trusted host can approve a plan. Run its exact files in Docker. Keep simulated results separate from actual output.
+6. Check the last event. A record can describe a failed attempt. Give `verify_outcomes` the expected identity and a check. Return `Some(true)` for a match, `Some(false)` for a violation or `None` for no check. Missing checks earn no credit.
 
-See the [assurance map](assurance-code-map.md#how-do-runtime-observations-fit-together) and the offline examples in `tests.rs`. Run `cargo test --locked -p agentcarousel --all-features --lib runtime::` and `cargo test --locked -p agentcarousel --all-features --test compatibility_018 --test execution_permissions --test agent_adapter`.
+[Find the checks in the assurance map](assurance-code-map.md#how-do-runtime-observations-fit-together) or run them offline.
+
+```sh
+cargo test --locked -p agentcarousel --all-features --lib runtime::
+cargo test --locked -p agentcarousel --all-features --test compatibility_018 --test execution_permissions --test agent_adapter
+```
