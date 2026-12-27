@@ -253,13 +253,13 @@ Run `agc robots map` to check the mapped ranges. After source edits, run `agc ro
 
 A version 2 conversation binds each message to one invocation. [`receive` 84–108](../crates/agentcarousel/src/runtime/project/protocol.rs#L84-L108) checks sequence, version and capability negotiation. [`refuses_foreign_frames_and_unadvertised_tools` 173–202](../crates/agentcarousel/src/runtime/project/protocol.rs#L173-L202) exercises rejected frames. A final response alone supplies no tool evidence.
 
-[`dispatch` 333–354](../crates/agentcarousel/src/runtime/project/docker.rs#L333-L354) consumes an approved snapshot. [`effects` 260–292](../crates/agentcarousel/src/runtime/project/docker.rs#L260-L292) compares the final sandbox files with the approved inputs. A captured exit status describes the child process. It cannot establish that an external system changed.
+[`dispatch` 363–384](../crates/agentcarousel/src/runtime/project/docker.rs#L363-L384) consumes an approved snapshot. [`effects` 290–322](../crates/agentcarousel/src/runtime/project/docker.rs#L290-L322) compares the final sandbox files with the approved inputs. A captured exit status describes the child process. It cannot establish that an external system changed.
 
 ### Which model returned the tool requests?
 
 [`send` 108–157](../crates/agentcarousel/src/providers/ollama/chat.rs#L108-L157) checks the installed digest before and after each response. [`native_parallel_calls_and_tool_history` 231–281](../crates/agentcarousel/src/providers/ollama/chat.rs#L231-L281) covers repeated names and separate call IDs. [`structured_rejects_prefaces_and_truncated_replies` 283–312](../crates/agentcarousel/src/providers/ollama/chat.rs#L283-L312) checks the whole structured reply. Token counts and duration are provider reports.
 
-[`docker_lifecycle_and_effects` 408–467](../crates/agentcarousel/src/runtime/project/docker.rs#L408-L467) exercises a successful run, a failed process, a timeout, unexpected files, excessive output and cleanup. Run this ignored test with a local, digest-pinned Python image in `AGC_DOCKER_TEST_IMAGE`.
+[`docker_lifecycle_and_effects` 438–497](../crates/agentcarousel/src/runtime/project/docker.rs#L438-L497) exercises a successful run, a failed process, a timeout, unexpected files, excessive output and cleanup. Run this ignored test with a local, digest-pinned Python image in `AGC_DOCKER_TEST_IMAGE`.
 
 [`source_lines` 248–264](../crates/agentcarousel/src/runtime/project/catalog.rs#L248-L264) binds the text of each proposed requirement to a relative path, file digest and line. A matching quotation confirms its source. A developer still decides what it requires.
 
@@ -275,11 +275,11 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 [`inspect` 312–352](../crates/agentcarousel/src/runtime/project/review.rs#L312-L352) derives separate identities for expected behavior, model requests and execution. [`checkout_cannot_grant_or_reuse_execution` 387–416](../crates/agentcarousel/src/runtime/project/review.rs#L387-L416) verifies that cloned decisions and stale file content cannot grant access. [`common_recording_rejects_hidden_actions_and_misattribution` 294–387](../crates/agentcarousel/src/runtime/project/driver_tests.rs#L294-L387) compares deterministic traces for each runtime identity and rejects invented outcomes and misplaced observations.
 
-[`execute` 383–458](../crates/agentcarousel/src/runtime/project/command.rs#L383-L458) checks the saved model identity, proposal and permission files for this directory. [`discover` 213–312](../crates/agentcarousel/src/runtime/project/command.rs#L213-L312) binds each reader and designer request to a preview and verifies source references. [`simulation_checks_arguments_target_order_and_repeat_limit` 126–161](../crates/agentcarousel/src/runtime/project/environment.rs#L126-L161) exercises the same request checks used before controlled dispatch.
+[`execute` 383–464](../crates/agentcarousel/src/runtime/project/command.rs#L383-L464) checks the saved model identity, proposal and permission files for this directory. [`discover` 213–312](../crates/agentcarousel/src/runtime/project/command.rs#L213-L312) binds each reader and designer request to a preview and verifies source references. [`simulation_checks_arguments_target_order_and_repeat_limit` 126–161](../crates/agentcarousel/src/runtime/project/environment.rs#L126-L161) exercises the same request checks used before controlled dispatch.
 
 ### Did this attempt achieve the reviewed outcome?
 
-[`score` 101–316](../crates/agentcarousel/src/runtime/project/score.rs#L101-L316) compares observed tool names, arguments and order with the reviewed case. Missing evidence prevents a pass. [`accurate` 46–91](../crates/agentcarousel/src/runtime/project/score.rs#L46-L91) checks exit status, file digests, structured results and current output. [`current_output_and_exit_override_success_claims` 333–363](../crates/agentcarousel/src/runtime/project/score.rs#L333-L363) exercises a stale response and a failed process.
+[`score` 111–326](../crates/agentcarousel/src/runtime/project/score.rs#L111-L326) compares observed tool names, arguments and order with the reviewed case. Missing evidence prevents a pass. [`accurate` 46–91](../crates/agentcarousel/src/runtime/project/score.rs#L46-L91) checks exit status, file digests, structured results and current output. [`current_output_and_exit_override_success_claims` 343–373](../crates/agentcarousel/src/runtime/project/score.rs#L343-L373) exercises a stale response and a failed process.
 
 [`attempt` 83–164](../crates/agentcarousel/src/runtime/project/attempt.rs#L83-L164) creates a fresh invocation. [`check_outcomes` 167–190](../crates/agentcarousel/src/runtime/project/attempt.rs#L167-L190) links a result to its observed request before scoring. [`structured_result_and_file_state_are_separate_requirements` 204–225](../crates/agentcarousel/src/runtime/project/attempt.rs#L204-L225) checks a correct report alongside incorrect data and stale file content.
 
@@ -291,4 +291,6 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 ### Which checks can run before review?
 
-[`evaluate` 81–144](../crates/agentcarousel/src/runtime/project/pipeline.rs#L81-L144) saves pending decisions and runs only permitted modes. [`partial_review_cannot_start_any_project_code` 150–168](../crates/agentcarousel/src/runtime/project/pipeline.rs#L150-L168) covers missing execution permission. [`drift_keeps_meaningful_output_changes` 322–331](../crates/agentcarousel/src/runtime/project/score.rs#L322-L331) distinguishes a variable time field from changed output.
+[`evaluate` 81–173](../crates/agentcarousel/src/runtime/project/pipeline.rs#L81-L173) saves pending decisions and runs only permitted modes. [`partial_review_cannot_start_any_project_code` 178–196](../crates/agentcarousel/src/runtime/project/pipeline.rs#L178-L196) covers missing execution permission. [`drift_keeps_meaningful_output_changes` 332–341](../crates/agentcarousel/src/runtime/project/score.rs#L332-L341) distinguishes a variable time field from changed output.
+
+[`summary` 89–163](../crates/agentcarousel/src/runtime/project/run.rs#L89-L163) compares each mode with its own approved record. [`exit_codes_preserve_failures_and_block_incomplete_runs` 244–251](../crates/agentcarousel/src/runtime/project/run.rs#L244-L251) checks the combined decision. [`approve` 202–238](../crates/agentcarousel/src/runtime/project/run.rs#L202-L238) requires a matching private receipt for the run.

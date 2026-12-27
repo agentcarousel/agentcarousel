@@ -451,6 +451,12 @@ pub(super) async fn execute(a: &Args) -> Answer {
         review: verified,
         decisions,
     };
+    if let Some(id) = a.approve_baseline.as_deref() {
+        if a.action != "review" {
+            return Err(invalid("use review to approve a baseline"));
+        }
+        return super::run::approve(a, &mut p, id);
+    }
     if a.action == "review" || a.preview {
         return review(a, &mut p);
     }

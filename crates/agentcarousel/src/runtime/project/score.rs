@@ -92,6 +92,16 @@ pub(super) fn accurate(expected: &ExpectedCall, result: &Response, text: &str) -
 
 // Only normalize the variable time field after checking the original output.
 fn normalize_time(stdout: &str) -> String {
+    if let Ok(mut value) = serde_json::from_str::<Value>(stdout) {
+        if value
+            .get("time")
+            .and_then(Value::as_str)
+            .is_some_and(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+        {
+            value["time"] = json!("<time>");
+            return value.to_string();
+        }
+    }
     static TIME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     TIME.get_or_init(|| regex::Regex::new(r"(?m)(\|\s*TIME=)[0-9:.TZ+-]+$").unwrap())
         .replace_all(stdout, "${1}<time>")

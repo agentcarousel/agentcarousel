@@ -1,9 +1,9 @@
 //! Run only the approved parts of a project. Preserve incomplete evaluations.
 use super::{
     attempt::{Attempt, Runner},
-    catalog::fingerprint,
     command::*,
     review::*,
+    run::{Record, Run},
 };
 use crate::runtime::observations::Mode;
 use serde::{Deserialize, Serialize};
@@ -91,10 +91,31 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             json!({"exit":6,"status":"review_required","review":progress}),
         ));
     };
-    let gates: Vec<_> = modes(&a.mode)
+    let mut gates: Vec<_> = modes(&a.mode)
         .into_iter()
         .map(|mode| grants.gate(mode, &p.config.runtime, p.review.execution.is_some()))
         .collect();
+    for gate in &mut gates {
+        if gate.code != 0
+            || gate.mode != Mode::Real && (p.config.runtime == Kind::Builtin || grants.external)
+        {
+            continue;
+        }
+        let mut images = std::collections::BTreeSet::new();
+        if let Some(agent) = &p.policy.agent {
+            images.insert(&agent.image);
+        }
+        if gate.mode == Mode::Real {
+            images.extend(p.policy.tools.iter().map(|rule| &rule.spec.image));
+        }
+        for image in images {
+            if let Err((code, message)) = super::docker::prerequisite(image).await {
+                gate.code = code;
+                gate.blocked = Some(message);
+                break;
+            }
+        }
+    }
     let review = pending(p, &gates, grants.expectations.is_some(), true)?;
     let run_id = ulid::Ulid::new().to_string();
     let mut attempts = Vec::<Attempt>::new();
@@ -124,25 +145,32 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             }
         }
     }
-    let provisional = grants.expectations.is_none() || gates.iter().any(|g| g.code == 6);
-    let codes = attempts
-        .iter()
-        .map(|t| t.verdict.code)
-        .chain(gates.iter().map(|g| g.code))
-        .collect::<Vec<_>>();
-    let exit = [1, 4, 3, 6]
-        .into_iter()
-        .find(|x| codes.contains(x))
-        .unwrap_or(if provisional { 6 } else { 0 });
-    let payload = json!({"run":run_id,"exit":exit,"review":review,"provisional":provisional,"attempts":attempts});
-    let path = p.store.state.join("history").join(format!("{run_id}.json"));
-    write(&path, &payload).map_err(error(4))?;
+    let mut run = Run {
+        version: env!("CARGO_PKG_VERSION").into(),
+        id: run_id,
+        config: p.config.clone(),
+        policy: p.policy.clone(),
+        manifest: p.review.manifest.clone(),
+        catalog: p.catalog.clone(),
+        suite: p.suite.clone(),
+        grants,
+        modes: gates,
+        runs: a.runs,
+        require_baseline: a.require_baseline,
+        previous: vec![],
+        attempts,
+    };
+    run.compare(p)?;
+    let record = Record::new(run).map_err(error(4))?;
+    record.check().map_err(error(4))?;
+    record.save(p)?;
     Ok((
-        exit,
-        json!({"exit":exit,"provisional":provisional,"run":run_id,"review":review,"digest":fingerprint(&payload),"attempts":attempts.len()}),
+        record.summary.exit,
+        json!({"exit":record.summary.exit,"run":record.run.id,"digest":record.digest,
+        "review":review,"provisional":record.summary.provisional,"attempts":record.summary.attempts,
+        "passed":record.summary.passed,"modes":record.summary.modes}),
     ))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

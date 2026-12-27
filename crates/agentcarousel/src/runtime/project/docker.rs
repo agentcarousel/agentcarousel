@@ -90,6 +90,36 @@ fn docker() -> Command {
     cmd
 }
 
+pub(super) async fn prerequisite(image: &str) -> Result<(), (i32, String)> {
+    let probe = Container {
+        name: String::new(),
+        active: false,
+        limit: 0,
+    };
+    let endpoint = probe
+        .admin(&[
+            "context",
+            "inspect",
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+        ])
+        .await
+        .map_err(|_| (3, "install a local Docker engine".to_owned()))?;
+    if !endpoint.starts_with("unix://")
+        || probe
+            .admin(&["version", "--format", "{{.Server.Version}}"])
+            .await
+            .is_err()
+    {
+        return Err((3, "start the local Docker engine".into()));
+    }
+    probe
+        .admin(&["image", "inspect", "--format", "{{.Id}}", image])
+        .await
+        .map_err(|_| (5, "pinned Docker image unavailable".to_owned()))?;
+    Ok(())
+}
+
 pub(super) struct Container {
     name: String,
     active: bool,

@@ -152,3 +152,5 @@ A catalog lists the skills the runner could choose. The selection and the instru
 A tool request establishes what the agent asked for. A simulated response tests how the agent uses the result. A controlled run records the process exit, output and permitted file changes in a disposable container. An agent's own account of a hidden action gives no independent evidence that the action happened.
 
 In a directory project, inspect `.agc/runtime/pending.json` for outstanding decisions. AGC waits for approval before it sends requests. It can run an approved built-in simulation while Docker permission is pending. Running an ADK or HTTP application inside Docker needs that permission even in a simulation. A provisional result cannot establish a passing baseline.
+
+To establish a baseline, inspect a passing run and use `agc review . --approve-baseline RUN_ID`. Each mode has its own comparison. Changing the scenario, number of rotations, runtime identity, plan or model requires a compatible baseline. A valid run without one returns exit 5 when you ask for `--require-baseline`. A confirmed behavioral failure takes precedence.

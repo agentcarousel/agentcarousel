@@ -8,6 +8,7 @@ mod environment;
 mod pipeline;
 mod protocol;
 mod review;
+mod run;
 
 /// Route only the directory workflow. Let the existing parser handle legacy
 /// configurations, replay, adapter flags and commands not belonging to it.
