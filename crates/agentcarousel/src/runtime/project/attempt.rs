@@ -60,6 +60,18 @@ pub(super) fn identity(kind: &Kind) -> &'static str {
     }
 }
 
+fn validate_target(mode: Mode, external: Option<&str>) -> ResultCode<()> {
+    if mode == Mode::Real
+        && (!cfg!(any(target_os = "linux", target_os = "macos")) || external.is_some())
+    {
+        return Err((
+            3,
+            "real execution requires an isolated Docker runtime on macOS or Linux".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) struct Runner<'a> {
     pub project: &'a Project,
     pub api: &'a Ollama,
@@ -73,14 +85,7 @@ impl Runner<'_> {
         let root = &p.store.root;
         let approved = p.review.approved(&p.decisions);
         let controlled = mode == Mode::Real;
-        if controlled
-            && (!cfg!(any(target_os = "linux", target_os = "macos")) || self.http.is_some())
-        {
-            return Err((
-                3,
-                "real execution requires an isolated Docker runtime on macOS or Linux".into(),
-            ));
-        }
+        validate_target(mode, self.http)?;
         if (controlled || p.config.runtime != Kind::Builtin && self.http.is_none()) && !approved {
             return Err((6, "execution approval required".into()));
         }
@@ -189,6 +194,12 @@ mod tests {
     use super::super::{catalog::hash, design::ExpectedCall};
     use super::*;
     use serde_json::json;
+    #[test]
+    fn loopback_service_cannot_receive_sandbox_credit() {
+        let addr = Some("http://127.0.0.1:9091/agent");
+        assert!(validate_target(Mode::Simulated, addr).is_ok());
+        assert_eq!(validate_target(Mode::Real, addr).unwrap_err().0, 3);
+    }
     #[test]
     fn structured_result_and_file_state_are_separate_requirements() {
         let mut call = ExpectedCall {

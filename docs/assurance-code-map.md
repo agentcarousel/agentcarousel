@@ -281,4 +281,10 @@ The [HTTP test](../examples/runtime/http/server.py) and [ADK example](../example
 
 [`score` 93–306](../crates/agentcarousel/src/runtime/project/score.rs#L93-L306) compares observed tool names, arguments and order with the reviewed case. Missing evidence prevents a pass. [`accurate` 46–91](../crates/agentcarousel/src/runtime/project/score.rs#L46-L91) checks exit status, file digests, structured results and current output. [`current_output_and_exit_override_success_claims` 312–342](../crates/agentcarousel/src/runtime/project/score.rs#L312-L342) exercises a stale response and a failed process.
 
-[`attempt` 71–159](../crates/agentcarousel/src/runtime/project/attempt.rs#L71-L159) creates a fresh invocation. [`check_outcomes` 162–185](../crates/agentcarousel/src/runtime/project/attempt.rs#L162-L185) links a result to its observed request before scoring. [`structured_result_and_file_state_are_separate_requirements` 193–214](../crates/agentcarousel/src/runtime/project/attempt.rs#L193-L214) checks a correct report alongside incorrect data and stale file content.
+[`attempt` 83–164](../crates/agentcarousel/src/runtime/project/attempt.rs#L83-L164) creates a fresh invocation. [`check_outcomes` 167–190](../crates/agentcarousel/src/runtime/project/attempt.rs#L167-L190) links a result to its observed request before scoring. [`structured_result_and_file_state_are_separate_requirements` 204–225](../crates/agentcarousel/src/runtime/project/attempt.rs#L204-L225) checks a correct report alongside incorrect data and stale file content.
+
+### Did behavior change?
+
+[`collect` 18–30](../crates/agentcarousel/src/runtime/project/baseline.rs#L18-L30) binds ordered behavior to the reviewed checks, model, runtime, mode and rotations. [`drift_preserves_approved_baseline_and_requires_compatible_mode` 81–103](../crates/agentcarousel/src/runtime/project/baseline.rs#L81-L103) checks that a change cannot overwrite an approved result.
+
+[`validate_target` 63–73](../crates/agentcarousel/src/runtime/project/attempt.rs#L63-L73) excludes external services from controlled mode. [`loopback_service_cannot_receive_sandbox_credit` 198–202](../crates/agentcarousel/src/runtime/project/attempt.rs#L198-L202) checks the distinction between simulated answers and isolated execution.
