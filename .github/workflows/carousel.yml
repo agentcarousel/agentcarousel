@@ -32,12 +32,15 @@ jobs:
           exe="$PWD/target/debug/agc"
           project="$RUNNER_TEMP/parcel-review"
           mkdir "$project"
-          git archive "$BASE:skills/parcel-review" | tar -x -C "$project"
+          # The base can predate the move into examples/.
+          suite=examples/skills/parcel-review
+          if ! git cat-file -e "$BASE:$suite" 2>/dev/null; then suite=skills/parcel-review; fi
+          git archive "$BASE:$suite" | tar -x -C "$project"
           (cd "$project" && "$exe" carousel --replay --json)
           mv "$project/.agc/evidence" "$RUNNER_TEMP/reference"
           project="$RUNNER_TEMP/current"
           mkdir "$project"
-          git archive HEAD:skills/parcel-review | tar -x -C "$project"
+          git archive HEAD:examples/skills/parcel-review | tar -x -C "$project"
           mv "$RUNNER_TEMP/reference" "$project/.agc/evidence"
           export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/current.db"
           cd "$project"

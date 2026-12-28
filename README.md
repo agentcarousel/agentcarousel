@@ -13,7 +13,7 @@ curl -fsSL https://install.agentcarousel.com | sh                   # Installer 
 
 cargo install agentcarousel                   # Cargo
 
-`brew install agentcarousel/agentcarousel/agentcarousel                   # Homebrew
+brew install agentcarousel/agentcarousel/agentcarousel                   # Homebrew
 ```
 
 ## Quick start

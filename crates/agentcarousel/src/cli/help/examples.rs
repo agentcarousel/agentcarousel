@@ -51,7 +51,7 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc scan" => [
             ("Current directory", "."),
-            ("Another directory", "skills"),
+            ("Another directory", "examples/skills"),
             ("Machine readable", "--json"),
         ],
         "agc carousel" => [
@@ -87,17 +87,17 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc validate" => [
             ("Check one file", "fixtures/customer-support/cases.yaml"),
-            ("Check a project", "agents/parcel-desk"),
+            ("Check a project", "examples/agents/parcel-desk"),
             ("Fail on warnings in CI", "fixtures/ --strict"),
         ],
         "agc test" => [
-            ("Run a skill project", "skills/parcel-review"),
+            ("Run a skill project", "examples/skills/parcel-review"),
             ("Select smoke tests", "fixtures/ --filter-tags smoke"),
             ("Run four cases at a time", "fixtures/ --concurrency 4"),
         ],
         "agc eval" => [
             ("Test an approved local agent", "--target local --runs 5"),
-            ("Replay a skill project", "skills/parcel-review"),
+            ("Replay a skill project", "examples/skills/parcel-review"),
             (
                 "Test a hosted model (billable)",
                 "fixtures/ -x live --model gpt-4o-mini",

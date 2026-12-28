@@ -110,17 +110,20 @@ jobs:
             RUN="docker run --rm -v ${PWD}:/w -w /w ${CONTAINER}"
           fi
           AGC="./bin/agc${EXE}"
+          # Older release tags kept their examples at the repository root.
+          suite=examples/skills/prompt-injection-detector
+          if [ ! -d "$suite" ]; then suite=skills/prompt-injection-detector; fi
 
           # shellcheck disable=SC2086
           ${RUN} ${AGC} --version | tee version.txt
           grep -F "${VERSION}" version.txt
 
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} validate skills/prompt-injection-detector/.agc/fixtures/cases.yaml
+          ${RUN} ${AGC} validate "$suite/.agc/fixtures/cases.yaml"
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} bundle verify skills/prompt-injection-detector
+          ${RUN} ${AGC} bundle verify "$suite"
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} test skills/prompt-injection-detector/ --filter-tags smoke --offline true
+          ${RUN} ${AGC} test "$suite/" --filter-tags smoke --offline true
 
           # A bad fixture must fail validation.
           set +e

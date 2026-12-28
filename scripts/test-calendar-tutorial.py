@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "agents" / "calendar"
+SCRIPT = Path(__file__).resolve()
+EXAMPLE = SCRIPT.parents[1] / "examples" / "agents" / "calendar"
 
 
 def stub_chat(request, timeout):
@@ -39,7 +40,7 @@ class CalendarTutorial(unittest.TestCase):
                        OPENAI_API_KEY="test-only")
             for provider, prompt in [("local", "v1"), ("local", "v2"), ("openai", "v2")]:
                 with self.subTest(provider=provider, prompt=prompt):
-                    command = f"python3 ../../scripts/test-calendar-tutorial.py {provider} {prompt}"
+                    command = f"python3 {os.path.relpath(SCRIPT, EXAMPLE)} {provider} {prompt}"
                     run = subprocess.run(
                         ["agc", "eval", ".", "--execution-mode", "live", "--agent-cmd",
                          command, "--runs", "2", "--concurrency", "1"],

@@ -166,7 +166,8 @@ fn explicit_json_preserves_the_complete_shell_script() {
 fn offline_run_can_be_inspected_even_when_promotion_cannot_write() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/parcel-review/.agc");
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/skills/parcel-review/.agc");
     fs::copy(example.join("fixtures/cases.yaml"), dir.join("cases.yaml")).unwrap();
     fs::create_dir(dir.join("mocks")).unwrap();
     fs::copy(

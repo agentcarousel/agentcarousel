@@ -19,7 +19,7 @@ fn bundle_verify_ok_prints_for_bundle_directory() {
             "bundle",
             "verify",
             "--json",
-            "skills/prompt-injection-detector",
+            "examples/skills/prompt-injection-detector",
         ])
         .assert()
         .success();
@@ -40,7 +40,7 @@ fn bundle_verify_ok_when_passing_bundle_manifest_json() {
             "bundle",
             "verify",
             "--json",
-            "skills/prompt-injection-detector/.agc/bundle.manifest.json",
+            "examples/skills/prompt-injection-detector/.agc/bundle.manifest.json",
         ])
         .assert()
         .success();
