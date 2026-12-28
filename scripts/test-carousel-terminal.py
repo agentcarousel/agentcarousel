@@ -14,7 +14,7 @@ import tempfile
 import termios
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "examples/conflicting-instructions"
+EXAMPLE = ROOT / "crates/agentcarousel/tests/fixtures/conflicting-instructions"
 
 
 def terminal(project, args, answers="", width=96, **settings):
@@ -608,6 +608,46 @@ def check(root):
     assert code == 1 and json.loads(result)["comparison"]["delta"]["baseline_run_id"] == failed_id, result
 
 
+def directory_workflow(tmp):
+    import runpy
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+
+    fixture = runpy.run_path(str(ROOT / "scripts/test-runtime-evidence.py"))
+    project = tmp / "hello-world"
+    project.mkdir()
+    (project / "SKILL.md").write_text(
+        '---\nname: hello-world\ndescription: Run Hello World.\n---\nReply with "Hello, world!".\n'
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), fixture["Fixture"]) as server:
+        server.instructions = True
+        endpoint = f"http://127.0.0.1:{server.server_port}"
+        Thread(target=server.serve_forever, daemon=True).start()
+
+        def step(args, answers, expected, label):
+            code, out = terminal(project, [*args, "--endpoint", endpoint], answers, HOME=str(tmp))
+            assert code == expected and label in out, out
+            assert ("\033[" in out) == ("--no-color" not in args), out
+            assert not any(s in out for s in (endpoint, fixture["MODEL"], str(tmp), '"model":', '"suite":')), out
+            return out
+
+        try:
+            step(["init"], "1\n1\n", 0, "Ready in instructions mode")
+            step(["discover"], "no\n", 6, "Request pending")
+            step(["discover"], "yes\nyes\n1\n", 6, "1 test ready for review")
+            state = project / ".agc/runtime"
+            assert len(json.loads(next(state.glob("suite-*.json")).read_text())["cases"]) == 2
+            assert [c["id"] for c in json.loads((state / "suite.json").read_text())["cases"]] == ["hello"]
+            step(["review", "--no-color"], "yes\nno\n", 6, "Review pending")
+            step(["review"], "yes\nyes\n", 0, "Review complete")
+            out = step(["carousel", "--runs", "3"], "", 0, "3 / 3 checks passed")
+            assert out.count("Hello, world!") == 3 and "1/3" in out and "3/3" in out, out
+        finally:
+            server.shutdown()
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        directory_workflow(Path(directory))
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory))

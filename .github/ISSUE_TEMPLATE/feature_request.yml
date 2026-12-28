@@ -21,4 +21,4 @@ body:
     id: context
     attributes:
       label: Additional context
-      description: Share examples with secrets and private data removed.
+      description: Use synthetic examples. Omit credentials, private data and held-out cases.

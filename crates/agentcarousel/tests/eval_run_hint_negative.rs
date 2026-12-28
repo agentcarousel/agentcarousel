@@ -20,7 +20,7 @@ fn eval_json_includes_run_id_in_envelope() {
         .env("AGENTCAROUSEL_HISTORY_DB", tmp.path().join("history.db"))
         .args([
             "eval",
-            "skills/parcel-review",
+            "examples/skills/parcel-review",
             "--execution-mode",
             "mock",
             "--filter",

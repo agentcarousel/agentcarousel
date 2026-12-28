@@ -230,10 +230,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
     }
     let root = &args.dir;
     if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
-        return Err(format!(
-            "Expected an existing directory without a final symlink: {}",
-            root.display()
-        ));
+        return Err("Expected an existing directory without a final symlink".into());
     }
     let mut files = BTreeMap::<PathBuf, String>::new();
     files.insert(

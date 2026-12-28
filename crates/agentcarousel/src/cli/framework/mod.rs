@@ -181,7 +181,7 @@ pub fn load() -> Result<Project, String> {
     checked(path)?;
     let p: Project =
         toml::from_str(&fs::read_to_string(path).map_err(|e| format!("{e}. Run agc init --help"))?)
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "Invalid .agc/project.toml")?;
     let t = &p.targets.local;
     let a = p.agents.get(&t.agent).ok_or("Unknown local agent")?;
     if p.version != 1

@@ -14,7 +14,7 @@ pub fn safe(s: &str) -> String {
         .collect()
 }
 // Human workflow prompts use stderr even when the result goes to stdout.
-pub(super) fn prompt<T: std::fmt::Display>(value: T) -> console::StyledObject<T> {
+pub(crate) fn prompt<T: std::fmt::Display>(value: T) -> console::StyledObject<T> {
     style(value).force_styling(console::colors_enabled() && Term::stderr().is_term())
 }
 
@@ -36,7 +36,7 @@ pub fn heading(name: &str) {
     eprintln!("{}", title(name))
 }
 
-pub(super) fn detail(label: &str, value: impl std::fmt::Display) {
+pub(crate) fn detail(label: &str, value: impl std::fmt::Display) {
     let width = Term::stderr().size().1 as usize;
     if !console::colors_enabled() || !Term::stderr().is_term() {
         eprintln!("{label}  {value}");

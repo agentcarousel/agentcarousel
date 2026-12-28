@@ -15,21 +15,11 @@
 //! |--------|------|
 //! | [`cli`] | Clap-based CLI; [`cli::run`] is the process entrypoint. |
 //! | [`core`] | Serializable models, errors, and judge provider helpers. |
-//! | [`embed`] | Stable API for programs that embed agc; see `docs/embedding.md`. |
+//! | [`embed`] | Stable API for programs that embed agc. |
 //! | [`runner`] | Async execution: [`runner::run_fixtures`], [`runner::run_eval`]. |
 //! | [`evaluators`] | Rules, golden, process, and LLM judge evaluators. |
 //! | [`fixtures`] | Load and validate fixtures; [`fixtures::MockEngine`] for stubbed tool/LLM responses. |
 //! | [`reporters`] | Terminal, JSON, and history persistence. |
-//!
-//! # Quick start (CLI)
-//!
-//! ```text
-//! agentcarousel validate path/to/fixture.yaml
-//! agentcarousel test path/to/fixture.yaml --offline true
-//! ```
-//!
-//! Install and full options are described in the repository README and on
-//! [docs.rs](https://docs.rs/agentcarousel) for this crate version.
 //!
 //! # Library quick start
 //!
@@ -50,6 +40,7 @@ pub mod fixtures;
 pub mod providers;
 pub mod reporters;
 pub mod runner;
+pub mod runtime;
 
 pub use cli::*;
 pub use core::*;

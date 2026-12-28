@@ -5,7 +5,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: "Please do not include secrets, customer data, or undisclosed security vulnerabilities. Use the private reporting instructions in SECURITY.md for security issues."
+      value: "Use synthetic examples. Omit credentials, private data and held-out cases. [Report security issues privately](https://github.com/agentcarousel/agentcarousel/security/advisories/new)."
   - type: textarea
     id: summary
     attributes:

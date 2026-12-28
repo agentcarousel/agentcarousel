@@ -16,4 +16,5 @@
 - [ ] Ran changed examples and recorded expected failures, actual exit codes and any skipped checks
 - [ ] Updated docs or examples when behavior changed
 - [ ] Updated `docs/assurance-code-map.md` in this PR if an assurance capability or a referenced function, record or test changed
-- [ ] Checked the diff for secrets, credentials, and private/customer data
+- [ ] Reviewed all outgoing commits for credentials, private data and held-out evaluation material
+- [ ] Followed the [benchmark isolation rules](https://github.com/agentcarousel/agentcarousel/blob/main/.github/CONTRIBUTING.md#keep-independent-evaluations-blind) during development

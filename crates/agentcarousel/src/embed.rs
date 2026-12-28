@@ -5,9 +5,7 @@
 //! can build on: the fixture and run model, running an eval, the mock engine, configuration,
 //! pricing, secret scrubbing and single-case generation.
 //!
-//! Changes to anything re-exported here are listed in the CHANGELOG. `tests/embed_api.rs`
-//! uses every item, so a change that breaks this API fails the test suite. See
-//! `docs/embedding.md` for an example.
+//! `tests/embed_api.rs` exercises every export.
 
 // Fixture and run model.
 pub use crate::core::{

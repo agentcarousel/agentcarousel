@@ -34,7 +34,7 @@ impl LocalProfile {
     }
 
     fn parse(contents: &str) -> Result<Self, String> {
-        toml::from_str(contents).map_err(|err| format!("invalid {LOCAL_CONFIG_FILE}: {err}"))
+        toml::from_str(contents).map_err(|_| format!("invalid {LOCAL_CONFIG_FILE}"))
     }
 
     /// Merge non-`None` fields from this local profile into `config`.

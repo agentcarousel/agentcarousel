@@ -1,0 +1,233 @@
+//! Run only the approved parts of a project. Preserve incomplete evaluations.
+use super::{
+    attempt::{Attempt, Runner},
+    command::*,
+    review::*,
+    run::{Record, Run},
+};
+use crate::runtime::observations::Mode;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::num::NonZeroU32;
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Gate {
+    pub mode: Mode,
+    pub blocked: Option<String>,
+    pub code: i32,
+}
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Grants {
+    pub requests: String,
+    pub destination: String,
+    pub bindings: Vec<String>,
+    pub expectations: Option<String>,
+    pub execution: Option<String>,
+    pub external: bool,
+}
+impl Grants {
+    fn current(a: &Args, p: &Project) -> Option<Self> {
+        let d = &p.decisions;
+        let r = &p.review;
+        if d.requests.as_ref() != Some(&r.requests) {
+            return None;
+        }
+        Some(Self {
+            requests: r.requests.clone(),
+            destination: super::catalog::fingerprint(&(&a.endpoint, a.agent_endpoint.as_deref())),
+            bindings: if r.approved(d) {
+                r.bindings.clone()
+            } else {
+                vec![]
+            },
+            expectations: d.expectations.clone().filter(|e| *e == r.expectations),
+            execution: r.execution.clone().filter(|_| r.approved(d)),
+            external: a.agent_endpoint.is_some(),
+        })
+    }
+
+    pub fn gate(&self, mode: Mode, kind: &Kind, has_plan: bool) -> Gate {
+        let controlled = mode == Mode::Real || (*kind != Kind::Builtin && !self.external);
+        let (code, why) = if mode == Mode::Real && self.external {
+            (3, "a host service cannot run in real mode")
+        } else if controlled && !has_plan {
+            (
+                3,
+                "check Docker platform, pinned image, entry point and approved files",
+            )
+        } else if controlled && self.execution.is_none() {
+            (6, "execution permission required")
+        } else {
+            (0, "")
+        };
+        Gate {
+            mode,
+            code,
+            blocked: (code != 0).then(|| why.to_string()),
+        }
+    }
+}
+pub(super) fn modes(name: &str) -> Vec<Mode> {
+    use Mode::*;
+    match name {
+        "instructions" => vec![Instructions],
+        "simulated" => vec![Simulated],
+        "real" => vec![Real],
+        "all" => vec![Instructions, Simulated, Real],
+        _ => vec![],
+    }
+}
+fn pending(p: &Project, gates: &[Gate], reviewed: bool, requests: bool) -> ResultCode<Value> {
+    let value = json!({"next":"review --preview","expectations_pending":!reviewed,
+        "requests_pending":!requests,"modes":gates,"suite":p.review.expectations});
+    write(&p.store.state.join("pending.json"), &value).map_err(error(3))?;
+    Ok(value)
+}
+
+pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
+    let Some(grants) = Grants::current(a, p) else {
+        let progress = pending(
+            p,
+            &[],
+            p.decisions.expectations.as_ref() == Some(&p.review.expectations),
+            false,
+        )?;
+        return Ok((
+            6,
+            json!({"exit":6,"status":"review_required","review":progress}),
+        ));
+    };
+    let mut gates: Vec<_> = modes(a.mode.as_deref().unwrap_or(&p.config.mode))
+        .into_iter()
+        .map(|mode| {
+            grants.gate(
+                mode,
+                &p.config.runtime,
+                p.review.execution.is_some()
+                    && (p.config.runtime == Kind::Builtin || p.policy.agent.is_some()),
+            )
+        })
+        .collect();
+    for gate in &mut gates {
+        if gate.code != 0
+            || gate.mode != Mode::Real && (p.config.runtime == Kind::Builtin || grants.external)
+        {
+            continue;
+        }
+        let mut images = std::collections::BTreeSet::new();
+        if let Some(agent) = &p.policy.agent {
+            images.insert(&agent.image);
+        }
+        if gate.mode == Mode::Real {
+            images.extend(p.policy.tools.iter().map(|rule| &rule.spec.image));
+        }
+        for image in images {
+            if let Err((code, message)) = super::docker::prerequisite(image).await {
+                gate.code = code;
+                gate.blocked = Some(message);
+                break;
+            }
+        }
+    }
+    let review = pending(p, &gates, grants.expectations.is_some(), true)?;
+    let run_id = ulid::Ulid::new().to_string();
+    let mut attempts = Vec::<Attempt>::new();
+    if gates.iter().any(|g| g.code == 0) {
+        let api = server(a, p.config.timeout_seconds)?;
+        let tools = gates
+            .iter()
+            .any(|g| g.code == 0 && g.mode != Mode::Instructions)
+            && !p.policy.tools.is_empty();
+        let model = inspect(&api, &p.config, tools).await?;
+        let runner = Runner {
+            project: p,
+            api: &api,
+            model: &model,
+            http: a.agent_endpoint.as_deref(),
+            run_id: &run_id,
+        };
+        if interactive(a) {
+            crate::cli::view::heading("Carousel");
+        }
+        for gate in gates.iter().filter(|g| g.code == 0) {
+            for case in &p.suite.cases {
+                if interactive(a) {
+                    super::terminal::case_heading(case, gate.mode);
+                }
+                for n in 1..=a.runs {
+                    let attempt = runner
+                        .attempt(case, gate.mode, NonZeroU32::new(n).unwrap())
+                        .await?;
+                    if interactive(a) {
+                        super::terminal::attempt(&attempt, a.runs);
+                    }
+                    attempts.push(attempt);
+                }
+            }
+        }
+    }
+    let mut run = Run {
+        version: env!("CARGO_PKG_VERSION").into(),
+        id: run_id,
+        config: p.config.clone(),
+        policy: p.policy.clone(),
+        manifest: p.review.manifest.clone(),
+        catalog: p.catalog.clone(),
+        suite: p.suite.clone(),
+        grants,
+        modes: gates,
+        runs: a.runs,
+        require_baseline: a.require_baseline,
+        previous: vec![],
+        attempts,
+    };
+    run.compare(p)?;
+    let record = Record::new(run).map_err(error(4))?;
+    record.check().map_err(error(4))?;
+    record.save(p)?;
+    if let Some(path) = &a.evidence {
+        let bytes =
+            serde_json::to_vec(&record).map_err(|_| (4, "cannot encode evidence".to_string()))?;
+        write_bytes(path, &bytes).map_err(error(4))?;
+    }
+    let mut view = super::report::view(&record);
+    view["review"] = review;
+    let html = p
+        .store
+        .state
+        .join("history")
+        .join(format!("{}.html", record.run.id));
+    super::report::save_html(&html, &view)?;
+    if let Some(path) = &a.html {
+        super::report::save_html(path, &view)?
+    }
+    Ok((record.summary.exit, view))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn partial_review_cannot_start_any_project_code() {
+        let mut grants = Grants {
+            requests: "reviewed".into(),
+            destination: String::new(),
+            bindings: vec![],
+            expectations: None,
+            execution: None,
+            external: false,
+        };
+        assert_eq!(grants.gate(Mode::Simulated, &Kind::Builtin, true).code, 0);
+        assert_eq!(grants.gate(Mode::Real, &Kind::Builtin, true).code, 6);
+        for mode in modes("all") {
+            for kind in [Kind::GoogleAdk, Kind::Http] {
+                assert_eq!(grants.gate(mode, &kind, true).code, 6);
+                assert_eq!(grants.gate(mode, &kind, false).code, 3);
+            }
+        }
+        grants.execution = Some("approved".into());
+        grants.external = true;
+        assert_eq!(grants.gate(Mode::Real, &Kind::Http, true).code, 3);
+    }
+}

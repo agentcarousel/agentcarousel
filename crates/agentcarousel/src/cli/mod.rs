@@ -138,7 +138,7 @@ enum Command {
     Promote(promote::PromoteArgs),
     /// Package runs as an evidence archive someone else can verify
     Export(export::ExportArgs),
-    /// Check an evidence archive's hashes and signature
+    /// Verify an archive or a directory workflow record offline
     Verify(verify::VerifyArgs),
     /// Print a shell completion script
     Completions(completions::CompletionsArgs),
@@ -160,6 +160,9 @@ enum Command {
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
     CompleteEnv::with_factory(Cli::command).complete();
+    if let Some(code) = crate::runtime::project::run_project() {
+        return code;
+    }
 
     let stdout_is_tty = std::io::stdout().is_terminal();
     // Let clap validate global flags even when the command is omitted.
@@ -192,6 +195,16 @@ pub fn run() -> i32 {
     }
 
     let json_mode = cli.json || !stdout_is_tty;
+    if let Command::Verify(args) = &cli.command {
+        if args.runtime {
+            return crate::runtime::project::inspect_record(
+                &args.evidence,
+                args.sha256.as_deref(),
+                false,
+                json_mode,
+            );
+        }
+    }
     if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);

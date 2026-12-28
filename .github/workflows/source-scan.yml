@@ -18,6 +18,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Keep independent evaluation data out of Git
+        env:
+          PUBLIC_FILES_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/check-public-files.py
       - name: Scan source and commits
         shell: bash
         run: |

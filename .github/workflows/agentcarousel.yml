@@ -51,6 +51,8 @@ jobs:
         run: cargo machete
       - name: Shellcheck
         run: shellcheck --severity=warning packaging/*.sh scripts/*.sh
+      - name: Check release tags, package contents and public files
+        run: python3 scripts/test-repository.py
       - name: Workflow audit (zizmor)
         run: pipx run zizmor==1.32.0 --offline --min-severity medium .github/workflows
 
@@ -95,7 +97,9 @@ jobs:
       # dependencies for, so there is no release build and no artifact hand-off.
       - name: Build binary
         run: cargo build --locked -p agentcarousel --all-features
-      - name: Check the calendar agent tutorial
+      - name: Check runtime approvals, privacy and evidence offline
+        run: python3 scripts/test-runtime-evidence.py target/debug/agc
+      - name: Check the calendar agent
         run: PATH="$PWD/target/debug:$PATH" python3 scripts/test-calendar-tutorial.py
       - name: Exercise isolated Python framework runners with deterministic models
         run: |
@@ -106,34 +110,34 @@ jobs:
             python crates/agentcarousel/tests/framework_adapters.py
       - name: Validate fixtures
         run: |
-          for dir in skills/* agents/*; do
+          for dir in examples/skills/* examples/agents/*; do
             ./target/debug/agc validate "$dir" --json | tee "validate-${dir##*/}.json"
           done
       - name: Check the ATF summary in the validate report
         run: jq -e '.data.atf_summary.fixture_files_loaded > 0' validate-*.json
       - name: Bundle verify (every bundle, directory and manifest forms)
         run: |
-          for manifest in skills/*/.agc/bundle.manifest.json; do
+          for manifest in examples/skills/*/.agc/bundle.manifest.json; do
             dir="${manifest%/.agc/*}"
             ./target/debug/agc bundle verify "$dir"
             ./target/debug/agc bundle verify "$manifest"
           done
       - name: Bundle manifest hashes are current
         run: |
-          for manifest in skills/*/.agc/bundle.manifest.json; do
+          for manifest in examples/skills/*/.agc/bundle.manifest.json; do
             dir="${manifest%/.agc/*}"
             ./target/debug/agc bundle pack "${dir%/}"
           done
-          if ! git diff --exit-code -- 'skills/*/.agc/bundle.manifest.json'; then
+          if ! git diff --exit-code -- 'examples/skills/*/.agc/bundle.manifest.json'; then
             echo "::error::Bundle manifest sha256 values are stale. Run 'agc bundle pack' on each bundle and commit the updated manifests."
             exit 1
           fi
       - name: Offline smoke tests
         run: |
-          for dir in skills/ambient-scribe skills/prompt-injection-detector; do
+          for dir in examples/skills/ambient-scribe examples/skills/prompt-injection-detector; do
             ./target/debug/agc test "$dir" --filter-tags smoke --offline true | tee "test-results-${dir##*/}.json"
           done
-          ./target/debug/agc eval skills/parcel-review --runs 5 | tee test-results-parcel-review.json
+          ./target/debug/agc eval examples/skills/parcel-review --runs 5 | tee test-results-parcel-review.json
       - name: OSCAL Assessment Results conform to NIST schema
         env:
           OSCAL_AR_SCHEMA: https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-results_schema.json
@@ -168,7 +172,7 @@ jobs:
         # JSON Schema checks structure only. oscal-cli also enforces the OSCAL model's
         # constraints (allowed prop names, references, allowed values). oscal-cli 3.2.0
         # bundles the OSCAL 1.2.1 model; 1.2.2 and 1.2.3 change no Assessment Results
-        # constraints. See .github/oscal/README.md for the stub assessment plan.
+        # constraints against the stub assessment plan.
         run: |
           archive="$RUNNER_TEMP/oscal-cli.zip"
           if [[ ! -f "$archive" ]]; then

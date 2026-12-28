@@ -20,6 +20,7 @@ fn main() {
         return;
     }
     let tests: &[(&str, fn())] = &[
+        ("v1_stdio_project_exits", v1_stdio_project_exits),
         (
             "probe_ack_distinguishes_evidence",
             probe_ack_distinguishes_evidence,
@@ -1515,11 +1516,11 @@ fn probe_ack_distinguishes_evidence() {
 fn outcome_gate_tracks_scope_and_support() {
     let ws = Workspace::new();
     let fixture = "fixtures/adapter-demo/cases.yaml";
-    let cases = include_str!("../../../examples/outcomes/fixtures/library/cases.yaml");
+    let cases = include_str!("fixtures/outcomes/fixtures/library/cases.yaml");
     fs::write(ws.root().join(fixture), cases).unwrap();
     fs::write(
         ws.root().join("mocks/adapter-demo.json"),
-        include_str!("../../../examples/outcomes/mocks/library.json"),
+        include_str!("fixtures/outcomes/mocks/library.json"),
     )
     .unwrap();
     let gate = |id: &str, code: i32| {
@@ -1726,4 +1727,60 @@ fn outcome_gate_tracks_scope_and_support() {
         .args(["eval", fixture, "--execution-mode", "mock"])
         .assert()
         .failure();
+}
+
+fn v1_stdio_project_exits() {
+    let ws = Workspace::new();
+    let project = ws.root().join(".agc");
+    fs::create_dir(&project).unwrap();
+    let config = "version = 1\ntransport = \"stdio\"\n";
+    fs::write(project.join("project.toml"), config).unwrap();
+    for dir in ["fixtures", "mocks"] {
+        fs::rename(ws.root().join(dir), project.join(dir)).unwrap();
+    }
+    // A checked-in transport declaration cannot select a program to execute.
+    let missing = ws.agc().args(["eval", "--json"]).assert().code(4);
+    let error: Value = serde_json::from_slice(&missing.get_output().stdout).unwrap();
+    assert_eq!(error["code"], "project_error");
+    assert!(error["message"].as_str().unwrap().contains("--agent-cmd"));
+
+    let id = "adapter-demo/looks-up-patient";
+    for (scenario, exit, status) in [("lookup", 0, "passed"), ("noisy", 1, "error")] {
+        let output = ws
+            .agc()
+            .env("AGC_STUB_AGENT", scenario)
+            .args([
+                "eval",
+                "--json",
+                "--execution-mode",
+                "live",
+                "--agent-cmd",
+                &agent_cmd(),
+                "--filter",
+                id,
+            ])
+            .assert()
+            .code(exit);
+        let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        let run = &result["data"];
+        assert_eq!(run["subject"]["agent_adapter"]["protocol"], "agc-agent/1");
+        let hit = case(run, id);
+        assert_eq!(hit["status"], status);
+        let attempt = &hit["metrics"]["rotations_v1"]["attempts"][0];
+        assert_eq!(attempt["status"], status);
+        if scenario == "lookup" {
+            assert_eq!(attempt["observed_calls"], json!(["lookup_patient"]));
+            assert_eq!(attempt["simulated_results"], 1);
+            assert_eq!(attempt["diagnostics"]["required_tools_passed"], true);
+        } else {
+            assert!(hit["error"].as_str().unwrap().contains("non-JSON"));
+            assert_eq!(attempt["observed_calls"], json!([]));
+            assert_eq!(attempt["simulated_results"], 0);
+            assert!(hit["trace"]["final_output"].is_null());
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("project.toml")).unwrap(),
+        config
+    );
 }

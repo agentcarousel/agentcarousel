@@ -3,6 +3,9 @@
 # Used by .github/workflows/releasing.yml
 set -euo pipefail
 
+# Keep macOS extended attributes and AppleDouble files out of release archives.
+export COPYFILE_DISABLE=1
+
 usage() {
   echo "usage: $0 pack <release-tag> <rust-triple> <path-to-binary> <out-dir>" >&2
   echo "       $0 checksums <release-assets-dir>" >&2
@@ -28,16 +31,18 @@ cmd_pack() {
     exit 1
   fi
 
+  cp "$(dirname "$0")/../LICENSE" "${tmp}/LICENSE"
   if [[ "${bin_path}" == *.exe ]]; then
     cp "${bin_path}" "${tmp}/agc.exe"
-    (cd "${tmp}" && zip -q -X "${outdir_abs}/${asset_base}.zip" agc.exe)
+    (cd "${tmp}" && zip -q -X archive.zip agc.exe LICENSE)
+    mv "${tmp}/archive.zip" "${outdir_abs}/${asset_base}.zip"
     # 0.10.0 and earlier shipped Windows as .tar.gz. Keep that name (same binary) so
     # download links and scripts keep working. The -full aliases are gone as of 0.13.0.
-    (cd "${tmp}" && tar czf "${outdir_abs}/${asset_base}.tar.gz" agc.exe)
+    (cd "${tmp}" && tar czf "${outdir_abs}/${asset_base}.tar.gz" agc.exe LICENSE)
   else
     cp "${bin_path}" "${tmp}/agc"
     chmod +x "${tmp}/agc"
-    (cd "${tmp}" && tar czf "${outdir_abs}/${asset_base}.tar.gz" agc)
+    (cd "${tmp}" && tar czf "${outdir_abs}/${asset_base}.tar.gz" agc LICENSE)
   fi
   rm -rf "${tmp}"
 }

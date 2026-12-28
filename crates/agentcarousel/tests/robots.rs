@@ -37,9 +37,18 @@ fn ordinary_help_points_to_robots_without_listing_machine_flags() {
 fn robot_commands_skip_project_setup() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
-    for path in ["", "lookup", "map", "commands", "results", "probe-ack"] {
+    for path in [
+        "",
+        "lookup",
+        "map",
+        "commands",
+        "runtime",
+        "results",
+        "probe-ack",
+    ] {
         let mut cmd = Command::cargo_bin("agc").unwrap();
-        cmd.arg("robots")
+        cmd.current_dir(tmp.path())
+            .arg("robots")
             .args(path.split_whitespace())
             .args(["--help", "--no-color"])
             .assert()
@@ -48,8 +57,18 @@ fn robot_commands_skip_project_setup() {
     let commands = call(tmp.path(), &["commands", "robots"], true);
     assert_eq!(
         commands["commands"],
-        serde_json::json!(["lookup", "map", "commands", "results", "probe-ack"])
+        serde_json::json!([
+            "lookup",
+            "map",
+            "commands",
+            "runtime",
+            "results",
+            "probe-ack"
+        ])
     );
+    let record = call(tmp.path(), &["runtime", "missing.json"], false);
+    assert_eq!(record["valid"], false);
+    assert_eq!(record["exit"], 4);
     for (path, has_show) in [
         (vec!["commands", "robots", "lookup"], true),
         (vec!["commands", "review"], false),

@@ -1,13 +1,10 @@
 # cargo-deny policy. Run locally with: cargo deny --locked check
 # CI: .github/workflows/audit.yml (PRs and main pushes touching dependencies, plus daily).
 #
-# Every ignored advisory must say why it is safe to ship with, which issue
-# tracks the real fix, and when the ignore must be reviewed again. Remove the
-# entry as soon as the fix lands; an ignore that no longer matches anything is
-# reported as a warning.
+# Record the reason and review date for each exception. Remove it when fixed.
 
 [graph]
-# Check every feature the release binaries enable (dashboard).
+# Check optional features as well as the default release build.
 all-features = true
 
 [advisories]
@@ -15,8 +12,8 @@ yanked = "deny"
 unmaintained = "all"
 unsound = "all"
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no patched release). Used for timestamps only; no known vulnerability. Blocked on oscal dropping chrono; migration to jiff tracked in internal review. Review by 2027-02-01." },
-  { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml (via deprecated serde_yaml) is unmaintained; no known vulnerability. Parser replacement (serde_norway vs serde-saphyr) tracked in internal review. Review by 2027-02-01." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono supplies timestamps and is required by oscal. No patched release. Review by 2027-02-01." },
+  { id = "RUSTSEC-2024-0449", reason = "serde_yaml requires the unmaintained unsafe-libyaml parser. Review parser replacement by 2027-02-01." },
 ]
 
 [licenses]

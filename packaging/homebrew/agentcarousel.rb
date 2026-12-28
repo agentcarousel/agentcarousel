@@ -2,7 +2,7 @@
 # for each release; the upper-case placeholders are filled from the release's SHA256SUMS.
 # Prebuilt binaries only: no Rust toolchain is needed to install.
 class Agentcarousel < Formula
-  desc "Unit tests for AI agents: behavioral tests in CI, LLM-judge scoring, signed evidence"
+  desc "Test AI agents and skills, compare runs, and verify the results"
   homepage "https://github.com/agentcarousel/agentcarousel"
   version "@VERSION@"
   license "MIT"

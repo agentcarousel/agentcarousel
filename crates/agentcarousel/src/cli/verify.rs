@@ -29,9 +29,15 @@ const MANIFEST: &str = "MANIFEST.json";
 /// a violation reports `nonconformant`.
 #[derive(Debug, Parser)]
 pub struct VerifyArgs {
-    /// Evidence tarball (.tar.gz) or an extracted evidence directory.
+    /// Verify a directory workflow record offline and report its evaluation exit.
+    #[arg(long, conflicts_with_all = ["minisign_pubkey", "minisign_bin"])]
+    pub(super) runtime: bool,
+    /// Compare the runtime record with a separately stored digest.
+    #[arg(long, requires = "runtime")]
+    pub(super) sha256: Option<String>,
+    /// Evidence archive, extracted directory or runtime JSON file.
     #[arg(value_name = "EVIDENCE")]
-    evidence: PathBuf,
+    pub(super) evidence: PathBuf,
     /// minisign public key; when given, MANIFEST.json.minisig must match it. Ed25519 is
     /// integrity-only pending post-quantum signing, so the result stays integrity_only.
     #[arg(long = "minisign-pubkey", value_name = "PATH")]
@@ -172,6 +178,8 @@ pub(super) fn read_signed_source(
     let archive = tmp.path().join("source.tar.gz");
     fs::copy(evidence, &archive).map_err(|err| format!("{}: {err}", evidence.display()))?;
     let args = VerifyArgs {
+        runtime: false,
+        sha256: None,
         evidence: archive,
         minisign_pubkey: Some(pubkey.to_owned()),
         minisign_bin: minisign_bin.to_owned(),
@@ -591,6 +599,8 @@ fn check_unlisted_files(
 /// Check the original archive without applying the carousel publisher's key to its producer.
 pub(super) fn carousel_member(path: &Path) -> Result<(Value, Value), String> {
     let args = VerifyArgs {
+        runtime: false,
+        sha256: None,
         evidence: path.to_owned(),
         minisign_pubkey: None,
         minisign_bin: "minisign".into(),
@@ -608,6 +618,8 @@ pub(super) fn carousel_member(path: &Path) -> Result<(Value, Value), String> {
 
 pub(super) fn verified_run(path: &Path) -> Result<crate::core::Run, String> {
     let args = VerifyArgs {
+        runtime: false,
+        sha256: None,
         evidence: path.to_owned(),
         minisign_pubkey: None,
         minisign_bin: "minisign".into(),
@@ -626,6 +638,8 @@ pub(super) fn verified_run(path: &Path) -> Result<crate::core::Run, String> {
 
 pub(super) fn check_archive(path: &Path) -> Result<Value, String> {
     let args = VerifyArgs {
+        runtime: false,
+        sha256: None,
         evidence: path.to_owned(),
         minisign_pubkey: None,
         minisign_bin: "minisign".into(),

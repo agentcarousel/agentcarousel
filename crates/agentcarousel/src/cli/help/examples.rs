@@ -16,6 +16,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Return a rejection", "reject.json -- ./agent"),
             ("Withhold the reply", "missing.json -- python3 agent.py"),
         ],
+        "agc robots runtime" => [
+            ("Read a portable record", "run.json"),
+            ("Check a separate digest", "run.json --sha256 DIGEST"),
+            ("Inspect a failed evaluation", "failed.json"),
+        ],
         "agc robots results" => [
             ("Summarize a run", "RUN_ID"),
             ("Find cases to review", "RUN_ID --review"),
@@ -46,7 +51,7 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc scan" => [
             ("Current directory", "."),
-            ("Another directory", "skills"),
+            ("Another directory", "examples/skills"),
             ("Machine readable", "--json"),
         ],
         "agc carousel" => [
@@ -82,17 +87,17 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc validate" => [
             ("Check one file", "fixtures/customer-support/cases.yaml"),
-            ("Check a project", "agents/parcel-desk"),
+            ("Check a project", "examples/agents/parcel-desk"),
             ("Fail on warnings in CI", "fixtures/ --strict"),
         ],
         "agc test" => [
-            ("Run a skill project", "skills/parcel-review"),
+            ("Run a skill project", "examples/skills/parcel-review"),
             ("Select smoke tests", "fixtures/ --filter-tags smoke"),
             ("Run four cases at a time", "fixtures/ --concurrency 4"),
         ],
         "agc eval" => [
             ("Test an approved local agent", "--target local --runs 5"),
-            ("Replay a skill project", "skills/parcel-review"),
+            ("Replay a skill project", "examples/skills/parcel-review"),
             (
                 "Test a hosted model (billable)",
                 "fixtures/ -x live --model gpt-4o-mini",
@@ -179,7 +184,10 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
                 "Check the signature with a public key",
                 "evidence.tar.gz --minisign-pubkey agc.pub",
             ),
-            ("Check extracted files", "./evidence/"),
+            (
+                "Check a runtime record",
+                "--runtime run.json --sha256 DIGEST",
+            ),
         ],
         "agc completions" => [
             ("Print Bash completions", "bash"),

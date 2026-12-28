@@ -1,4 +1,3 @@
-/target/
 **/target/
 .dist/
 dist/
@@ -11,10 +10,31 @@ __pycache__/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Local AgentCarousel settings and exported bundles
 agentcarousel.local.toml
 bundle_packs/
 
-# Local carousel evidence
+# Generated run data. Keep project definitions, mocks and public fixtures tracked.
+**/.agc/drafts/
 **/.agc/evidence/
+**/.agc/runs/
+**/.agc/reports/
+**/.agc/cache/
+**/.agc/trust/
+**/.agc/runtime/
+**/.agc/batch_state/
+
+# Independent evaluation data belongs outside the checkout.
+.holdout/
+holdout/
+holdouts/
+heldout/
+held-out/
+held_out/
+private-benchmarks/
+private_benchmarks/

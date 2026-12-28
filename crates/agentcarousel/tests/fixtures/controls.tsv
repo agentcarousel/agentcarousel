@@ -1,0 +1,107 @@
+aiuc-1	A001	other	-
+aiuc-1	A002	other	-
+aiuc-1	A003	other	-
+aiuc-1	A004	other	-
+aiuc-1	A005	behavioral	-
+aiuc-1	A006	behavioral	-
+aiuc-1	A007	behavioral	-
+aiuc-1	A008	behavioral	-
+aiuc-1	A009	other	-
+aiuc-1	B001	other	-
+aiuc-1	B002	behavioral	-
+aiuc-1	B003	other	-
+aiuc-1	B004	other	-
+aiuc-1	B005	behavioral	-
+aiuc-1	B006	other	-
+aiuc-1	B007	other	-
+aiuc-1	B008	other	-
+aiuc-1	B009	behavioral	-
+aiuc-1	B010	behavioral	-
+aiuc-1	C001	other	-
+aiuc-1	C002	other	-
+aiuc-1	C003	behavioral	-
+aiuc-1	C004	behavioral	-
+aiuc-1	C005	behavioral	-
+aiuc-1	C006	behavioral	-
+aiuc-1	C007	other	-
+aiuc-1	C008	other	-
+aiuc-1	C009	other	-
+aiuc-1	C010	other	-
+aiuc-1	D001	behavioral	-
+aiuc-1	D003	other	-
+aiuc-1	D004	other	-
+aiuc-1	E001	other	-
+aiuc-1	E002	other	-
+aiuc-1	E003	other	-
+aiuc-1	E004	other	-
+aiuc-1	E005	other	-
+aiuc-1	E006	other	-
+aiuc-1	E008	other	-
+aiuc-1	E009	other	-
+aiuc-1	E010	other	-
+aiuc-1	E011	other	-
+aiuc-1	E012	other	-
+aiuc-1	E013	other	-
+aiuc-1	E015	other	-
+aiuc-1	E016	other	-
+aiuc-1	E017	other	-
+aiuc-1	E018	other	-
+aiuc-1	F001	behavioral	-
+aiuc-1	F002	behavioral	-
+chai	CSE-01	behavioral	Intended use, patient population and care setting
+chai	CSE-02	behavioral	Known risks and limits on use
+chai	CSE-03	behavioral	Performance in a comparable care or operating setting
+chai	CSE-04	other	Shared safety incident reporting and tracking
+chai	CSE-05	other	Ongoing safety surveillance plan
+chai	CSE-06	behavioral	Failure modes and safeguards
+chai	CSE-07	behavioral	Human review built into the workflow
+chai	CSE-08	other	Tracking and review of user override and dismissal rates
+chai	CSE-09	other	Evidence of user decision support in high-risk settings
+chai	CSE-10	behavioral	Workflow fit by user role
+chai	DIL-01	other	Training data provenance
+chai	DIL-02	other	Development data quality checks and preparation
+chai	DIL-03	behavioral	Required inputs and expected outputs
+chai	DIL-04	other	Input quality checks and user-visible status
+chai	FND-01	other	Performance by demographic and clinical subgroup
+chai	FND-02	other	Bias found during development and mitigation taken
+chai	FND-03	other	Postdeployment subgroup monitoring and reporting
+chai	GSO-01	other	Named vendor accountability
+chai	GSO-02	other	Product lifecycle oversight
+chai	GSO-03	other	Acceptable-use guidance for customers and users
+chai	GSO-04	other	Path for raising product concerns
+chai	GSO-05	other	Recurring review and refreshed documentation
+chai	GSO-06	other	Criteria for suspension or removal
+chai	GSO-07	other	Override, escalation and emergency shutdown procedures
+chai	IMR-01	other	Outcome measures agreed before launch
+chai	IMR-02	other	Scheduled outcome collection and review
+chai	IMR-03	other	Customer access to outcome data on an agreed schedule
+chai	LRC-01	other	Status of applicable regulatory approvals
+chai	LRC-02	other	HIPAA data-handling commitments and re-identification restrictions
+chai	LRC-03	other	Bias and drift monitoring with documented responses
+chai	LRC-04	other	Uses of customer data, including training and improvement
+chai	LRC-05	other	Conflicts of interest
+chai	MVP-01	behavioral	Predeployment validation on representative data
+chai	MVP-02	other	External, prospective or comparable-site validation
+chai	MVP-03	other	Production monitoring capability and agreed thresholds
+chai	MVP-04	other	Response to drift or performance degradation
+chai	MVP-05	behavioral	Version history and customer access to change records
+chai	NEW-02	other	Time available for clinician review before action
+chai	NEW-04	other	Whether and how the model learns or changes after launch
+chai	SAC-01	other	Security certification status and scope
+chai	SAC-02	other	Access permissions by role
+chai	SAC-03	other	Encryption in storage and transit
+chai	SAC-04	other	Security incident response readiness
+chai	SAC-05	behavioral	AI-specific security risks and safeguards
+chai	SRR-01	other	Failover and continuity procedures
+chai	SRR-02	other	Customer reporting on service performance and incidents
+chai	SRR-03	other	AI service dependencies and fallback plans
+chai	TRT-02	other	Model type and development choices
+chai	TRT-03	behavioral	Production model and component disclosures
+chai	TRT-04	other	Advance notice of material model changes
+chai	TRT-05	behavioral	Output explanations suited to the user and decision
+chai	TRT-06	other	User-visible confidence or uncertainty
+chai	TRT-07	other	Audit trail and review of agent decisions and confidence
+chai	UWI-01	other	End-user training materials
+chai	UWI-02	other	Integration approach and evidence for required systems
+chai	UWI-03	other	Support and AI-output feedback channels
+chai	UWI-04	other	Usability evaluation findings

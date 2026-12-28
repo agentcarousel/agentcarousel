@@ -17,7 +17,7 @@ fn validate_examples() {
         .current_dir(&root)
         .args([
             "validate",
-            "skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
+            "examples/skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
         ])
         .assert()
         .success();
@@ -50,7 +50,7 @@ fn validate_json_includes_atf_summary() {
         .args([
             "validate",
             "--json",
-            "skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
+            "examples/skills/prompt-injection-detector/.agc/fixtures/cases.yaml",
         ])
         .output()
         .expect("run validate");

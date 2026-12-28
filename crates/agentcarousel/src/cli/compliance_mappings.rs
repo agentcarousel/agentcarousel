@@ -37,7 +37,7 @@ pub struct FrameworkControl {
 ///
 /// These are frameworks whose control text is not redistributable, so the
 /// bundle carries only control IDs, AgentCarousel's own short labels, and
-/// links to the publisher. See `docs/frameworks/`.
+/// links to the publisher.
 const BUNDLED_FRAMEWORKS: &[(&str, &str)] = &[
     (
         "aiuc-1",
@@ -775,54 +775,31 @@ mod tests {
     }
 
     #[test]
-    fn aiuc1_docs_table_matches_the_bundled_crosswalk() {
-        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/frameworks/aiuc-1.md");
-        let docs = std::fs::read_to_string(docs).expect("read docs/frameworks/aiuc-1.md");
-        // Rows look like: | [A001](url) | label | behavioral | notes |
-        let documented: std::collections::BTreeMap<String, bool> = docs
-            .lines()
-            .filter_map(|line| line.strip_prefix("| ["))
-            .map(|row| {
-                let id = row.split(']').next().unwrap().to_string();
-                let evidence = row.split('|').nth(2).unwrap().trim();
-                (id, evidence == "behavioral")
-            })
-            .collect();
+    fn bundled_controls_match_reviewed_ids_labels_and_evidence_types() {
         let mut reg = FrameworkRegistry::new();
         load_bundled_frameworks(&mut reg);
-        let bundled: std::collections::BTreeMap<String, bool> =
-            controls_for_framework(&reg, "aiuc-1")
-                .iter()
-                .map(|c| (c.control_id.clone(), c.behavioral))
-                .collect();
-        assert_eq!(documented, bundled, "docs table and aiuc-1.json disagree");
-    }
-
-    #[test]
-    fn chai_docs_table_matches_the_bundled_crosswalk() {
-        let docs =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/frameworks/chai.md");
-        let docs = std::fs::read_to_string(docs).expect("read docs/frameworks/chai.md");
-        // Rows look like: | [CSE-01](url) | label | behavioral |
-        let documented: std::collections::BTreeMap<String, (String, bool)> = docs
-            .lines()
-            .filter_map(|line| line.strip_prefix("| ["))
-            .map(|row| {
-                let id = row.split(']').next().unwrap().to_string();
-                let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-                (id, (cells[1].to_string(), cells[2] == "behavioral"))
-            })
-            .collect();
-        let mut reg = FrameworkRegistry::new();
-        load_bundled_frameworks(&mut reg);
-        let bundled: std::collections::BTreeMap<String, (String, bool)> =
-            controls_for_framework(&reg, "chai")
-                .iter()
-                .map(|c| (c.control_id.clone(), (c.requirement.clone(), c.behavioral)))
-                .collect();
-        assert_eq!(bundled.len(), 57);
-        assert_eq!(documented, bundled, "docs table and chai.json disagree");
+        let mut actual = Vec::new();
+        for framework in ["aiuc-1", "chai"] {
+            for control in controls_for_framework(&reg, framework) {
+                let kind = if control.behavioral {
+                    "behavioral"
+                } else {
+                    "other"
+                };
+                let label = if framework == "chai" {
+                    control.requirement.as_str()
+                } else {
+                    "-"
+                };
+                actual.push(format!(
+                    "{framework}\t{}\t{kind}\t{label}",
+                    control.control_id
+                ));
+            }
+        }
+        actual.sort();
+        let expected = include_str!("../../tests/fixtures/controls.tsv");
+        assert_eq!(actual.join("\n"), expected.trim_end());
         assert!(framework_attribution("chai")
             .unwrap()
             .contains("no control statements are reproduced"));
