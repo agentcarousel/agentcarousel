@@ -1,20 +1,24 @@
 # AgentCarousel
 
-AgentCarousel (`agc`) is a CLI for testing AI agents and skills. It repeats tasks to catch skipped tool calls and inconsistent answers that a single run can miss.
+**Can I trust my AI agent to do what it's supposed to do, every time?**
+
+AgentCarousel (`agc`) is a CLI for testing AI agents and skills.
 
 ![Hello World in AgentCarousel 0.19.0](docs/hello-world.gif)
 
 ## Installation
 
-- **Script** `curl -fsSL https://install.agentcarousel.com | sh`
-- **Cargo** `cargo install agentcarousel`
-- **Homebrew** `brew install agentcarousel/agentcarousel/agentcarousel`
+```sh
+curl -fsSL https://install.agentcarousel.com | sh                   # Installer Script
 
-The quick start requires 0.19.0. Until it ships, run `cargo install --locked --path crates/agentcarousel` from this checkout.
+cargo install agentcarousel                   # Cargo
 
-## Quick start — Hello World
+`brew install agentcarousel/agentcarousel/agentcarousel                   # Homebrew
+```
 
-Set `MODEL_ENDPOINT` to your local model endpoint. Choose a model during `agc init` or pass `--model "$MODEL"`. Select **instructions** mode.
+## Quick start
+
+Set `MODEL_ENDPOINT` to your model API endpoint. Choose a model during `agc init` or pass `--model "$MODEL"`. Select **instructions** mode.
 
 ```sh
 mkdir hello-world && cd hello-world
@@ -26,16 +30,13 @@ description: Respond to requests to run Hello World.
 When asked to run Hello World, reply with exactly "Hello, world!".
 Do not call any tools.
 SKILL
-
-agc init --endpoint "$MODEL_ENDPOINT"
-agc discover --endpoint "$MODEL_ENDPOINT"
 ```
 
-Keep the **explicit** Hello World test by number. Exit 6 means it’s ready for review.
-
 ```sh
-agc review --endpoint "$MODEL_ENDPOINT"
-agc carousel --endpoint "$MODEL_ENDPOINT" --runs 3
+agc init --endpoint "$MODEL_ENDPOINT"                   # Project setup
+agc discover --endpoint "$MODEL_ENDPOINT"                   # Turn prompts into tests
+agc review --endpoint "$MODEL_ENDPOINT"                   # Check and approve tests
+agc carousel --endpoint "$MODEL_ENDPOINT" --runs 3                   # Run and repeat tests, measure consistency
 ```
 
 Each attempt should reply `Hello, world!`.
