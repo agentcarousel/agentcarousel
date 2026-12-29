@@ -207,3 +207,56 @@ fn compare_never_follows_a_deleted_tag_target_as_a_prefix() {
         .unwrap();
     compare(dir, &["--latest", "--baseline", "prod"], 5);
 }
+
+#[test]
+fn compare_validates_limits_before_looking_up_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for number in ["nan", "inf", "-inf", "-0.01", "1.1", "1.00000001"] {
+        for arg in ["threshold", "significance"] {
+            let body = compare(dir, &["--latest", &format!("--{arg}={number}")], 2);
+            assert_eq!(body["error"]["code"], "invalid_args");
+        }
+    }
+    assert!(!dir.join("history.db").exists());
+    std::fs::create_dir(dir.join(".agc")).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "Test project").unwrap();
+    std::fs::write(
+        dir.join(".agc/project.toml"),
+        "version = 1\ninstructions = 'SKILL.md'\n",
+    )
+    .unwrap();
+    let config = dir.join("agentcarousel.toml");
+    for number in ["nan", "inf", "-0.01", "1.1", "1.00000001"] {
+        std::fs::write(
+            &config,
+            format!("[report]\nregression_threshold = {number}\n"),
+        )
+        .unwrap();
+        let body = compare(dir, &["--latest"], 3);
+        assert_eq!(body["error"]["code"], "config_error");
+        Command::cargo_bin("agc")
+            .unwrap()
+            .current_dir(dir)
+            .env("HOME", dir)
+            .env("XDG_CONFIG_HOME", dir)
+            .args(["carousel", "--replay", "--json"])
+            .assert()
+            .code(3);
+    }
+    save(dir, "before", &[case("a", "passed")]);
+    save(dir, "after", &[case("a", "failed")]);
+    for (number, code) in [("0.0", 1), ("1.0", 0)] {
+        std::fs::write(
+            &config,
+            format!("[report]\nregression_threshold = {number}\n"),
+        )
+        .unwrap();
+        compare(dir, &["after", "--baseline", "before"], code);
+        compare(
+            dir,
+            &["after", "--baseline", "before", "--threshold", number],
+            code,
+        );
+    }
+}

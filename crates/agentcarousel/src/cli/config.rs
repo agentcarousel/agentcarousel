@@ -28,6 +28,8 @@ pub enum ConfigError {
     },
     #[error("HOME environment variable is not set")]
     MissingHome,
+    #[error("report.regression_threshold must be a finite number from 0 to 1")]
+    InvalidRegressionThreshold,
     #[error("configuration file not found")]
     NotFound { path: PathBuf },
 }
@@ -189,7 +191,7 @@ struct FileJudgeSettings {
 #[derive(Debug, Deserialize)]
 struct FileReportSettings {
     history_db: Option<PathBuf>,
-    regression_threshold: Option<f32>,
+    regression_threshold: Option<f64>,
     max_history_runs: Option<u32>,
 }
 
@@ -212,6 +214,14 @@ pub fn load_config(path_override: Option<&Path>) -> Result<ResolvedConfig, Confi
                 path: path.clone(),
                 source,
             })?;
+        if file
+            .report
+            .as_ref()
+            .and_then(|r| r.regression_threshold)
+            .is_some_and(|value| !(0.0..=1.0).contains(&value))
+        {
+            return Err(ConfigError::InvalidRegressionThreshold);
+        }
         apply_file_config(&mut resolved, file);
     }
     Ok(resolved)
@@ -328,7 +338,7 @@ fn apply_file_config(resolved: &mut ResolvedConfig, file: FileConfig) {
             resolved.report.history_db = Some(history_db);
         }
         if let Some(threshold) = report.regression_threshold {
-            resolved.report.regression_threshold = threshold;
+            resolved.report.regression_threshold = threshold as f32;
         }
         if let Some(max_runs) = report.max_history_runs {
             resolved.report.max_history_runs = Some(max_runs);

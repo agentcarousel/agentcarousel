@@ -17,7 +17,7 @@ use super::GlobalOptions;
 /// Use `agc compare tag` to save a run as a named baseline, then compare future runs against it.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  2  invalid comparison\n  4  runtime error (disk, database)\n  5  run not found in history"
+    after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  2  invalid comparison\n  3  invalid configuration\n  4  runtime error (disk, database)\n  5  run not found in history"
 )]
 pub struct CompareArgs {
     #[command(subcommand)]
@@ -39,14 +39,23 @@ pub struct CompareArgs {
     /// Maximum allowed drop in pass rate or effectiveness, overall or for
     /// a matched case. A value of 0.05 allows five percentage points.
     /// Defaults to report.regression_threshold in the project, or 0.05.
-    #[arg(long)]
+    #[arg(long, value_parser = probability)]
     threshold: Option<f32>,
 
     /// With at least five matched scores, the overall effectiveness drop
     /// also requires a Mann-Whitney U p-value below this level.
     /// Pass rates and individual cases are checked independently.
-    #[arg(long, default_value_t = 0.05_f32)]
+    #[arg(long, default_value_t = 0.05_f32, value_parser = probability)]
     significance: f32,
+}
+
+fn probability(input: &str) -> Result<f32, &'static str> {
+    input
+        .parse::<f64>()
+        .ok()
+        .filter(|value| (0.0..=1.0).contains(value))
+        .map(|value| value as f32)
+        .ok_or("expected a finite number from 0 to 1")
 }
 
 #[derive(Debug, Subcommand)]
