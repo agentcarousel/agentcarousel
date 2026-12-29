@@ -76,7 +76,11 @@ pub struct CompareResult {
     pub current_run_id: String,
     pub skill_or_agent: Option<String>,
     pub regression: bool,
+    /// Mean change across the same scored pairs used by the significance test.
     pub overall_effectiveness_delta: Option<f32>,
+    /// Whole-run values are context only, since the scored cases can differ.
+    pub baseline_mean_effectiveness: Option<f32>,
+    pub current_mean_effectiveness: Option<f32>,
     pub pass_rate_delta: f32,
     pub threshold: f32,
     pub significance: f32,
@@ -250,6 +254,13 @@ fn resolve_baseline(
     }
 }
 
+fn effectiveness(case: &CaseResult) -> Option<f32> {
+    case.eval_scores
+        .as_ref()
+        .filter(|_| case.status != CaseStatus::Skipped)
+        .map(|s| s.effectiveness_score)
+}
+
 pub(super) fn build_compare_result(
     baseline: &crate::core::Run,
     current: &crate::core::Run,
@@ -288,10 +299,8 @@ pub(super) fn build_compare_result(
     for case in &current.cases {
         let before = baseline_cases.get(case.case_id.0.as_str()).copied();
         same_coverage &= before.is_some_and(|b| contributes(b) == contributes(case));
-        let baseline_eff = before
-            .and_then(|b| b.eval_scores.as_ref())
-            .map(|s| s.effectiveness_score);
-        let current_eff = case.eval_scores.as_ref().map(|s| s.effectiveness_score);
+        let baseline_eff = before.and_then(effectiveness);
+        let current_eff = effectiveness(case);
         let delta = match (baseline_eff, current_eff) {
             (Some(b), Some(c)) => Some(c - b),
             _ => None,
@@ -318,12 +327,15 @@ pub(super) fn build_compare_result(
 
     let pass_rate_delta = current.summary.pass_rate - baseline.summary.pass_rate;
 
-    let baseline_eff = baseline.summary.mean_effectiveness_score;
-    let current_eff = current.summary.mean_effectiveness_score;
-    let overall_effectiveness_delta = match (baseline_eff, current_eff) {
-        (Some(b), Some(c)) => Some(c - b),
-        _ => None,
-    };
+    let matched = samples_baseline.len();
+    let overall_effectiveness_delta = (matched > 0).then(|| {
+        let change: f64 = samples_current
+            .iter()
+            .zip(&samples_baseline)
+            .map(|(c, b)| c - b)
+            .sum();
+        (change / matched as f64) as f32
+    });
 
     let p_value = stats::mann_whitney_u_pvalue(&samples_baseline, &samples_current);
     let significant = p_value.map(|p| p < significance as f64);
@@ -333,6 +345,13 @@ pub(super) fn build_compare_result(
     // Filtering a passing case out of a run can lower the summary pass rate
     // without any observed change in the cases that actually ran.
     let mut comparability_warnings = comparability(baseline, current);
+    if matched == 0
+        && (baseline.summary.mean_effectiveness_score.is_some()
+            || current.summary.mean_effectiveness_score.is_some())
+    {
+        comparability_warnings
+            .push("No cases have scores in both runs. Effectiveness was not compared.".into());
+    }
     if !same_coverage {
         comparability_warnings
             .push("Different cases contribute to the overall pass rates. These rates are for reference only.".into());
@@ -348,6 +367,8 @@ pub(super) fn build_compare_result(
         skill_or_agent: current.skill_or_agent.clone(),
         regression,
         overall_effectiveness_delta,
+        baseline_mean_effectiveness: baseline.summary.mean_effectiveness_score,
+        current_mean_effectiveness: current.summary.mean_effectiveness_score,
         pass_rate_delta,
         threshold,
         significance,
@@ -462,6 +483,12 @@ fn print_compare_terminal(result: &CompareResult) {
             println!("  {} · {change}", case.case_id);
         }
     }
+    if let (Some(before), Some(after)) = (
+        result.baseline_mean_effectiveness,
+        result.current_mean_effectiveness,
+    ) {
+        println!("  Whole-run scores        {before:.2} → {after:.2} (for reference)");
+    }
     if let Some(delta) = result.overall_effectiveness_delta {
         let arrow = if delta < 0.0 { "▼" } else { "▲" };
         let sig_note = match result.p_value {
@@ -471,7 +498,7 @@ fn print_compare_terminal(result: &CompareResult) {
             Some(p) => format!("  p={p:.3} (not significant)"),
             None => "  (N<5, no significance test)".to_string(),
         };
-        println!("  Overall effectiveness   {delta:+.2}   {arrow}{sig_note}");
+        println!("  Matched effectiveness   {delta:+.2}   {arrow}{sig_note}");
     }
 
     let arrow = if result.pass_rate_delta < 0.0 {

@@ -1964,7 +1964,9 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
     let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     let data = &result["data"];
     assert_eq!(data["pass_rate_delta"], 0.0);
-    assert_eq!(data["overall_effectiveness_delta"], 0.0);
+    // Each run scores only the case that passed, and these are different cases.
+    assert!(data["overall_effectiveness_delta"].is_null());
+    assert_eq!(data["samples_baseline"], json!([]));
     assert_eq!(data["regression"], true);
     for case in data["cases"].as_array().unwrap() {
         let regressed = case["case_id"] == "demo/check";

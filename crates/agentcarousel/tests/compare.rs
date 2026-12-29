@@ -29,11 +29,16 @@ fn save(dir: &Path, id: &str, cases: &[Value]) {
     let passed = cases.iter().filter(|c| c["status"] == "passed").count();
     let failed = cases.iter().filter(|c| c["status"] == "failed").count();
     let rate = passed as f64 / (passed + failed).max(1) as f64;
+    let scores: Vec<_> = cases
+        .iter()
+        .filter_map(|c| c["eval_scores"]["effectiveness_score"].as_f64())
+        .collect();
+    let mean = (!scores.is_empty()).then(|| scores.iter().sum::<f64>() / scores.len() as f64);
     let run = json!({
         "id":id, "schema_version":1, "started_at":time, "command":"eval",
         "agentcarousel_version":"0.19.0", "config_hash":"test", "skill_or_agent":"demo",
         "cases":cases, "summary":{"total":cases.len(),"passed":passed,"failed":failed,
-            "pass_rate":rate,"mean_latency_ms":0,"overall_status":"pass"}
+            "pass_rate":rate,"mean_effectiveness_score":mean,"mean_latency_ms":0,"overall_status":"pass"}
     });
     db.execute(
         "INSERT INTO runs VALUES (?1,?2,?3)",
@@ -259,4 +264,38 @@ fn compare_validates_limits_before_looking_up_runs() {
             code,
         );
     }
+}
+
+fn scored(id: &str, score: f64) -> Value {
+    let passed = score >= 0.8;
+    let mut result = case(id, if passed { "passed" } else { "failed" });
+    result["eval_scores"] = json!({
+        "effectiveness_score":score, "rubric_scores":[], "evaluator":"rules", "passed":passed
+    });
+    result
+}
+
+#[test]
+fn compare_uses_only_matched_scores_for_effectiveness() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "all", &[scored("a", 0.5), scored("b", 1.0)]);
+    for (id, value, code) in [("same", 0.5, 0), ("worse", 0.25, 1)] {
+        save(dir, id, &[scored("a", value), case("b", "skipped")]);
+        let result = compare(dir, &[id, "--baseline", "all"], code);
+        let data = &result["data"];
+        assert_eq!(data["samples_baseline"], json!([0.5]));
+        assert_eq!(data["samples_current"], json!([value]));
+        assert_eq!(data["overall_effectiveness_delta"], value - 0.5);
+        assert_eq!(data["baseline_mean_effectiveness"], 0.75);
+        assert_eq!(data["current_mean_effectiveness"], value);
+    }
+    save(dir, "other", &[scored("c", 0.0)]);
+    let result = compare(dir, &["other", "--baseline", "all"], 0);
+    let data = &result["data"];
+    assert!(data["overall_effectiveness_delta"].is_null());
+    assert!(data["p_value"].is_null());
+    assert!(data["comparability_warnings"]
+        .to_string()
+        .contains("No cases have scores"));
 }
