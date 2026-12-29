@@ -320,13 +320,14 @@ pub(super) fn build_compare_result(
     let mut cases = Vec::new();
     let mut samples_baseline: Vec<f64> = Vec::new();
     let mut samples_current: Vec<f64> = Vec::new();
+    // The runner omits flaky and skipped cases from both summary denominators.
+    let contributes =
+        |case: &CaseResult| !matches!(case.status, CaseStatus::Skipped | CaseStatus::Flaky);
     let mut same_coverage = baseline.cases.len() == current.cases.len();
 
     for case in &current.cases {
         let before = baseline_cases.get(case.case_id.0.as_str()).copied();
-        same_coverage &= before.is_some_and(|b| {
-            (b.status == CaseStatus::Skipped) == (case.status == CaseStatus::Skipped)
-        });
+        same_coverage &= before.is_some_and(|b| contributes(b) == contributes(case));
         let baseline_eff = before
             .and_then(|b| b.eval_scores.as_ref())
             .map(|s| s.effectiveness_score);
@@ -374,7 +375,7 @@ pub(super) fn build_compare_result(
     let mut comparability_warnings = comparability(baseline, current);
     if !same_coverage {
         comparability_warnings
-            .push("Different cases ran. The overall pass rate is for reference only.".into());
+            .push("Different cases contribute to the overall pass rates. These rates are for reference only.".into());
     }
     let regression = effectiveness_regression
         || (same_coverage && pass_rate_delta < -threshold)

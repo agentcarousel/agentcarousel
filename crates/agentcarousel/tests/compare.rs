@@ -93,3 +93,23 @@ fn compare_preserves_each_runs_attempts() {
         assert!(result["data"]["cases"][0]["pass_rate_delta"].is_null());
     }
 }
+
+#[test]
+fn compare_checks_rates_over_the_same_cases() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "mixed", &[case("b", "passed"), counted(0, 3)]);
+    save(dir, "failed", &[case("b", "passed"), case("a", "failed")]);
+    let diff = compare(dir, &["failed", "--baseline", "mixed"], 0);
+    assert_eq!(diff["data"]["pass_rate_delta"], -0.5);
+    assert!(diff["data"]["comparability_warnings"]
+        .to_string()
+        .contains("reference only"));
+
+    save(dir, "perfect", &[case("a", "passed")]);
+    for (id, passes, code) in [("within", 19, 0), ("outside", 18, 1)] {
+        save(dir, id, &[counted(passes, 20)]);
+        let diff = compare(dir, &[id, "--baseline", "perfect"], code);
+        assert_eq!(diff["data"]["cases"][0]["regression"], code == 1);
+    }
+}
