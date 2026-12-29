@@ -247,7 +247,7 @@ fn recorded_pass(case: &CaseResult) -> bool {
     // Strict passes have the same exact call sequence on every attempt.
     if case.case_id.0.trim().is_empty()
         || m.runs_attempted as usize != rows.attempts.len()
-        || m.runs_succeeded != m.runs_attempted
+        || m.runs_succeeded != Some(m.runs_attempted)
         || m.tool_calls as usize != rows.required.len()
         || !scores.passed
         || crate::evaluators::failed_rules(scores).is_some()

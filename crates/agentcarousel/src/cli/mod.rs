@@ -314,7 +314,9 @@ pub fn run() -> i32 {
         Command::Metrics(args) => metrics::run_metrics(args, &globals),
         Command::Compliance(args) => compliance::run_compliance(args, &globals, &config),
         Command::Scope(args) => scope::run_scope(args, &globals),
-        Command::Compare(args) => compare::run_compare(args, &globals),
+        Command::Compare(args) => {
+            compare::run_compare(args, &globals, config.report.regression_threshold)
+        }
     })
 }
 

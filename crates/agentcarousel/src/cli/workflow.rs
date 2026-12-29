@@ -59,12 +59,14 @@ struct Record {
     archive: String,
     cases: BTreeMap<String, String>,
 }
-fn directory(id: &str) -> Result<PathBuf, String> {
-    if id.is_empty()
-        || !id
+fn valid_carousel_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+}
+fn directory(id: &str) -> Result<PathBuf, String> {
+    if !valid_carousel_id(id) {
         return Err("Invalid carousel ID".into());
     }
     let dir = Path::new(ROOT).join(id);
@@ -83,21 +85,75 @@ fn load_record(id: &str) -> Result<Record, String> {
     }
     Ok(rec)
 }
+fn has_archive(id: &str) -> Result<bool, String> {
+    if !valid_carousel_id(id) {
+        return Ok(false);
+    }
+    let index = directory(id)?.join("index.json");
+    checked(&index)?;
+    index.try_exists().map_err(io)
+}
+
+fn read_archive(previous: &Record) -> Result<(Run, PathBuf), String> {
+    let archive = directory(&previous.id)?.join("run.tar.gz");
+    checked(&archive)?;
+    if digest(fs::read(&archive).map_err(io)?) != previous.archive {
+        return Err("Baseline archive changed".into());
+    }
+    let before = verify::verified_run(&archive)?;
+    if before.id.0 != previous.id
+        || before.cases.len() != previous.cases.len()
+        || before
+            .cases
+            .iter()
+            .any(|c| !previous.cases.contains_key(&c.case_id.0))
+    {
+        return Err("Baseline archive does not match its index".into());
+    }
+    Ok((before, archive))
+}
+
+pub(super) fn restored_run(id: &str) -> Result<Option<Run>, String> {
+    if !has_archive(id)? {
+        return Ok(None);
+    }
+    Ok(Some(read_archive(&load_record(id)?)?.0))
+}
+
+const MODES: [&str; 3] = ["live", "agent", "replay"];
+
+fn check_stable(mode: &str) -> Result<(), String> {
+    let pending = Path::new(ROOT).join(format!("{mode}-stable.pending"));
+    checked(&pending)?;
+    if pending.try_exists().map_err(io)? {
+        return Err(format!(
+            "Unfinished stable tag update. Verify the ID in {} and repeat 'agc compare tag ID --name stable'.",
+            pending.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_stable_tag() -> Result<(), String> {
+    MODES.into_iter().try_for_each(check_stable)
+}
+
 // Keep stable selections independent when several projects share SQLite history.
-pub(super) fn pin_stable(id: &str) -> Result<(), String> {
-    if !directory(id)?.join("index.json").exists() {
-        return Ok(());
+pub(super) fn pin_stable(id: &str) -> Result<Option<PathBuf>, String> {
+    if !has_archive(id)? {
+        return Ok(None);
     }
     let rec = load_record(id)?;
-    if !matches!(rec.mode.as_str(), "live" | "agent" | "replay") {
+    if !MODES.contains(&rec.mode.as_str()) {
         return Err("Unknown execution mode".into());
     }
     let path = Path::new(ROOT).join(format!("{}-stable", rec.mode));
     checked(&path)?;
-    let file = tempfile::NamedTempFile::new_in(ROOT).map_err(io)?;
-    fs::write(file.path(), id).map_err(io)?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    checked(&path.with_extension("pending"))?;
+    if path.try_exists().map_err(io)? && !path.is_file() {
+        return Err("Expected a regular stable marker file".into());
+    }
+    Ok(Some(path))
 }
 
 // Recorded replies are the behavior being scored. Keep routing, simulated
@@ -328,7 +384,7 @@ fn counts(run: &Run) -> Value {
     }
     result
 }
-fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Value, String> {
+fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Value, String> {
     let agent = match project::load()? {
         project::Project::Skill(_) => false,
         project::Project::Framework => true,
@@ -385,19 +441,24 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     let stable = Path::new(ROOT).join(format!("{mode}-stable"));
     checked(&stable)?;
     let explicit = a.baseline.is_some();
-    let selected = if stable.exists() && a.baseline.as_deref().is_none_or(|n| n == "stable") {
+    let use_stable = a.baseline.as_deref().is_none_or(|n| n == "stable");
+    let selected = if use_stable && stable.try_exists().map_err(io)? {
         Some(fs::read_to_string(&stable).map_err(io)?)
     } else if let Some(name) = a.baseline {
-        Some(
-            reporters::find_tagged_run(&name)
-                .map_err(|e| e.to_string())?
-                .unwrap_or(name),
-        )
+        // Exact project IDs work even when only the archive was restored.
+        if has_archive(&name)? {
+            Some(name)
+        } else {
+            Some(reporters::project_baseline_id(&name).map_err(|e| e.to_string())?)
+        }
     } else if marker.exists() {
         Some(fs::read_to_string(&marker).map_err(io)?)
     } else {
         None
     };
+    if use_stable {
+        check_stable(mode)?;
+    }
     let mut changes = Value::Null;
     let mut unchanged = None;
     let mut base = None;
@@ -406,21 +467,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
         if previous.mode != mode {
             return Err("Incompatible baseline execution mode".into());
         }
-        let archive = directory(&id)?.join("run.tar.gz");
-        checked(&archive)?;
-        if digest(fs::read(&archive).map_err(io)?) != previous.archive {
-            return Err("Baseline archive changed".into());
-        }
-        let before = verify::verified_run(&archive)?;
-        if before.id.0 != id
-            || before.cases.len() != previous.cases.len()
-            || before
-                .cases
-                .iter()
-                .any(|c| !previous.cases.contains_key(&c.case_id.0))
-        {
-            return Err("Baseline archive does not match its index".into());
-        }
+        let (before, archive) = read_archive(&previous)?;
         if previous.suite != rec.suite {
             changes = json!({"added":rec.cases.keys().filter(|k|!previous.cases.contains_key(*k)).collect::<Vec<_>>(),
                "removed":previous.cases.keys().filter(|k|!rec.cases.contains_key(*k)).collect::<Vec<_>>(),
@@ -496,7 +543,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     let integrity = verify::check_archive(&archive)?;
     rec.archive = digest(fs::read(&archive).map_err(io)?);
     if let Some((before, eligible)) = unchanged {
-        let delta = compare::build_compare_result(&before, &run, threshold, 0.05);
+        let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
         changes["unchanged_case_results"] = json!(delta
             .cases
             .iter()
@@ -518,7 +565,8 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             .as_ref()
             .zip(run.summary.generator_model.as_ref())
             .map(|(a, b)| a != b);
-        let delta = compare::build_compare_result(&before, &run, threshold, 0.05);
+        let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
+        delta.require_comparable_cases()?;
         regression = delta.regression;
         let out = dir.join("comparison.tar.gz");
         super::carousel::export(
@@ -570,7 +618,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
         json!({"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
     )
 }
-pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f32) -> i32 {
+pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
     let json_mode = globals.json;
     match execute(a, json_mode, globals.quiet, threshold) {
         Err(e) => framework::finish(Err(e), json_mode),

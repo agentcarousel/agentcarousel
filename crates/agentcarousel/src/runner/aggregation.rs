@@ -197,13 +197,13 @@ fn aggregate_metrics(results: &[CaseResult], runs: u32) -> Metrics {
     metrics.effectiveness_variance = effectiveness_variance;
     metrics.effectiveness_stddev = effectiveness_stddev;
     metrics.runs_attempted = runs;
-    metrics.runs_succeeded = results
+    let succeeded = results
         .iter()
         .filter(|result| result.status == CaseStatus::Passed)
         .count() as u32;
+    metrics.runs_succeeded = Some(succeeded);
     if runs > 0 {
-        metrics.error_rate =
-            Some(1.0 - (metrics.runs_succeeded as f32 / metrics.runs_attempted as f32));
+        metrics.error_rate = Some(1.0 - (succeeded as f32 / runs as f32));
     }
     metrics.consistency_score = Some(consistency_score(results));
     metrics.provider_errors = sum_provider_errors(results);
@@ -329,21 +329,22 @@ fn aggregate_eval_scores(
         .first()
         .map(|scores| scores.evaluator.clone())
         .unwrap_or_else(|| EvaluatorKind::Rules.as_str().to_string());
-    let effectiveness_score = collected
+    // Repeating an identical score must preserve it, even at zero tolerance.
+    let effectiveness_score = (collected
         .iter()
-        .map(|scores| scores.effectiveness_score)
-        .sum::<f32>()
-        / collected.len() as f32;
+        .map(|scores| f64::from(scores.effectiveness_score))
+        .sum::<f64>()
+        / collected.len() as f64) as f32;
 
     #[derive(Default)]
     struct RubricAccumulator {
-        sum_score: f32,
+        sum_score: f64,
         weight: f32,
         count: u32,
         rationale: Option<String>,
         source: Option<crate::core::ScoreSource>,
         critical: bool,
-        judge_sum: f32,
+        judge_sum: f64,
         judge_count: u32,
         auto_check_passed: Option<bool>,
     }
@@ -356,7 +357,7 @@ fn aggregate_eval_scores(
                     weight: rubric.weight,
                     ..Default::default()
                 });
-            entry.sum_score += rubric.score;
+            entry.sum_score += f64::from(rubric.score);
             entry.count += 1;
             if entry.rationale.is_none() {
                 entry.rationale = rubric.rationale.clone();
@@ -364,7 +365,7 @@ fn aggregate_eval_scores(
             entry.source = merge_score_source(entry.source, rubric.source);
             entry.critical |= rubric.critical;
             if let Some(judge_score) = rubric.judge_score {
-                entry.judge_sum += judge_score;
+                entry.judge_sum += f64::from(judge_score);
                 entry.judge_count += 1;
             }
             // Passed across runs only if the check passed in every run that paired it.
@@ -380,13 +381,14 @@ fn aggregate_eval_scores(
             score: if acc.count == 0 {
                 0.0
             } else {
-                acc.sum_score / acc.count as f32
+                (acc.sum_score / f64::from(acc.count)) as f32
             },
             weight: acc.weight,
             rationale: acc.rationale,
             source: acc.source,
             critical: acc.critical,
-            judge_score: (acc.judge_count > 0).then(|| acc.judge_sum / acc.judge_count as f32),
+            judge_score: (acc.judge_count > 0)
+                .then(|| (acc.judge_sum / f64::from(acc.judge_count)) as f32),
             auto_check_passed: acc.auto_check_passed,
         })
         .collect();
@@ -461,7 +463,7 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
         provider_errors.status_503 += result.metrics.provider_errors.status_503;
         provider_errors.status_504 += result.metrics.provider_errors.status_504;
         if let Some(scores) = result.eval_scores.as_ref() {
-            effectiveness_sum += scores.effectiveness_score;
+            effectiveness_sum += f64::from(scores.effectiveness_score);
             effectiveness_count += 1;
         }
         if result.metrics.tokens_in.is_some() || result.metrics.tokens_out.is_some() {
@@ -502,7 +504,7 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
     let mean_effectiveness_score = if effectiveness_count == 0 {
         None
     } else {
-        Some(effectiveness_sum / effectiveness_count as f32)
+        Some((effectiveness_sum / f64::from(effectiveness_count)) as f32)
     };
     // A held case is not a pass: the run passes only when every executed case passed.
     let overall_status =
