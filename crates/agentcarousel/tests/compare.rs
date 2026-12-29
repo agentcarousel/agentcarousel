@@ -299,3 +299,38 @@ fn compare_uses_only_matched_scores_for_effectiveness() {
         .to_string()
         .contains("No cases have scores"));
 }
+
+#[test]
+fn compare_honors_decimal_boundaries_without_masking_small_losses() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "perfect", &[scored("a", 1.0)]);
+    for (id, score, code) in [
+        ("above", 0.951, 0),
+        ("limit", 0.95, 0),
+        ("below", 0.949, 1),
+        ("just-below", 0.94999994, 1),
+    ] {
+        save(dir, id, &[scored("a", score)]);
+        let result = compare(dir, &[id, "--baseline", "perfect"], code);
+        let data = &result["data"];
+        assert_eq!(data["cases"][0]["regression"], code == 1);
+        assert_eq!(
+            data["overall_effectiveness_delta"],
+            data["cases"][0]["delta"]
+        );
+        if id == "limit" {
+            assert_eq!(
+                -data["overall_effectiveness_delta"].as_f64().unwrap(),
+                data["threshold"]
+            );
+        }
+    }
+    save(dir, "tiny", &[scored("a", 0.99999994)]);
+    compare(
+        dir,
+        &["tiny", "--baseline", "perfect", "--threshold", "0"],
+        1,
+    );
+    compare(dir, &["tiny", "--baseline", "tiny", "--threshold", "0"], 0);
+}

@@ -254,6 +254,14 @@ fn resolve_baseline(
     }
 }
 
+// History stores f32 scores as their shortest round-tripping decimal. Widen
+// that decimal before subtracting: widening the binary value of 0.95 instead
+// would turn a five-point drop into 0.050000012. Round only the final delta
+// back to the threshold's precision. No epsilon hides losses at zero tolerance.
+fn stored_decimal(value: f32) -> f64 {
+    value.to_string().parse().expect("f32 decimal fits in f64")
+}
+
 fn effectiveness(case: &CaseResult) -> Option<f32> {
     case.eval_scores
         .as_ref()
@@ -301,19 +309,18 @@ pub(super) fn build_compare_result(
         same_coverage &= before.is_some_and(|b| contributes(b) == contributes(case));
         let baseline_eff = before.and_then(effectiveness);
         let current_eff = effectiveness(case);
-        let delta = match (baseline_eff, current_eff) {
-            (Some(b), Some(c)) => Some(c - b),
-            _ => None,
-        };
+        let delta = baseline_eff.zip(current_eff).map(|(b, c)| {
+            let b = stored_decimal(b);
+            let c = stored_decimal(c);
+            samples_baseline.push(b);
+            samples_current.push(c);
+            (c - b) as f32
+        });
         let (pass_rate_delta, behavior_change) = before
             .map(|b| compare_attempts(b, case))
             .unwrap_or_default();
         let regression = delta.is_some_and(|d| d < -threshold)
             || pass_rate_delta.is_some_and(|d| d < -threshold);
-        if let (Some(b), Some(c)) = (baseline_eff, current_eff) {
-            samples_baseline.push(b as f64);
-            samples_current.push(c as f64);
-        }
         cases.push(CaseCompare {
             behavior_change,
             case_id: case.case_id.0.clone(),
@@ -325,7 +332,8 @@ pub(super) fn build_compare_result(
         });
     }
 
-    let pass_rate_delta = current.summary.pass_rate - baseline.summary.pass_rate;
+    let pass_rate_delta = (stored_decimal(current.summary.pass_rate)
+        - stored_decimal(baseline.summary.pass_rate)) as f32;
 
     let matched = samples_baseline.len();
     let overall_effectiveness_delta = (matched > 0).then(|| {
