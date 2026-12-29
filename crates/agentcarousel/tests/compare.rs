@@ -334,3 +334,27 @@ fn compare_honors_decimal_boundaries_without_masking_small_losses() {
     );
     compare(dir, &["tiny", "--baseline", "tiny", "--threshold", "0"], 0);
 }
+
+#[test]
+fn compare_finds_the_previous_matching_skill_beyond_unrelated_runs() {
+    for gap in [20, 21] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        compare(dir, &[], 5);
+        save(dir, "base", &[case("a", "passed")]);
+        for i in 0..gap {
+            save(dir, &format!("other-{i}"), &[case("a", "failed")]);
+        }
+        save(dir, "current", &[case("a", "failed")]);
+        let db = Connection::open(dir.join("history.db")).unwrap();
+        db.execute("UPDATE runs SET run_json=json_set(run_json,'$.skill_or_agent','other') WHERE id LIKE 'other-%'",[]).unwrap();
+        for args in [&[][..], &["--latest"], &["current"]] {
+            let result = compare(dir, args, 1);
+            assert_eq!(result["data"]["current_run_id"], "current");
+            assert_eq!(result["data"]["baseline_run_id"], "base");
+        }
+        db.execute("DELETE FROM runs WHERE id='base'", []).unwrap();
+        let missing = compare(dir, &["current"], 5);
+        assert_eq!(missing["error"]["code"], "no_baseline");
+    }
+}

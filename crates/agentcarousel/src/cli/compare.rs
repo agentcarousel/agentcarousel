@@ -27,7 +27,7 @@ pub struct CompareArgs {
     #[arg(value_name = "RUN_ID")]
     run_id: Option<String>,
 
-    /// Use the latest run in history as the current run.
+    /// Use the latest run in history (the default when RUN_ID is omitted).
     #[arg(short = 'l', long, conflicts_with = "run_id")]
     latest: bool,
 
@@ -140,7 +140,7 @@ fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
 }
 
 fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions, threshold: f32) -> i32 {
-    let current = match resolve_current_run(args.run_id.as_deref(), args.latest, globals) {
+    let current = match resolve_current_run(args.run_id.as_deref(), globals) {
         Ok(r) => r,
         Err(code) => return code,
     };
@@ -184,12 +184,11 @@ fn history_error(globals: &GlobalOptions, command: &'static str, err: HistoryErr
 
 fn resolve_current_run(
     run_id: Option<&str>,
-    latest: bool,
     globals: &GlobalOptions,
 ) -> Result<crate::core::Run, i32> {
     if let Some(id) = run_id {
         fetch_run(id).map_err(|err| history_error(globals, "compare", err))
-    } else if latest {
+    } else {
         let listings = list_runs(1).map_err(|err| history_error(globals, "compare", err))?;
         let id = listings.into_iter().next().ok_or_else(|| {
             emit_error(
@@ -202,15 +201,6 @@ fn resolve_current_run(
             ExitCode::NotFound.as_i32()
         })?;
         fetch_run(&id.id).map_err(|err| history_error(globals, "compare", err))
-    } else {
-        emit_error(
-            globals,
-            "compare",
-            "invalid_args",
-            "Specify a RUN_ID or pass -l/--latest.",
-            vec!["Example: agc compare -l --baseline <run-id>".to_string()],
-        );
-        Err(ExitCode::ValidationFailed.as_i32())
     }
 }
 

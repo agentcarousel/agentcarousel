@@ -65,7 +65,7 @@ pub fn list_runs(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
     let mut stmt = conn
-        .prepare("SELECT id, started_at FROM runs ORDER BY started_at DESC LIMIT ?1")
+        .prepare("SELECT id, started_at FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
         .map_err(|source| HistoryError::QueryError { source })?;
     let rows = stmt
         .query_map([limit as i64], |row| {
@@ -132,17 +132,15 @@ pub fn find_previous_run(
     let Some(anchor) = anchor_started_at else {
         return Ok(None);
     };
-    let mut stmt = conn
-        .prepare(
-            "SELECT run_json FROM runs WHERE started_at < ?1 ORDER BY started_at DESC LIMIT 20",
-        )
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let rows = stmt
-        .query_map([&anchor], |row| row.get::<_, String>(0))
-        .map_err(|source| HistoryError::QueryError { source })?;
-    for json in rows {
-        let json = json.map_err(|source| HistoryError::QueryError { source })?;
-        let run: Run = parse_stored_run(&json)?;
+    // Walk earlier IDs in order and stop at the first matching skill. Sort
+    // only the keys so large, unrelated run payloads stay out of the sorter.
+    let mut stmt = conn.prepare(
+        "SELECT id FROM runs WHERE started_at < ?1 ORDER BY started_at DESC, rowid DESC",
+    )?;
+    let mut rows = stmt.query([anchor])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let run = read_exact(&conn, &id, false)?;
         if run.skill_or_agent.as_deref() == Some(skill_or_agent) {
             return Ok(Some(run));
         }
