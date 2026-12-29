@@ -398,33 +398,46 @@ pub(super) fn build_compare_result(
     }
 }
 
-fn compare_attempts(before: &CaseResult, after: &CaseResult) -> (Option<f32>, Option<String>) {
-    use crate::core::CaseStatus::*;
-    if before.status == Skipped || after.status == Skipped {
-        return (None, None);
+fn pass_counts(case: &CaseResult) -> Option<(usize, usize)> {
+    use CaseStatus::*;
+    if case.status == Skipped {
+        return None;
     }
-    let rotations = before
+    let metrics = &case.metrics;
+    if let Some(r) = metrics
+        .rotations_v1
+        .as_ref()
+        .filter(|r| !r.attempts.is_empty())
+    {
+        return Some((r.count(Passed), r.attempts.len()));
+    }
+    match (metrics.runs_succeeded, metrics.runs_attempted) {
+        // Plain tests can store just one verdict. Flaky alone gives no fraction.
+        (0, 0) if case.status != Flaky => Some((usize::from(case.status == Passed), 1)),
+        (passed, total) if total > 0 && passed <= total => Some((passed as usize, total as usize)),
+        _ => None,
+    }
+}
+
+fn compare_attempts(before: &CaseResult, after: &CaseResult) -> (Option<f32>, Option<String>) {
+    use CaseStatus::*;
+    let Some(((pa, na), (pb, nb))) = pass_counts(before).zip(pass_counts(after)) else {
+        return (None, None);
+    };
+    let delta = (pb as f64 / nb as f64 - pa as f64 / na as f64) as f32;
+    let details = before
         .metrics
         .rotations_v1
         .as_ref()
-        .zip(after.metrics.rotations_v1.as_ref());
-    let Some((a, b)) = rotations.filter(|(a, b)| !a.attempts.is_empty() && !b.attempts.is_empty())
-    else {
-        // Plain `agc test` runs can have only a verdict, with no scores or attempts.
-        return match (before.status == Passed, after.status == Passed) {
-            (true, false) => (Some(-1.0), Some("no longer passing".into())),
-            (false, true) => (Some(1.0), Some("now passing".into())),
-            _ => (Some(0.0), None),
-        };
-    };
-    let (pa, na) = (a.count(Passed), a.attempts.len());
-    let (pb, nb) = (b.count(Passed), b.attempts.len());
-    let delta = (pb as f64 / nb as f64 - pa as f64 / na as f64) as f32;
-    let label = if !a.variable() && b.variable() {
+        .zip(after.metrics.rotations_v1.as_ref())
+        .filter(|(a, b)| !a.attempts.is_empty() && !b.attempts.is_empty());
+    let label = if details.is_some_and(|(a, b)| !a.variable() && b.variable()) {
         "newly inconsistent"
-    } else if a.count(Failed) == 0 && b.count(Failed) > 0 {
+    } else if details.is_some_and(|(a, b)| a.count(Failed) == 0 && b.count(Failed) > 0) {
         "newly failing"
-    } else if a.count(Error) != b.count(Error) || a.count(TimedOut) != b.count(TimedOut) {
+    } else if details.is_some_and(|(a, b)| {
+        a.count(Error) != b.count(Error) || a.count(TimedOut) != b.count(TimedOut)
+    }) {
         "execution errors or timeouts changed"
     } else if delta > 0.0 {
         "improved pass rate"

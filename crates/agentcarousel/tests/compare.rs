@@ -1,0 +1,95 @@
+//! Exercise compare against synthetic histories, including older records.
+use assert_cmd::Command;
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn case(id: &str, status: &str) -> Value {
+    json!({"case_id":id,"status":status,"trace":{"steps":[]},"metrics":{"total_latency_ms":0}})
+}
+
+fn counted(passes: u32, total: u32) -> Value {
+    let mut row = case("a", "flaky");
+    row["metrics"]["runs_succeeded"] = json!(passes);
+    row["metrics"]["runs_attempted"] = json!(total);
+    row
+}
+
+fn save(dir: &Path, id: &str, cases: &[Value]) {
+    let db = Connection::open(dir.join("history.db")).unwrap();
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started_at TEXT, run_json TEXT)",
+        [],
+    )
+    .unwrap();
+    let count: u32 = db
+        .query_row("SELECT COUNT(*) FROM runs", [], |r| r.get(0))
+        .unwrap();
+    let time = format!("2026-01-01T00:00:{count:02}Z");
+    let passed = cases.iter().filter(|c| c["status"] == "passed").count();
+    let failed = cases.iter().filter(|c| c["status"] == "failed").count();
+    let rate = passed as f64 / (passed + failed).max(1) as f64;
+    let run = json!({
+        "id":id, "schema_version":1, "started_at":time, "command":"eval",
+        "agentcarousel_version":"0.19.0", "config_hash":"test", "skill_or_agent":"demo",
+        "cases":cases, "summary":{"total":cases.len(),"passed":passed,"failed":failed,
+            "pass_rate":rate,"mean_latency_ms":0,"overall_status":"pass"}
+    });
+    db.execute(
+        "INSERT INTO runs VALUES (?1,?2,?3)",
+        params![id, time, run.to_string()],
+    )
+    .unwrap();
+}
+
+fn compare(dir: &Path, args: &[&str], code: i32) -> Value {
+    let result = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env("AGENTCAROUSEL_HISTORY_DB", dir.join("history.db"))
+        .args(["compare", "--json"])
+        .args(args)
+        .assert()
+        .code(code);
+    let body: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    if code <= 1 && args.first() != Some(&"tag") {
+        assert_eq!(body["data"]["regression"], code == 1, "{body}");
+    }
+    body
+}
+
+#[test]
+fn compare_preserves_each_runs_attempts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut detailed = counted(1, 3);
+    let attempts = ["passed", "passed", "failed"]
+        .map(|status| json!({"status":status,"observed_calls":[],"simulated_results":0}));
+    detailed["metrics"]["rotations_v1"] = json!({"attempts":attempts,"required":[],"forbidden":[]});
+    save(dir, "detailed", &[detailed]);
+    save(dir, "counts", &[counted(2, 3)]);
+    save(dir, "lower", &[counted(1, 3)]);
+    save(dir, "single", &[case("a", "failed")]);
+    for baseline in ["detailed", "counts"] {
+        for (id, loss) in [("single", 2.0 / 3.0), ("lower", 1.0 / 3.0)] {
+            for (a, b, delta, code) in [(baseline, id, -loss, 1), (id, baseline, loss, 0)] {
+                let result = compare(dir, &[b, "--baseline", a], code);
+                let actual = result["data"]["cases"][0]["pass_rate_delta"]
+                    .as_f64()
+                    .unwrap();
+                assert!((actual - delta).abs() < 1e-6, "{result}");
+            }
+        }
+    }
+    for (id, row) in [
+        ("unknown", case("a", "flaky")),
+        ("invalid", counted(4, 3)),
+        ("skipped", case("a", "skipped")),
+    ] {
+        save(dir, id, &[row]);
+        let result = compare(dir, &[id, "--baseline", "counts"], 0);
+        assert!(result["data"]["cases"][0]["pass_rate_delta"].is_null());
+    }
+}
