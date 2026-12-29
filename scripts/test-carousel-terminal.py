@@ -586,7 +586,13 @@ def check(root):
         assert "Evidence integrity verified (unsigned)" in text and "/run.tar.gz" in text
         assert f"Consistently passed {1 if plain else 5}" in text
         assert marker.read_text() != failed_id and "No baseline saved." not in text
+        # Plain test runs record verdicts without effectiveness scores.
+        code, tested = terminal(project, ["test", "--run-id", f"test-{version}"])
+        assert code == int(plain), tested
         if plain:
+            code, diff = terminal(project, ["compare", "--latest", "--baseline", "test-original", "--no-color"])
+            assert code == 1 and "Exit 1" in diff and "No regression detected" not in diff, diff
+            assert "parcel-review/trace-at-cutoff" in diff and "-80.0 pp" in diff, diff
             assert "right decision" in text and text.count("    Received") == 1, text
             assert "Consistently failed 4" in " ".join(text.split()), text
             # Paths remain intact for copying. Wrap prose at word boundaries.

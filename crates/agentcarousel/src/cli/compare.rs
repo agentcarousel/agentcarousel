@@ -1,3 +1,4 @@
+use crate::core::{CaseResult, CaseStatus};
 use crate::reporters::{fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run};
 use clap::{Parser, Subcommand};
 use console::style;
@@ -34,13 +35,14 @@ pub struct CompareArgs {
     #[arg(long)]
     baseline: Option<String>,
 
-    /// Regression threshold for overall effectiveness delta.
+    /// Maximum allowed drop in pass rate or effectiveness, overall or for
+    /// a matched case. A value of 0.05 allows five percentage points.
     #[arg(long, default_value_t = DEFAULT_THRESHOLD)]
     threshold: f32,
 
-    /// Significance level (alpha) for the Mann-Whitney U test.
-    /// When N≥5 matched cases have effectiveness scores, exit 1 only when the
-    /// delta exceeds --threshold AND p < --significance.
+    /// With at least five matched scores, the overall effectiveness drop
+    /// also requires a Mann-Whitney U p-value below this level.
+    /// Pass rates and individual cases are checked independently.
     #[arg(long, default_value_t = 0.05_f32)]
     significance: f32,
 }
@@ -87,6 +89,7 @@ pub struct CaseCompare {
     pub baseline_effectiveness: Option<f32>,
     pub current_effectiveness: Option<f32>,
     pub delta: Option<f32>,
+    pub pass_rate_delta: Option<f32>,
     pub regression: bool,
 }
 
@@ -308,7 +311,7 @@ pub(super) fn build_compare_result(
 ) -> CompareResult {
     use std::collections::HashMap;
 
-    let baseline_cases: HashMap<&str, &crate::core::CaseResult> = baseline
+    let baseline_cases: HashMap<&str, &CaseResult> = baseline
         .cases
         .iter()
         .map(|c| (c.case_id.0.as_str(), c))
@@ -317,10 +320,14 @@ pub(super) fn build_compare_result(
     let mut cases = Vec::new();
     let mut samples_baseline: Vec<f64> = Vec::new();
     let mut samples_current: Vec<f64> = Vec::new();
+    let mut same_coverage = baseline.cases.len() == current.cases.len();
 
     for case in &current.cases {
-        let baseline_eff = baseline_cases
-            .get(case.case_id.0.as_str())
+        let before = baseline_cases.get(case.case_id.0.as_str()).copied();
+        same_coverage &= before.is_some_and(|b| {
+            (b.status == CaseStatus::Skipped) == (case.status == CaseStatus::Skipped)
+        });
+        let baseline_eff = before
             .and_then(|b| b.eval_scores.as_ref())
             .map(|s| s.effectiveness_score);
         let current_eff = case.eval_scores.as_ref().map(|s| s.effectiveness_score);
@@ -328,27 +335,27 @@ pub(super) fn build_compare_result(
             (Some(b), Some(c)) => Some(c - b),
             _ => None,
         };
-        let regression = delta.is_some_and(|d| d < -threshold);
+        let (pass_rate_delta, behavior_change) = before
+            .map(|b| compare_attempts(b, case))
+            .unwrap_or_default();
+        let regression = delta.is_some_and(|d| d < -threshold)
+            || pass_rate_delta.is_some_and(|d| d < -threshold);
         if let (Some(b), Some(c)) = (baseline_eff, current_eff) {
             samples_baseline.push(b as f64);
             samples_current.push(c as f64);
         }
-        let behavior_change = baseline_cases
-            .get(case.case_id.0.as_str())
-            .and_then(|before| compare_attempts(before, case));
         cases.push(CaseCompare {
             behavior_change,
             case_id: case.case_id.0.clone(),
             baseline_effectiveness: baseline_eff,
             current_effectiveness: current_eff,
             delta,
+            pass_rate_delta,
             regression,
         });
     }
 
-    let baseline_pass_rate = baseline.summary.pass_rate;
-    let current_pass_rate = current.summary.pass_rate;
-    let pass_rate_delta = current_pass_rate - baseline_pass_rate;
+    let pass_rate_delta = current.summary.pass_rate - baseline.summary.pass_rate;
 
     let baseline_eff = baseline.summary.mean_effectiveness_score;
     let current_eff = current.summary.mean_effectiveness_score;
@@ -360,15 +367,21 @@ pub(super) fn build_compare_result(
     let p_value = stats::mann_whitney_u_pvalue(&samples_baseline, &samples_current);
     let significant = p_value.map(|p| p < significance as f64);
 
-    let overall_regression = match (overall_effectiveness_delta, p_value) {
-        (Some(d), Some(p)) => d < -threshold && p < significance as f64,
-        (Some(d), None) => d < -threshold,
-        _ => false,
-    };
-    let regression = overall_regression || cases.iter().any(|c| c.regression);
+    let effectiveness_regression =
+        overall_effectiveness_delta.is_some_and(|d| d < -threshold) && significant != Some(false);
+    // Filtering a passing case out of a run can lower the summary pass rate
+    // without any observed change in the cases that actually ran.
+    let mut comparability_warnings = comparability(baseline, current);
+    if !same_coverage {
+        comparability_warnings
+            .push("Different cases ran. The overall pass rate is for reference only.".into());
+    }
+    let regression = effectiveness_regression
+        || (same_coverage && pass_rate_delta < -threshold)
+        || cases.iter().any(|c| c.regression);
 
     CompareResult {
-        comparability_warnings: comparability(baseline, current),
+        comparability_warnings,
         baseline_run_id: baseline.id.0.clone(),
         current_run_id: current.id.0.clone(),
         skill_or_agent: current.skill_or_agent.clone(),
@@ -385,31 +398,47 @@ pub(super) fn build_compare_result(
     }
 }
 
-fn compare_attempts(
-    before: &crate::core::CaseResult,
-    after: &crate::core::CaseResult,
-) -> Option<String> {
+fn compare_attempts(before: &CaseResult, after: &CaseResult) -> (Option<f32>, Option<String>) {
     use crate::core::CaseStatus::*;
-    let a = before.metrics.rotations_v1.as_ref()?;
-    let b = after.metrics.rotations_v1.as_ref()?;
+    if before.status == Skipped || after.status == Skipped {
+        return (None, None);
+    }
+    let rotations = before
+        .metrics
+        .rotations_v1
+        .as_ref()
+        .zip(after.metrics.rotations_v1.as_ref());
+    let Some((a, b)) = rotations.filter(|(a, b)| !a.attempts.is_empty() && !b.attempts.is_empty())
+    else {
+        // Plain `agc test` runs can have only a verdict, with no scores or attempts.
+        return match (before.status == Passed, after.status == Passed) {
+            (true, false) => (Some(-1.0), Some("no longer passing".into())),
+            (false, true) => (Some(1.0), Some("now passing".into())),
+            _ => (Some(0.0), None),
+        };
+    };
     let (pa, na) = (a.count(Passed), a.attempts.len());
     let (pb, nb) = (b.count(Passed), b.attempts.len());
+    let delta = (pb as f64 / nb as f64 - pa as f64 / na as f64) as f32;
     let label = if !a.variable() && b.variable() {
         "newly inconsistent"
     } else if a.count(Failed) == 0 && b.count(Failed) > 0 {
         "newly failing"
     } else if a.count(Error) != b.count(Error) || a.count(TimedOut) != b.count(TimedOut) {
         "execution errors or timeouts changed"
-    } else if pb as u128 * na as u128 > pa as u128 * nb as u128 {
+    } else if delta > 0.0 {
         "improved pass rate"
-    } else if pb as u128 * (na as u128) < pa as u128 * nb as u128 {
+    } else if delta < 0.0 {
         "lower pass rate"
     } else if na != nb || before.status != after.status {
         "outcome or attempt count changed"
     } else {
-        return None;
+        return (Some(delta), None);
     };
-    Some(format!("{label} ({pa}/{na} → {pb}/{nb} passed)"))
+    (
+        Some(delta),
+        Some(format!("{label} ({pa}/{na} → {pb}/{nb} passed)")),
+    )
 }
 
 fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
@@ -461,11 +490,6 @@ fn print_compare_terminal(result: &CompareResult) {
     }
     if let Some(delta) = result.overall_effectiveness_delta {
         let arrow = if delta < 0.0 { "▼" } else { "▲" };
-        let label = if result.regression {
-            style("⚠ REGRESSION").yellow().bold()
-        } else {
-            style("✓ OK").green().bold()
-        };
         let sig_note = match result.p_value {
             Some(p) if result.significant == Some(true) => {
                 format!("  p={p:.3} ★ significant")
@@ -473,10 +497,7 @@ fn print_compare_terminal(result: &CompareResult) {
             Some(p) => format!("  p={p:.3} (not significant)"),
             None => "  (N<5, no significance test)".to_string(),
         };
-        println!(
-            "  Overall effectiveness   {:+.2}   {}  {}{}",
-            delta, arrow, label, sig_note
-        );
+        println!("  Overall effectiveness   {delta:+.2}   {arrow}{sig_note}");
     }
 
     let arrow = if result.pass_rate_delta < 0.0 {
@@ -485,7 +506,7 @@ fn print_compare_terminal(result: &CompareResult) {
         "▲"
     };
     println!(
-        "  Pass rate               {:+.0}%   {}",
+        "  Pass rate               {:+.1} pp   {}",
         result.pass_rate_delta * 100.0,
         arrow,
     );
@@ -493,9 +514,9 @@ fn print_compare_terminal(result: &CompareResult) {
     let regressions: Vec<&CaseCompare> = result.cases.iter().filter(|c| c.regression).collect();
     if !regressions.is_empty() {
         println!("\n  Regressions:");
-        println!("  ┌─────────────────────────────┬────────┬────────┬───────┐");
-        println!("  │ Case                        │ Before │ After  │ Delta │");
-        println!("  ├─────────────────────────────┼────────┼────────┼───────┤");
+        println!("  ┌───────────────────────────────┬────────┬────────┬─────────┬─────────────┐");
+        println!("  │ Case                          │ Before │ After  │ Δ score │ Δ pass rate │");
+        println!("  ├───────────────────────────────┼────────┼────────┼─────────┼─────────────┤");
         for c in &regressions {
             let before = c
                 .baseline_effectiveness
@@ -504,13 +525,13 @@ fn print_compare_terminal(result: &CompareResult) {
                 .current_effectiveness
                 .map_or("  —   ".to_string(), |v| format!(" {v:.2} "));
             let delta = c.delta.map_or("  —  ".to_string(), |v| format!("{v:+.2}"));
+            let rate = c
+                .pass_rate_delta
+                .map_or_else(|| "—".into(), |v| format!("{:+.1} pp", v * 100.0));
             let short_id: String = c.case_id.chars().take(29).collect();
-            println!(
-                "  │ {:<29} │{:^8}│{:^8}│{:^7}│",
-                short_id, before, after, delta
-            );
+            println!("  │ {short_id:<29} │{before:^8}│{after:^8}│{delta:^9}│{rate:^13}│");
         }
-        println!("  └─────────────────────────────┴────────┴────────┴───────┘");
+        println!("  └───────────────────────────────┴────────┴────────┴─────────┴─────────────┘");
     }
 
     println!();

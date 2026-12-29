@@ -1879,3 +1879,105 @@ fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
         }
     }
 }
+
+#[test]
+fn compare_fails_when_an_unscored_test_stops_passing() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    ok(&dir, &["test", "--run-id", "passing"]);
+    ok(&dir, &["compare", "tag", "passing", "--name", "reference"]);
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"wrong"}]"#,
+    )
+    .unwrap();
+    agc(&dir)
+        .args(["test", "--run-id", "failing"])
+        .assert()
+        .code(1);
+
+    let output = agc(&dir)
+        .args(["compare", "--latest", "--baseline", "reference", "--json"])
+        .assert()
+        .code(1);
+    let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let data = &result["data"];
+    assert_eq!(result["ok"], true);
+    assert_eq!(data["pass_rate_delta"], -1.0);
+    assert_eq!(data["regression"], true);
+    assert_eq!(data["cases"][0]["regression"], true);
+    assert_eq!(data["cases"][0]["pass_rate_delta"], -1.0);
+    assert!(data["overall_effectiveness_delta"].is_null());
+    assert!(data["cases"][0]["delta"].is_null());
+    assert_eq!(data["samples_current"], json!([]));
+    assert!(data["p_value"].is_null());
+
+    for id in ["passing", "failing"] {
+        let result = ok(&dir, &["compare", id, "--baseline", "failing"]);
+        assert_eq!(result["data"]["regression"], false);
+    }
+    let at_limit = ok(
+        &dir,
+        &[
+            "compare",
+            "failing",
+            "--baseline",
+            "passing",
+            "--threshold",
+            "1",
+        ],
+    );
+    assert_eq!(at_limit["data"]["regression"], false);
+}
+
+#[test]
+fn compare_catches_a_new_error_even_when_another_case_recovers() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let fixtures = dir.join(".agc/fixtures");
+    let fixture = fs::read_to_string(fixtures.join("cases.yaml")).unwrap();
+    fs::write(
+        fixtures.join("other.yaml"),
+        fixture.replace("demo/check", "demo/other"),
+    )
+    .unwrap();
+    for (run, pass, error) in [
+        ("before", "demo/check", "demo/other"),
+        ("after", "demo/other", "demo/check"),
+    ] {
+        let replies = json!([
+            {"tool":"agent_response","args_match":{"case_id":pass},"response":"done"},
+            {"tool":"agent_response","args_match":{"case_id":error},"error":"unavailable"}
+        ]);
+        fs::write(dir.join(".agc/mocks/responses.json"), replies.to_string()).unwrap();
+        agc(&dir)
+            .args(["eval", "--runs", "2", "--run-id", run])
+            .assert()
+            .code(1);
+    }
+    let output = agc(&dir)
+        .args(["compare", "after", "--baseline", "before"])
+        .assert()
+        .code(1);
+    let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let data = &result["data"];
+    assert_eq!(data["pass_rate_delta"], 0.0);
+    assert_eq!(data["overall_effectiveness_delta"], 0.0);
+    assert_eq!(data["regression"], true);
+    for case in data["cases"].as_array().unwrap() {
+        let regressed = case["case_id"] == "demo/check";
+        assert_eq!(case["regression"], regressed);
+        assert_eq!(case["pass_rate_delta"], if regressed { -1.0 } else { 1.0 });
+    }
+
+    // Excluding the passing case lowers the summary rate without a new failure.
+    agc(&dir)
+        .args(["eval", "--filter", "demo/check", "--run-id", "filtered"])
+        .assert()
+        .code(1);
+    let filtered = ok(&dir, &["compare", "filtered", "--baseline", "after"]);
+    assert_eq!(filtered["data"]["pass_rate_delta"], -0.5);
+    assert_eq!(filtered["data"]["regression"], false);
+}
