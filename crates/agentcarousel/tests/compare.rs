@@ -132,3 +132,35 @@ fn compare_rejects_duplicate_ids_in_either_run() {
         }
     }
 }
+
+#[test]
+fn compare_distinguishes_missing_and_unreadable_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("history.db");
+    std::fs::write(&path, b"invalid database").unwrap();
+    for id in ["current", "--latest"] {
+        let body = compare(dir, &[id], 4);
+        assert_eq!(body["error"]["code"], "runtime_error");
+    }
+    std::fs::remove_file(&path).unwrap();
+    save(dir, "broken", &[case("a", "passed")]);
+    save(dir, "current", &[case("a", "passed")]);
+    let db = Connection::open(&path).unwrap();
+    db.execute("UPDATE runs SET run_json = '{}' WHERE id='broken'", [])
+        .unwrap();
+    for args in [
+        &["broken"][..],
+        &["current", "--baseline", "broken"],
+        &["--latest"],
+    ] {
+        let body = compare(dir, args, 4);
+        assert_eq!(body["error"]["code"], "runtime_error");
+    }
+    for args in [&["absent"][..], &["current", "--baseline", "absent"]] {
+        let body = compare(dir, args, 5);
+        assert_eq!(body["error"]["code"], "run_not_found");
+    }
+    db.execute("UPDATE runs SET run_json = '{}'", []).unwrap();
+    compare(dir, &["--latest"], 4);
+}

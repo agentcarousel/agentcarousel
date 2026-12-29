@@ -1,6 +1,6 @@
 use crate::core::Run;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::env;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -13,6 +13,8 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("Run '{0}' not found in history database.")]
+    NotFound(String),
     #[error("failed to open history db at {path}: {source}")]
     OpenError {
         path: PathBuf,
@@ -69,11 +71,8 @@ pub fn list_runs(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
         })
         .map_err(|source| HistoryError::QueryError { source })?;
 
-    let mut results = Vec::new();
-    for row in rows.flatten() {
-        results.push(row);
-    }
-    Ok(results)
+    rows.collect::<Result<_, _>>()
+        .map_err(|source| HistoryError::QueryError { source })
 }
 
 pub fn list_full_runs(limit: usize) -> Result<Vec<Run>, HistoryError> {
@@ -119,7 +118,8 @@ pub fn find_previous_run(
             [before_run_id],
             |row| row.get(0),
         )
-        .ok();
+        .optional()
+        .map_err(|source| HistoryError::QueryError { source })?;
     let Some(anchor) = anchor_started_at else {
         return Ok(None);
     };
@@ -131,7 +131,8 @@ pub fn find_previous_run(
     let rows = stmt
         .query_map([&anchor], |row| row.get::<_, String>(0))
         .map_err(|source| HistoryError::QueryError { source })?;
-    for json in rows.flatten() {
+    for json in rows {
+        let json = json.map_err(|source| HistoryError::QueryError { source })?;
         let run: Run = parse_stored_run(&json)?;
         if run.skill_or_agent.as_deref() == Some(skill_or_agent) {
             return Ok(Some(run));
@@ -171,7 +172,8 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
             [name],
             |row| row.get::<_, String>(0),
         )
-        .ok();
+        .optional()
+        .map_err(|source| HistoryError::QueryError { source })?;
     Ok(result)
 }
 
@@ -182,7 +184,7 @@ pub(crate) fn inspect_run(
     id: &str,
     include: bool,
 ) -> Result<Option<Run>, HistoryError> {
-    use rusqlite::{OpenFlags, OptionalExtension};
+    use rusqlite::OpenFlags;
     if !path
         .try_exists()
         .map_err(|source| HistoryError::OpenError {
@@ -217,23 +219,21 @@ pub(crate) fn fetch_with_capture(run_id: &str, include: bool) -> Result<Run, His
         .query_row("SELECT run_json FROM runs WHERE id = ?1", [run_id], |row| {
             row.get(0)
         })
-        .ok()
-        .or_else(|| {
-            let prefix = format!("{run_id}%");
-            conn.query_row(
+        .optional()
+        .map_err(|source| HistoryError::QueryError { source })?;
+    let json = match json {
+        Some(json) => json,
+        None => conn
+            .query_row(
                 "SELECT run_json FROM runs WHERE id LIKE ?1 ORDER BY started_at DESC LIMIT 1",
-                [&prefix],
-                |row| row.get(0),
+                [format!("{run_id}%")],
+                |row| row.get::<_, String>(0),
             )
-            .ok()
-        });
-
-    match json {
-        Some(j) => parse_with_capture(&j, include),
-        None => Err(HistoryError::QueryError {
-            source: rusqlite::Error::QueryReturnedNoRows,
-        }),
-    }
+            .optional()
+            .map_err(|source| HistoryError::QueryError { source })?
+            .ok_or_else(|| HistoryError::NotFound(run_id.into()))?,
+    };
+    parse_with_capture(&json, include)
 }
 
 /// Deserialize a stored run and re-apply secret scrubbing, so runs recorded

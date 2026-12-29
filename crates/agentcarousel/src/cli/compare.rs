@@ -1,5 +1,7 @@
 use crate::core::{CaseResult, CaseStatus};
-use crate::reporters::{fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run};
+use crate::reporters::{
+    fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run, HistoryError,
+};
 use clap::{Parser, Subcommand};
 use console::style;
 use serde::Serialize;
@@ -154,14 +156,7 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
     {
         Ok(result) => result,
         Err(message) => {
-            emit_error(
-                globals,
-                "compare",
-                "validation_failed",
-                &message,
-                vec![],
-                String::new(),
-            );
+            emit_error(globals, "compare", "validation_failed", &message, vec![]);
             return ExitCode::ValidationFailed.as_i32();
         }
     };
@@ -180,35 +175,24 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
     }
 }
 
+fn history_error(globals: &GlobalOptions, command: &'static str, err: HistoryError) -> i32 {
+    let (code, status) = match err {
+        HistoryError::NotFound(_) => ("run_not_found", ExitCode::NotFound),
+        _ => ("runtime_error", ExitCode::RuntimeError),
+    };
+    emit_error(globals, command, code, &err.to_string(), vec![]);
+    status.as_i32()
+}
+
 fn resolve_current_run(
     run_id: Option<&str>,
     latest: bool,
     globals: &GlobalOptions,
 ) -> Result<crate::core::Run, i32> {
     if let Some(id) = run_id {
-        fetch_run(id).map_err(|err| {
-            emit_error(
-                globals,
-                "compare",
-                "run_not_found",
-                &format!("Run '{id}' not found in history database."),
-                vec!["Run 'agc report list' to see available run IDs.".to_string()],
-                err.to_string(),
-            );
-            ExitCode::NotFound.as_i32()
-        })
+        fetch_run(id).map_err(|err| history_error(globals, "compare", err))
     } else if latest {
-        let listings = list_runs(1).map_err(|err| {
-            emit_error(
-                globals,
-                "compare",
-                "runtime_error",
-                &err.to_string(),
-                vec![],
-                err.to_string(),
-            );
-            ExitCode::RuntimeError.as_i32()
-        })?;
+        let listings = list_runs(1).map_err(|err| history_error(globals, "compare", err))?;
         let id = listings.into_iter().next().ok_or_else(|| {
             emit_error(
                 globals,
@@ -216,21 +200,10 @@ fn resolve_current_run(
                 "no_runs",
                 "No runs in history database.",
                 vec!["Run 'agc eval' first.".to_string()],
-                String::new(),
             );
             ExitCode::NotFound.as_i32()
         })?;
-        fetch_run(&id.id).map_err(|err| {
-            emit_error(
-                globals,
-                "compare",
-                "runtime_error",
-                &err.to_string(),
-                vec![],
-                err.to_string(),
-            );
-            ExitCode::RuntimeError.as_i32()
-        })
+        fetch_run(&id.id).map_err(|err| history_error(globals, "compare", err))
     } else {
         emit_error(
             globals,
@@ -238,7 +211,6 @@ fn resolve_current_run(
             "invalid_args",
             "Specify a RUN_ID or pass -l/--latest.",
             vec!["Example: agc compare -l --baseline <run-id>".to_string()],
-            String::new(),
         );
         Err(ExitCode::ValidationFailed.as_i32())
     }
@@ -249,29 +221,16 @@ fn resolve_baseline(
     current: &crate::core::Run,
     globals: &GlobalOptions,
 ) -> Result<crate::core::Run, i32> {
-    // Resolution order: explicit --baseline, named tag, auto (previous run for same skill)
-    let baseline_id: Option<String> = if let Some(ref spec) = baseline_arg {
-        if fetch_run(spec).is_ok() {
-            Some(spec.clone())
-        } else {
-            find_tagged_run(spec).ok().flatten().or(Some(spec.clone()))
-        }
-    } else {
-        None
-    };
-
-    if let Some(id) = baseline_id {
-        return fetch_run(&id).map_err(|err| {
-            emit_error(
-                globals,
-                "compare",
-                "run_not_found",
-                &format!("Baseline run '{id}' not found in history database."),
-                vec!["Run 'agc report list' to see available run IDs.".to_string()],
-                err.to_string(),
-            );
-            ExitCode::NotFound.as_i32()
-        });
+    if let Some(spec) = baseline_arg {
+        let result = match fetch_run(spec) {
+            Err(err @ HistoryError::NotFound(_)) => match find_tagged_run(spec) {
+                Ok(Some(id)) => fetch_run(&id),
+                Ok(None) => Err(err),
+                Err(other) => Err(other),
+            },
+            result => result,
+        };
+        return result.map_err(|err| history_error(globals, "compare", err));
     }
 
     // Auto-baseline: most recent prior run for same skill
@@ -284,7 +243,6 @@ fn resolve_baseline(
                 "no_baseline",
                 "Cannot auto-select baseline: current run has no skill_or_agent. Pass --baseline <run-id>.",
                 vec![],
-                String::new(),
             );
             return Err(ExitCode::NotFound.as_i32());
         }
@@ -299,21 +257,10 @@ fn resolve_baseline(
                 "no_baseline",
                 &format!("No previous run found for skill '{skill}'. Pass --baseline <run-id>."),
                 vec!["Run 'agc report list' to see available runs.".to_string()],
-                String::new(),
             );
             Err(ExitCode::NotFound.as_i32())
         }
-        Err(err) => {
-            emit_error(
-                globals,
-                "compare",
-                "runtime_error",
-                &err.to_string(),
-                vec![],
-                err.to_string(),
-            );
-            Err(ExitCode::RuntimeError.as_i32())
-        }
+        Err(err) => Err(history_error(globals, "compare", err)),
     }
 }
 
@@ -676,7 +623,6 @@ fn emit_error(
     code: &'static str,
     message: &str,
     suggestions: Vec<String>,
-    _detail: String,
 ) {
     if globals.json {
         JsonOutput::err(
