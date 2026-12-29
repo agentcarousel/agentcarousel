@@ -1,4 +1,5 @@
 //! A carousel is a repeated evaluation followed by comparison and evidence checks.
+use super::view::{Layout, Mark};
 use super::{compare, export, framework, profile, project, verify};
 use crate::{
     core::{CaseStatus, Run},
@@ -251,9 +252,13 @@ struct Event {
     status: Option<CaseStatus>,
 }
 
+/// Cumulative counts over the ordered events of a single run. Start at
+/// zero. Each known case advances once per one-based rotation. Ignore
+/// duplicates and gaps. Skips advance the position without earning credit.
 struct Progress {
     // The runner executes rotations serially within each case, but cases can interleave.
-    cases: BTreeMap<String, (usize, usize)>,
+    cases: BTreeMap<String, usize>,
+    passed: usize,
     runs: usize,
     done: usize,
 }
@@ -261,41 +266,26 @@ struct Progress {
 impl Progress {
     fn new(record: &Record, runs: u32) -> Self {
         Self {
-            cases: record.cases.keys().map(|id| (id.clone(), (0, 0))).collect(),
+            cases: record.cases.keys().map(|id| (id.clone(), 0)).collect(),
             runs: runs as usize,
             done: 0,
+            passed: 0,
         }
     }
 
-    fn update(&mut self, event: Event, width: usize) -> Option<String> {
+    fn update(&mut self, event: Event, ui: Layout) -> Option<String> {
         let total = self.cases.len() * self.runs;
-        let (seen, passed) = self.cases.get_mut(&event.case)?;
+        let seen = self.cases.get_mut(&event.case)?;
         match event.status {
             None if event.completed == 0 && *seen == 0 => {}
             Some(status) if event.completed == *seen + 1 && event.completed <= self.runs => {
                 *seen += 1;
-                *passed += usize::from(status == CaseStatus::Passed);
+                self.passed += usize::from(status == CaseStatus::Passed);
                 self.done += usize::from(status != CaseStatus::Skipped);
             }
             _ => return None,
         }
-        let state = if *seen == self.runs {
-            format!("{passed}/{} passed", self.runs)
-        } else {
-            "Running".into()
-        };
-        let bar = if width >= 72 {
-            let filled = self.done * 12 / total;
-            format!("[{}{}] ", "=".repeat(filled), " ".repeat(12 - filled))
-        } else {
-            String::new()
-        };
-        let prefix = format!("{bar}{}/{total} attempts  {state}  ", self.done);
-        let name = super::view::safe(&event.case);
-        Some(format!(
-            "{prefix}{}",
-            console::truncate_str(&name, width.saturating_sub(prefix.len() + 1), "…")
-        ))
+        ui.progress(self.done, self.passed, total)
     }
 }
 
@@ -314,29 +304,23 @@ fn child(args: &[String], progress: Option<Progress>) -> Result<i32, String> {
         let stderr = child.stderr.take().unwrap();
         let reader = std::thread::spawn(move || {
             let mut log = String::new();
-            let mut displayed = false;
+            let mut last = None;
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(event) = line
                     .strip_prefix("AGC_EVENT ")
                     .and_then(|s| serde_json::from_str::<Event>(s).ok())
                 {
-                    let width = console::Term::stderr().size().1 as usize;
-                    let finished = event.completed == progress.runs;
-                    if let Some(line) = progress.update(event, width) {
-                        let padding = width.saturating_sub(console::measure_text_width(&line) + 1);
-                        eprint!("\r{line}{}", " ".repeat(padding));
-                        displayed = !finished;
-                        if finished {
-                            eprintln!();
+                    let ui = Layout::stderr();
+                    if let Some(line) = progress.update(event, ui) {
+                        if last.as_ref() != Some(&line) {
+                            eprintln!("{line}");
+                            last = Some(line);
                         }
                     }
                 } else {
                     log.push_str(&line);
                     log.push('\n')
                 }
-            }
-            if displayed {
-                eprintln!();
             }
             log
         });
@@ -496,13 +480,19 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
     if agent {
         framework::trust::ensure_approved(!json_mode && std::io::stdin().is_terminal())?;
     }
-    if !json_mode && !quiet {
+    let progress = !json_mode
+        && !quiet
+        && std::io::stdout().is_terminal()
+        && std::io::stderr().is_terminal()
+        && std::env::var_os("CI").is_none();
+    if progress {
+        let sep = Layout::stderr().separator();
         super::view::heading("Carousel");
         eprintln!(
             "{}",
             super::view::wrap(
                 &format!(
-                    "Carousel  {mode} · Cases {} · Rotations {runs} · Attempts {}",
+                    "Carousel  {mode} {sep} Cases {} {sep} Rotations {runs} {sep} Attempts {}",
                     rec.cases.len(),
                     rec.cases.len() * runs as usize
                 ),
@@ -515,14 +505,9 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
         super::eval::warn_capture();
         args.push("--capture-responses".into());
     }
-    let progress = !json_mode
-        && !quiet
-        && std::io::stdout().is_terminal()
-        && std::io::stderr().is_terminal()
-        && std::env::var_os("CI").is_none();
     if progress {
         if let Some(model) = resolved.model.filter(|_| mode == "live") {
-            eprintln!("Model  {}", super::view::safe(&model));
+            eprintln!("Model  {}", Layout::stderr().identifier(&model));
         }
         eprintln!("Cases pending  {}", rec.cases.len());
     }
@@ -630,34 +615,33 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                 if !globals.quiet {
                     super::findings::show(&v["findings"], globals.verbose > 0)
                 }
-                let width = console::Term::stdout().size().1 as usize;
+                let ui = Layout::stdout();
+                let width = ui.width;
+                let sep = ui.separator();
                 let held = v["diagnostics"]["held_attempts"].as_u64().unwrap_or(0);
                 let awaiting_review = held > 0 && v["diagnostics"]["failed_attempts"] == 0;
-                if v["regression"] == true {
-                    println!("{}", console::style("Regression detected").bold().red())
+                let (mark, message) = if v["regression"] == true {
+                    (Mark::Fail, "Regression detected")
                 } else if awaiting_review {
-                    println!(
-                        "{}",
-                        console::style("Human review required").yellow().bold()
-                    );
+                    (Mark::Review, "Human review required")
                 } else if v["ok"] == false {
-                    println!("{}", console::style("Evaluation failed").red().bold())
+                    (Mark::Fail, "Evaluation failed")
                 } else {
-                    println!("{}", console::style("Evaluation passed").green().bold())
-                }
+                    (Mark::Pass, "Evaluation passed")
+                };
+                println!("{}", ui.status(mark, message));
                 println!(
                     "{}",
                     wrap(
                         &format!(
-                            "Run {} · {} · {}",
+                            "Run {} {sep} {} {sep} {}",
                             v["run_id"].as_str().unwrap_or_default(),
                             v["mode"].as_str().unwrap_or_default(),
-                            console::style(if v["mode"] == "replay" {
-                                "recorded answers".into()
+                            ui.identifier(if v["mode"] == "replay" {
+                                "recorded answers"
                             } else {
-                                super::view::safe(v["model"].as_str().unwrap_or_default())
+                                v["model"].as_str().unwrap_or_default()
                             })
-                            .magenta()
                         ),
                         width
                     )
@@ -678,7 +662,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                 let summary = &v["summary"];
                 use super::view::tally;
                 let counts = format!(
-                    "{} {} · {} · {} · {}",
+                    "{} {} {sep} {} {sep} {} {sep} {}",
                     summary["total"],
                     if summary["total"] == 1 {
                         "case"
@@ -690,7 +674,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                     tally(summary["flaky"].as_u64().unwrap_or(0), "inconsistent")
                 );
                 if console::measure_text_width(&counts) > width {
-                    println!("{}", counts.replace(" · ", "\n"));
+                    println!("{}", counts.replace(&format!(" {sep} "), "\n"));
                 } else {
                     println!("{counts}")
                 }
@@ -714,7 +698,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                         "{}",
                         wrap(
                             &format!(
-                                "Consistently passed {} · Consistently failed {}",
+                                "Consistently passed {} {sep} Consistently failed {}",
                                 consistent("passed"),
                                 consistent("failed")
                             ),
@@ -728,24 +712,25 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                         continue;
                     }
                     let old = &v["comparison"]["baseline_cases"][id];
-                    let id = super::view::safe(id);
-                    let previous = if old.is_null() {
-                        String::new()
-                    } else {
-                        format!(" (previously {}/{})", old["passed"], old["attempts"])
+                    let status = c["status"].as_str().unwrap_or("unknown");
+                    let mark = match status {
+                        "passed" => Mark::Pass,
+                        "failed" | "flaky" | "error" | "timed_out" => Mark::Fail,
+                        "skipped" => Mark::Warn,
+                        _ => Mark::Review,
                     };
-                    let status = format!(
-                        "{}  {}/{} passed{previous}",
-                        c["status"].as_str().unwrap_or_default(),
-                        c["passed"],
-                        c["attempts"]
+                    let rate = |row: &Value| {
+                        Some(ui.rate(row["passed"].as_u64()?, row["attempts"].as_u64()?))
+                    };
+                    let current = rate(c).unwrap_or_else(|| "Unavailable".into());
+                    println!(
+                        "{}",
+                        ui.status(mark, &format!("{id}  {}", status.replace('_', " ")))
                     );
-                    let line = format!("  {id}  {status}");
-                    if console::measure_text_width(&line) > width {
-                        println!("  {id}\n{}", wrap(&format!("    {status}"), width))
-                    } else {
-                        println!("{line}")
-                    }
+                    println!(
+                        "{}",
+                        ui.field("Attempts passed", &current, rate(old).as_deref())
+                    );
                     if globals.verbose > 0 {
                         super::view::case(
                             &c["observations"],
@@ -783,7 +768,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                 }
                 if v["comparison"].is_null() {
                     if v["baseline_created"] != true && v["suite_changes"].is_null() {
-                        println!("{}", console::style("No baseline saved.").yellow().bold());
+                        println!("{}", ui.status(Mark::Warn, "No baseline saved."));
                         if awaiting_review {
                             println!("{}",wrap("A run awaiting human review cannot become an automatic baseline.",width));
                         } else {
@@ -799,14 +784,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                         ] {
                             println!("{}",wrap(line,width));
                         }
-                            println!(
-                                "{}",
-                                pair(
-                                    "Then rerun",
-                                    &console::style(rerun).cyan().to_string(),
-                                    width
-                                )
-                            );
+                            println!("{}", pair("Then rerun", &ui.command(rerun), width));
                         }
                     }
                 } else {
@@ -867,12 +845,10 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
                     "{}",
                     pair(
                         "Next",
-                        &console::style(format!(
+                        &ui.command(&format!(
                             "agc report show {}",
                             v["run_id"].as_str().unwrap_or_default()
-                        ))
-                        .cyan()
-                        .to_string(),
+                        )),
                         width
                     )
                 );
@@ -889,9 +865,10 @@ pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
 #[test]
 fn progress_counts_only_completed_attempts() {
     let mut p = Progress {
-        cases: BTreeMap::from([("a".into(), (0, 0)), ("b".into(), (0, 0))]),
+        cases: BTreeMap::from([("a".into(), 0), ("b".into(), 0)]),
         runs: 2,
         done: 0,
+        passed: 0,
     };
     let mut send = |case: &str, completed, status| {
         p.update(
@@ -900,14 +877,16 @@ fn progress_counts_only_completed_attempts() {
                 completed,
                 status,
             },
-            55,
+            Layout::plain(55),
         )
         .unwrap_or_default()
     };
-    assert!(send("a", 0, None).contains("0/4 attempts  Running"));
+    assert!(send("a", 0, None).contains("Completed 0/4 [0%]\nPassed 0/4 [0%]"));
     assert!(send("b", 1, Some(CaseStatus::Failed)).contains("1/4"));
     assert!(send("b", 1, Some(CaseStatus::Failed)).is_empty());
     assert!(send("unknown", 1, Some(CaseStatus::Passed)).is_empty());
     assert!(send("a", 1, Some(CaseStatus::Skipped)).contains("1/4"));
-    assert!(send("b", 2, Some(CaseStatus::Passed)).contains("2/4 attempts  1/2 passed"));
+    assert!(
+        send("b", 2, Some(CaseStatus::Passed)).contains("Completed 2/4 [50%]\nPassed 1/4 [25%]")
+    );
 }

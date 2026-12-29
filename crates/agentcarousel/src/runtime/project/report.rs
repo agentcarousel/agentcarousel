@@ -140,6 +140,13 @@ pub(super) fn safe(v: &Value) -> String {
         None => crate::cli::view::safe(&v.to_string()),
     }
 }
+/// Use the stored attempt population, never infer missing checks or change the record.
+pub(super) fn passed_rate(ui: crate::cli::view::Layout, row: &Value) -> String {
+    match (row["passed"].as_u64(), row["attempts"].as_u64()) {
+        (Some(p), Some(n)) => ui.rate(p, n),
+        _ => "Unavailable".into(),
+    }
+}
 pub(super) fn text(v: &Value) -> String {
     if let Some(history) = v["history"].as_array() {
         return history.iter().map(text).collect::<Vec<_>>().join("\n");
@@ -147,12 +154,12 @@ pub(super) fn text(v: &Value) -> String {
     if !v["rotations"].is_array() {
         return serde_json::to_string_pretty(v).unwrap_or_default();
     }
+    let ui = crate::cli::view::Layout::plain(80);
     let mut s = format!(
-        "AgentCarousel {}    {}    {} / {} checks passed\nRun {}    {}\n",
+        "AgentCarousel {}    {}    {} checks passed\nRun {}    {}\n",
         safe(&v["version"]),
         label(&v["exit"]),
-        v["passed"],
-        v["attempts"],
+        passed_rate(ui, v),
         safe(&v["run"]),
         safe(&v["runtime"])
     );
@@ -162,15 +169,14 @@ pub(super) fn text(v: &Value) -> String {
     for m in v["modes"].as_array().into_iter().flatten() {
         let _ = writeln!(
             s,
-            "\n{}    {}/{}    {}    baseline {}",
+            "\n{}    {}    {}    baseline {}",
             safe(&m["mode"]),
-            m["passed"],
-            m["attempts"],
+            passed_rate(ui, m),
             label(&m["exit"]),
             safe(&m["comparison"])
         );
         if let Some(reason) = m["blocked"].as_str() {
-            let _ = writeln!(s, "  {reason}");
+            let _ = writeln!(s, "  {}", crate::cli::view::safe(reason));
         }
         if m["changed"].as_array().is_some_and(|a| !a.is_empty()) {
             let _ = writeln!(s, "  Changed attempts {}", m["changed"]);
@@ -333,10 +339,11 @@ mod tests {
     }
     #[test]
     fn escape_agent_text_in_terminal_and_static_html() {
-        let data = json!({"rotations":[{"mode":"real","response":"<script>\u{1b}[1m & \"example\"","exit":1}],"modes":[{"mode":"real","exit":1}],"exit":1});
+        let data = json!({"passed":1999,"attempts":2000,"rotations":[{"mode":"real","response":"<script>\u{1b}[1m & \"example\"","exit":1}],"modes":[{"mode":"real","exit":1}],"exit":1});
         assert!(!text(&data).contains('\u{1b}'));
         let page = html(&data);
         assert!(page.contains("&lt;script&gt;") && page.contains("&amp;") && page.contains("FAIL"));
         assert!(!page.contains("<script>"));
+        assert!(page.contains("1999/2000 [&lt;100%]"));
     }
 }

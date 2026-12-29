@@ -56,10 +56,10 @@ pub(crate) fn run_project() -> Option<i32> {
     if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
     } else if let Some(error) = body["error"].as_str() {
+        use crate::cli::view::{Layout, Mark};
         eprintln!(
-            "{}  {}",
-            console::style("Error").red().bold(),
-            crate::cli::view::safe(error)
+            "{}",
+            Layout::stderr().status(Mark::Fail, &format!("Error  {error}"))
         );
     } else if !args.preview && body["next"] == "discover" {
         terminal::next(

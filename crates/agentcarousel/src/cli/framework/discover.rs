@@ -1180,13 +1180,20 @@ fn discover(
     }
     if details {
         eprintln!("Existing coverage  {reviewed_count} reviewed scenarios · {documented_matches} documented requirements with possible reviewed matches · {pending_count} pending");
-        eprintln!("New findings  {} proposed · {} skipped · {} requirements without a new or reviewed match",drafts.len(),skipped.len(),uncovered.len());
+        use super::super::view::{Layout, Mark};
+        let ui = Layout::stderr();
+        let findings = format!(
+            "New findings  {} proposed · {} skipped · {} requirements without a new or reviewed match",
+            drafts.len(), skipped.len(), uncovered.len()
+        );
+        eprintln!("{}", ui.status(Mark::Proposed, &findings));
         for entry in &matches.duplicates {
             if entry["reason"] == "same ID" {
-                eprintln!(
-                    "  ID already in use  {} matches {}. Use a new ID for a distinct scenario.",
+                let duplicate = format!(
+                    "ID already in use  {} matches {}. Use a new ID for a distinct scenario.",
                     entry["proposed"], entry["existing"]
                 );
+                eprintln!("{}", ui.status(Mark::Duplicate, &duplicate));
             }
         }
         for entry in &matches.overlaps {

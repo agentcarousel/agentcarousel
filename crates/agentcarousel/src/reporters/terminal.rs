@@ -1,4 +1,4 @@
-use crate::cli::view::safe;
+use crate::cli::view::{safe, Layout};
 use crate::core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
 use console::style;
 use serde_json::Value;
@@ -522,8 +522,8 @@ pub fn print_terminal(run: &Run, verbose: bool) {
 
     if let Some(mean) = s.mean_effectiveness_score.filter(|_| held == 0) {
         println!(
-            "  Effectiveness score: {:.2} / 1.00  {}",
-            mean,
+            "  Effectiveness score  {}  {}",
+            Layout::decimal(mean).unwrap_or_else(|| "Unavailable".into()),
             style("(weighted mean of rubric pass rates)").dim()
         );
     }
@@ -632,6 +632,13 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     println!("  ──────────────────────────────────────────────────────");
 }
 
+// Match aggregation's historical population without re-rounding the stored float.
+fn case_rate(run: &Run) -> String {
+    let s = &run.summary;
+    let eligible = s.total.saturating_sub(s.flaky).saturating_sub(s.skipped);
+    Layout::stdout().rate(s.passed.into(), eligible.into())
+}
+
 /// Quiet / condensed output: banner + pass-rate line + optional provider errors.
 pub fn print_terminal_summary(run: &Run) {
     if let Some(summary) = &run.summary.outcomes {
@@ -645,10 +652,10 @@ pub fn print_terminal_summary(run: &Run) {
         count(run.summary.total as usize, "case", "cases")
     );
     println!(
-        "{} {} (pass rate {:.0}%)",
+        "{} {} (pass rate {})",
         style("Run").bold(),
         count(run.summary.total as usize, "case", "cases"),
-        run.summary.pass_rate * 100.0
+        case_rate(run)
     );
     if run.summary.failed > 0 || run.summary.errored > 0 || run.summary.timed_out > 0 {
         println!(
@@ -733,9 +740,9 @@ fn print_rotation_summary(run: &Run) {
     }
     if attempted > 0 {
         println!(
-            "Case pass rate {:.1}% (excludes flaky and skipped cases) · recorded attempts passed {passed}/{attempted} ({:.1}%)",
-            100.0 * run.summary.pass_rate,
-            100.0 * passed as f64 / attempted as f64
+            "Case pass rate {} (excludes flaky and skipped cases)\nRecorded attempts passed {}",
+            case_rate(run),
+            Layout::stdout().rate(passed as u64, attempted as u64)
         );
     }
 }
@@ -743,7 +750,10 @@ fn print_rotation_summary(run: &Run) {
 fn print_attempts(r: &crate::core::Rotations) {
     let n = r.attempts.len();
     let p = r.count(CaseStatus::Passed);
-    let mut summary = vec![format!("{p}/{n} passed")];
+    let mut summary = vec![format!(
+        "{} passed",
+        Layout::stdout().rate(p as u64, n as u64)
+    )];
     if r.variable() {
         summary.push("variable".to_string());
     }

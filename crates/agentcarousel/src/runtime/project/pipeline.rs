@@ -148,19 +148,20 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             http: a.agent_endpoint.as_deref(),
             run_id: &run_id,
         };
-        if interactive(a) {
+        let show_progress = interactive(a) && std::io::IsTerminal::is_terminal(&std::io::stderr());
+        if show_progress {
             crate::cli::view::heading("Carousel");
         }
         for gate in gates.iter().filter(|g| g.code == 0) {
             for case in &p.suite.cases {
-                if interactive(a) {
+                if show_progress {
                     super::terminal::case_heading(case, gate.mode);
                 }
                 for n in 1..=a.runs {
                     let attempt = runner
                         .attempt(case, gate.mode, NonZeroU32::new(n).unwrap())
                         .await?;
-                    if interactive(a) {
+                    if show_progress {
                         super::terminal::attempt(&attempt, a.runs);
                     }
                     attempts.push(attempt);

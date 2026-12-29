@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "crates/agentcarousel/tests/fixtures/conflicting-instructions"
 
 
-def terminal(project, args, answers="", width=96, **settings):
+def terminal(project, args, answers="", width=96, stderr=None, **settings):
     env = dict(os.environ, TERM="xterm-256color", LANG="en_US.UTF-8",
                AGENTCAROUSEL_HISTORY_DB=str(project / "test.db"),
                XDG_CONFIG_HOME=str(project / "config"))
@@ -29,7 +29,7 @@ def terminal(project, args, answers="", width=96, **settings):
     chunks = []
     try:
         with subprocess.Popen([ROOT / "target/debug/agc", *args], cwd=project, env=env,
-                              stdin=slave, stdout=slave, stderr=slave) as proc:
+                              stdin=slave, stdout=slave, stderr=slave if stderr is None else stderr) as proc:
             os.close(slave)
             if answers:
                 os.write(master, answers.encode())
@@ -573,15 +573,15 @@ def check(root):
                                 width=44 if plain else 110, **({"NO_COLOR": "1"} if plain else {}))
         assert ("\033[" in screen) != plain, screen
         assert code == int(plain), screen
-        counts = [int(n) for n in re.findall(r"(\d+)/10 attempts", screen)]
+        counts = [int(n) for n in re.findall(r"Completed (\d+)/10 ", screen)]
         assert counts[0] == 0 and counts[-1] == 10, screen
         assert all(b-a in (0, 1) for a, b in zip(counts, counts[1:])), counts
         text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r\n", "\n").replace("\r", "\n")
-        snapshot = ("  Attempts passed\n    2/10 (20.0%)",
-                    "  Attempts passed       10/10 (100.0%)")[not plain]
+        snapshot = ("  Attempts passed\n    2/10 [20%]",
+                    "  Attempts passed       10/10 [100%]")[not plain]
         assert ("1 passed\n4 failed" if plain else "5 passed · 0 failed") in text, text
         assert "Varying replies" in text and "0/5 cases" in text, text
-        assert snapshot in text and "10/10 attempts" in text, text
+        assert snapshot in text and "Completed 10/10 [100%]" in text, text
         assert ("Regression detected" if plain else "Evaluation passed") in text, text
         assert "Evidence integrity verified (unsigned)" in text and "/run.tar.gz" in text
         assert f"Consistently passed {1 if plain else 5}" in text
@@ -630,6 +630,45 @@ def check(root):
     assert code == 0, tag
     code, result = terminal(project, [*args, "--json", "--require-baseline"])
     assert code == 1 and json.loads(result)["comparison"]["delta"]["baseline_run_id"] == failed_id, result
+    check_streams(project)
+
+
+def check_streams(project):
+    # The modified recording fails. Color must not affect the result or machine streams.
+    args = ["carousel", "--replay", "--runs", "2"]
+    config = project / "agentcarousel.toml"
+    original = config.read_text() if config.exists() else ""
+    for choice, flags, settings, colored in [
+        ("auto", [], {"COLORFGBG": "0;15"}, True),
+        ("auto", [], {"COLORFGBG": "15;0"}, True),
+        ("always", [], {"CLICOLOR": "0"}, True),
+        ("never", [], {"CLICOLOR_FORCE": "1"}, False),
+        ("always", ["--no-color"], {}, False),
+        ("always", [], {"NO_COLOR": "1"}, False),
+    ]:
+        config.write_text(original + f'\n[output]\ncolor="{choice}"\n')
+        code, out = terminal(project, args + flags, **settings)
+        assert code == 1 and ("\033[" in out) == colored, out
+        mark = "\033[1;31m✗\033[0m \033[1;31m" if colored else "[FAIL] "
+        assert mark + "Regression detected" in out or mark + "Evaluation failed" in out, out
+    with tempfile.TemporaryFile() as log:
+        code, out = terminal(project, args, stderr=log, LC_ALL="C")
+        log.seek(0)
+        captured = log.read()
+        assert code == 1 and "[FAIL]" in out and out.isascii(), out
+        assert not any(x in captured for x in (b"Completed ", b"\r", b"\x1b")), captured
+    code, out = terminal(project, args + ["--json"], CLICOLOR_FORCE="1")
+    assert code == 1 and json.loads(out)["ok"] is False and "\033" not in out, out
+    for extra, expected in [([], 1), (["--runs", "0"], 2)]:
+        command = args if not extra else args[:-2] + extra
+        proc = subprocess.run([ROOT / "target/debug/agc", *command], cwd=project,
+                              env=dict(os.environ, CI="1", CLICOLOR_FORCE="1",
+                                       AGENTCAROUSEL_HISTORY_DB=str(project / "test.db")),
+                              capture_output=True)
+        assert proc.returncode == expected and isinstance(json.loads(proc.stdout), dict), proc
+        for stream in (proc.stdout, proc.stderr):
+            assert not any(x in stream for x in (b"Completed 0/", b"\x1b", b"\r")), stream
+    config.write_text(original)
 
 
 def directory_workflow(tmp):
@@ -664,7 +703,7 @@ def directory_workflow(tmp):
             assert [c["id"] for c in json.loads((state / "suite.json").read_text())["cases"]] == ["hello"]
             step(["review", "--no-color"], "yes\nno\n", 6, "Review pending")
             step(["review"], "yes\nyes\n", 0, "Review complete")
-            out = step(["carousel", "--runs", "3"], "", 0, "3 / 3 checks passed")
+            out = step(["carousel", "--runs", "3"], "", 0, "3/3 [100%]")
             assert out.count("Hello, world!") == 3 and "1/3" in out and "3/3" in out, out
         finally:
             server.shutdown()

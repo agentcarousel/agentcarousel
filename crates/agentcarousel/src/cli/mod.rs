@@ -420,9 +420,11 @@ fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
         console::set_colors_enabled(false);
         return;
     }
-    match config.output.color.as_str() {
-        "always" => console::set_colors_enabled(true),
-        "never" => console::set_colors_enabled(false),
-        _ => {}
-    }
+    let enabled = match config.output.color.as_str() {
+        "always" => true,
+        "never" => false,
+        _ => return,
+    };
+    console::set_colors_enabled(enabled && std::io::stdout().is_terminal());
+    console::set_colors_enabled_stderr(enabled && std::io::stderr().is_terminal());
 }
