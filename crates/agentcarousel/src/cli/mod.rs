@@ -10,6 +10,7 @@ pub(crate) mod config;
 mod crosswalk;
 #[cfg(feature = "dashboard")]
 mod dashboard;
+pub mod developer;
 mod doctor;
 mod eval;
 mod exit_codes;

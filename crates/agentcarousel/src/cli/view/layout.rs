@@ -160,8 +160,16 @@ impl Layout {
     /// A label plus one atomic value, optionally preceded by a baseline.
     /// Keep long identifiers and rates intact even below their natural width.
     pub(crate) fn field(self, label: &str, value: &str, previous: Option<&str>) -> String {
+        self.styled_field(label, self.paint("1", value), previous)
+    }
+
+    /// Project and suite references use the same cell layout as other fields.
+    pub(crate) fn identifier_field(self, label: &str, value: &str) -> String {
+        self.styled_field(label, self.identifier(value), None)
+    }
+
+    fn styled_field(self, label: &str, value: String, previous: Option<&str>) -> String {
         let label = safe(label);
-        let value = self.paint("1", value);
         let pad = 22usize.saturating_sub(cells(&label)).max(2);
         let key = format!("  {label}{}", " ".repeat(pad));
         let row = format!("{key}{value}");
