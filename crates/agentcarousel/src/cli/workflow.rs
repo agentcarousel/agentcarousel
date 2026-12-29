@@ -496,7 +496,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     let integrity = verify::check_archive(&archive)?;
     rec.archive = digest(fs::read(&archive).map_err(io)?);
     if let Some((before, eligible)) = unchanged {
-        let delta = compare::build_compare_result(&before, &run, threshold, 0.05);
+        let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
         changes["unchanged_case_results"] = json!(delta
             .cases
             .iter()
@@ -518,7 +518,7 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
             .as_ref()
             .zip(run.summary.generator_model.as_ref())
             .map(|(a, b)| a != b);
-        let delta = compare::build_compare_result(&before, &run, threshold, 0.05);
+        let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
         regression = delta.regression;
         let out = dir.join("comparison.tar.gz");
         super::carousel::export(

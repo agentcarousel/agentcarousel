@@ -113,3 +113,22 @@ fn compare_checks_rates_over_the_same_cases() {
         assert_eq!(diff["data"]["cases"][0]["regression"], code == 1);
     }
 }
+
+#[test]
+fn compare_rejects_duplicate_ids_in_either_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "unique", &[case("a", "passed")]);
+    compare(dir, &["unique", "--baseline", "unique"], 0);
+    for (id, left, right) in [("first", "passed", "failed"), ("last", "failed", "passed")] {
+        save(dir, id, &[case("a", left), case("a", right)]);
+        for (a, b) in [(id, id), (id, "unique"), ("unique", id)] {
+            let result = compare(dir, &[b, "--baseline", a], 2);
+            assert_eq!(result["error"]["code"], "validation_failed");
+            assert!(result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Duplicate case ID"));
+        }
+    }
+}

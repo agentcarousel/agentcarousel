@@ -17,7 +17,7 @@ const DEFAULT_THRESHOLD: f32 = 0.05;
 /// Use `agc compare tag` to save a run as a named baseline, then compare future runs against it.
 #[derive(Debug, Parser)]
 #[command(
-    after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  4  runtime error (disk, database)\n  5  run not found in history"
+    after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  2  invalid comparison\n  4  runtime error (disk, database)\n  5  run not found in history"
 )]
 pub struct CompareArgs {
     #[command(subcommand)]
@@ -150,7 +150,21 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
         Err(code) => return code,
     };
 
-    let result = build_compare_result(&baseline, &current, args.threshold, args.significance);
+    let result = match build_compare_result(&baseline, &current, args.threshold, args.significance)
+    {
+        Ok(result) => result,
+        Err(message) => {
+            emit_error(
+                globals,
+                "compare",
+                "validation_failed",
+                &message,
+                vec![],
+                String::new(),
+            );
+            return ExitCode::ValidationFailed.as_i32();
+        }
+    };
     let regression = result.regression;
 
     if globals.json {
@@ -308,8 +322,21 @@ pub(super) fn build_compare_result(
     current: &crate::core::Run,
     threshold: f32,
     significance: f32,
-) -> CompareResult {
-    use std::collections::HashMap;
+) -> Result<CompareResult, String> {
+    use std::collections::{HashMap, HashSet};
+
+    // Saved runs may predate uniqueness checks. Never pair rows by input order.
+    for run in [baseline, current] {
+        let mut ids = HashSet::new();
+        for case in &run.cases {
+            if !ids.insert(&case.case_id.0) {
+                return Err(format!(
+                    "Duplicate case ID '{}' in run '{}'. Each case ID must be unique.",
+                    case.case_id.0, run.id.0
+                ));
+            }
+        }
+    }
 
     let baseline_cases: HashMap<&str, &CaseResult> = baseline
         .cases
@@ -381,7 +408,7 @@ pub(super) fn build_compare_result(
         || (same_coverage && pass_rate_delta < -threshold)
         || cases.iter().any(|c| c.regression);
 
-    CompareResult {
+    Ok(CompareResult {
         comparability_warnings,
         baseline_run_id: baseline.id.0.clone(),
         current_run_id: current.id.0.clone(),
@@ -396,7 +423,7 @@ pub(super) fn build_compare_result(
         p_value,
         significant,
         cases,
-    }
+    })
 }
 
 fn pass_counts(case: &CaseResult) -> Option<(usize, usize)> {
