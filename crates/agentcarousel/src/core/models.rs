@@ -572,8 +572,9 @@ pub struct Metrics {
     pub effectiveness_stddev: Option<f32>,
     #[serde(default)]
     pub runs_attempted: u32,
-    #[serde(default)]
-    pub runs_succeeded: u32,
+    /// Older records may give the attempt total without a success count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_succeeded: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_rate: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

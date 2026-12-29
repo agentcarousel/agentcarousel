@@ -616,6 +616,15 @@ def check(root):
             assert "Variant 1" in report and "No individual replies" in report
             assert "deterministic checks failed:" not in report, report
             assert "agc report show" not in report and "quarantin" not in report.lower()
+    # A filtered comparison with no common observations cannot clear a CI gate.
+    for name in ("recent-delay", "trace-at-cutoff"):
+        code, run = terminal(project, ["test", "--filter", "parcel-review/" + name, "--run-id", name])
+        assert code in (0, 1), run
+    compare = ["compare", "trace-at-cutoff", "--baseline", "recent-delay", "--no-color"]
+    code, screen = terminal(project, compare)
+    assert code == 2 and "No comparable cases" in screen and "No regression detected" not in screen, screen
+    json_code, output = terminal(project, [*compare, "--json"])
+    assert json_code == code and json.loads(output)["error"]["code"] == "no_comparable_cases", output
     # Explicit selection can deliberately supersede the passing reference.
     code, tag = terminal(project, ["compare", "tag", failed_id, "--name", "stable"])
     assert code == 0, tag

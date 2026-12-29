@@ -93,7 +93,7 @@ pub struct JudgeSettings {
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportSettings {
     pub history_db: Option<PathBuf>,
-    pub regression_threshold: f32,
+    pub regression_threshold: f64,
     pub max_history_runs: Option<u32>,
 }
 
@@ -338,7 +338,7 @@ fn apply_file_config(resolved: &mut ResolvedConfig, file: FileConfig) {
             resolved.report.history_db = Some(history_db);
         }
         if let Some(threshold) = report.regression_threshold {
-            resolved.report.regression_threshold = threshold as f32;
+            resolved.report.regression_threshold = threshold;
         }
         if let Some(max_runs) = report.max_history_runs {
             resolved.report.max_history_runs = Some(max_runs);

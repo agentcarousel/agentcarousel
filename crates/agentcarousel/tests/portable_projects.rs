@@ -1984,6 +1984,36 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
     assert_eq!(filtered["data"]["regression"], false);
 }
 
+fn weighted_case(dir: &Path, content: &str, exact: &str) {
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let source = fs::read_to_string(&fixture).unwrap();
+    let (input, _) = source.split_once("    output:").unwrap();
+    fs::write(
+        fixture,
+        format!(
+            r#"{input}    rubric:
+    - id: content
+      description: Contains the word
+      weight: {content}
+      auto_check: {{ kind: contains, value: done }}
+    - id: format
+      description: Exact reply
+      weight: {exact}
+      auto_check: {{ kind: equals, value: done }}
+"#
+        ),
+    )
+    .unwrap();
+}
+
+fn lose_exact_match(dir: &Path) {
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!"}]"#,
+    )
+    .unwrap();
+}
+
 #[test]
 fn compare_shares_carousel_threshold_with_an_optional_override() {
     let temp = tempfile::tempdir().unwrap();
@@ -1994,31 +2024,9 @@ fn compare_shares_carousel_threshold_with_an_optional_override() {
         "[report]\nregression_threshold = 0.25\n",
     )
     .unwrap();
-    let fixture = dir.join(".agc/fixtures/cases.yaml");
-    let source = fs::read_to_string(&fixture).unwrap();
-    let (input, _) = source.split_once("    output:").unwrap();
-    fs::write(
-        fixture,
-        format!(
-            r#"{input}    rubric:
-    - id: content
-      description: Contains the word
-      weight: 0.85
-      auto_check: {{ kind: contains, value: done }}
-    - id: format
-      description: Exact reply
-      weight: 0.15
-      auto_check: {{ kind: equals, value: done }}
-"#
-        ),
-    )
-    .unwrap();
+    weighted_case(&dir, "0.85", "0.15");
     let first = ok(&dir, &["carousel", "--replay", "--runs", "2"]);
-    fs::write(
-        dir.join(".agc/mocks/responses.json"),
-        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!"}]"#,
-    )
-    .unwrap();
+    lose_exact_match(&dir);
     let second = ok(
         &dir,
         &["carousel", "--replay", "--runs", "2", "--require-baseline"],
@@ -2049,4 +2057,169 @@ fn compare_shares_carousel_threshold_with_an_optional_override() {
         .code(1);
     fs::remove_file(dir.join("agentcarousel.toml")).unwrap();
     agc(&dir).args(args).assert().code(1);
+}
+
+#[test]
+fn compare_repeated_scores_round_only_after_averaging() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    weighted_case(&dir, "0.95", "0.05");
+    let full = ok(&dir, &["carousel", "--replay", "--runs", "7"]);
+    lose_exact_match(&dir);
+    let mut ids = Vec::new();
+    for n in ["5", "7"] {
+        let run = ok(
+            &dir,
+            &["carousel", "--replay", "--runs", n, "--require-baseline"],
+        );
+        let delta = &run["comparison"]["delta"];
+        assert_eq!(delta["baseline_run_id"], full["run_id"]);
+        assert_eq!(delta["overall_effectiveness_delta"], -0.05);
+        assert_eq!(delta["regression"], false);
+        ids.push(run["run_id"].as_str().unwrap().to_owned());
+    }
+    let result = ok(
+        &dir,
+        &[
+            "compare",
+            &ids[1],
+            "--baseline",
+            &ids[0],
+            "--threshold",
+            "0",
+        ],
+    );
+    assert_eq!(result["data"]["cases"][0]["delta"], 0.0);
+}
+
+#[test]
+fn compare_failed_commit_preserves_both_stable_baselines() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    weighted_case(&dir, "0.85", "0.15");
+    let run = || {
+        let output = agc(&dir)
+            .args([
+                "carousel",
+                "--replay",
+                "--runs",
+                "2",
+                "--baseline",
+                "stable",
+                "--require-baseline",
+            ])
+            .assert()
+            .code(1);
+        serde_json::from_slice::<Value>(&output.get_output().stdout).unwrap()
+    };
+    let first = ok(&dir, &["carousel", "--replay", "--runs", "2"]);
+    let a = first["run_id"].as_str().unwrap();
+    ok(&dir, &["compare", "tag", a, "--name", "stable"]);
+    lose_exact_match(&dir);
+    let second = run();
+    let b = second["run_id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+    db.execute_batch("PRAGMA journal_mode=DELETE; BEGIN; SELECT * FROM run_tags;")
+        .unwrap();
+    let rejected = agc(&dir)
+        .args(["compare", "tag", b, "--name", "stable", "--json"])
+        .assert()
+        .code(4);
+    let error: Value = serde_json::from_slice(&rejected.get_output().stdout).unwrap();
+    assert_eq!(error["error"]["code"], "runtime_error");
+    db.execute_batch("ROLLBACK").unwrap();
+    let marker = dir.join(".agc/evidence/replay-stable");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), a);
+    let third = run();
+    let c = third["run_id"].as_str().unwrap();
+    let diff = agc(&dir)
+        .args(["compare", c, "--baseline", "stable"])
+        .assert()
+        .code(1);
+    let result: Value = serde_json::from_slice(&diff.get_output().stdout).unwrap();
+    for delta in [&result["data"], &third["comparison"]["delta"]] {
+        assert_eq!(delta["baseline_run_id"], a);
+        assert_eq!(delta["current_run_id"], c);
+        assert_eq!(delta["overall_effectiveness_delta"], -0.15);
+        assert_eq!(delta["regression"], true);
+    }
+}
+
+#[test]
+fn compare_protects_tagged_runs_against_id_reuse() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let id = "1234567é-original";
+    ok(&dir, &["test", "--run-id", id]);
+    ok(&dir, &["compare", "tag", id, "--name", "stable"]);
+    lose_exact_match(&dir);
+    for command in ["test", "eval"] {
+        let rejected = agc(&dir)
+            .args([command, "--run-id", id, "--json"])
+            .assert()
+            .code(4);
+        let error: Value = serde_json::from_slice(&rejected.get_output().stdout).unwrap();
+        assert_eq!(error["error"]["code"], "runtime_error");
+    }
+    let original = ok(&dir, &["report", "show", id]);
+    assert_eq!(original["data"]["summary"]["passed"], 1);
+}
+
+#[test]
+fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let first = ok(&dir, &["carousel", "--replay"]);
+    let a = first["run_id"].as_str().unwrap();
+    let second = ok(&dir, &["carousel", "--replay"]);
+    let b = second["run_id"].as_str().unwrap();
+    ok(&dir, &["compare", "tag", b, "--name", "stable"]);
+    let marker = dir.join(".agc/evidence/replay-stable");
+    let pending = marker.with_extension("pending");
+    // Simulate a stop after the SQLite commit and before publishing the marker.
+    fs::rename(&marker, &pending).unwrap();
+    fs::write(&marker, a).unwrap();
+    for args in [
+        &["compare", b, "--baseline", "stable"][..],
+        &["carousel", "--replay", "--require-baseline"],
+        &["carousel", "--replay", "--baseline", "stable"],
+        &["compare", "tag", a, "--name", "stable"],
+    ] {
+        agc(&dir).args(args).assert().code(4);
+    }
+    assert_eq!(fs::read_to_string(&marker).unwrap(), a);
+    ok(&dir, &["compare", "tag", b, "--name", "stable"]);
+    assert!(!pending.exists());
+    assert_eq!(fs::read_to_string(&marker).unwrap(), b);
+    let result = ok(&dir, &["compare", a, "--baseline", "stable"]);
+    assert_eq!(result["data"]["baseline_run_id"], b);
+
+    fs::rename(dir.join("test.db"), dir.join("saved.db")).unwrap();
+    ok(&dir, &["compare", "tag", a, "--name", "stable"]);
+    ok(&dir, &["compare", "tag", a, "--name", "prod"]);
+    ok(&dir, &["compare", a, "--baseline-tag", "stable"]);
+    rusqlite::Connection::open(dir.join("test.db"))
+        .unwrap()
+        .execute("DELETE FROM runs", [])
+        .unwrap();
+    let result = ok(
+        &dir,
+        &[
+            "carousel",
+            "--replay",
+            "--baseline",
+            "prod",
+            "--require-baseline",
+        ],
+    );
+    assert_eq!(result["comparison"]["delta"]["baseline_run_id"], a);
+    fs::write(dir.join(first["archive"].as_str().unwrap()), b"damaged").unwrap();
+    agc(&dir)
+        .args(["compare", "tag", a, "--name", "stable"])
+        .assert()
+        .code(4);
 }

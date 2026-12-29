@@ -145,7 +145,14 @@ pub fn run_test(args: TestArgs, config: &ResolvedConfig, globals: &GlobalOptions
     let mut run = runtime.block_on(run_fixtures(fixtures, runner_config));
     run.subject = Some(subject);
 
-    let _ = persist_run(&run);
+    if let Err(err) = persist_run(&run) {
+        return super::output::failure(
+            globals.json,
+            "test",
+            ExitCode::RuntimeError,
+            err.to_string(),
+        );
+    }
 
     let blocks_test = |case: &crate::core::CaseResult| {
         super::severity::is_failed_status(case)

@@ -194,6 +194,19 @@ pub(super) fn generate(
         );
     }
 
+    for source in sources.values() {
+        if let Some(case) = source
+            .run
+            .cases
+            .iter()
+            .find(|c| c.metrics.runs_attempted > 0 && c.metrics.runs_succeeded.is_none())
+        {
+            return Err(format!(
+                "Missing success count for case '{}' in run '{}'",
+                case.case_id.0, source.run.id.0
+            ));
+        }
+    }
     let mapping_digest = format!("sha256:{}", digest(&raw));
     let run_index: Vec<_> = sources
         .values()
@@ -396,7 +409,7 @@ fn collect_cases<'a>(
                     case_id: &case.case_id.0,
                     outcome: &case.status,
                     attempts: case.metrics.runs_attempted,
-                    successes: case.metrics.runs_succeeded,
+                    successes: case.metrics.runs_succeeded.unwrap_or_default(),
                     evaluator: case
                         .eval_scores
                         .as_ref()

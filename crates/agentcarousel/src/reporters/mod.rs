@@ -8,7 +8,7 @@ pub(crate) mod terminal;
 
 pub(crate) use history::{
     fetch_baseline, fetch_with_capture, history_path, inspect_run, omit_responses, prepare_run,
-    tag_with_pin, HISTORY_DB,
+    project_baseline_id, tag_with_pin, HISTORY_DB,
 };
 pub use history::{
     fetch_run, find_previous_run, find_tagged_run, list_full_runs, list_full_runs_by_skill,

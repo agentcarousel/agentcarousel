@@ -94,9 +94,83 @@ fn compare_preserves_each_runs_attempts() {
         ("skipped", case("a", "skipped")),
     ] {
         save(dir, id, &[row]);
-        let result = compare(dir, &[id, "--baseline", "counts"], 0);
-        assert!(result["data"]["cases"][0]["pass_rate_delta"].is_null());
+        let result = compare(dir, &[id, "--baseline", "counts"], 2);
+        assert_eq!(result["error"]["code"], "no_comparable_cases");
     }
+}
+
+#[test]
+fn compare_uses_complete_counts_when_only_some_attempts_survive() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "base", &[counted(2, 3)]);
+    for (id, successes, retained, code) in [
+        ("drop", 1, "passed", 1),
+        ("same", 2, "failed", 0),
+        ("zero", 0, "failed", 1),
+    ] {
+        let mut row = counted(successes, 3);
+        row["metrics"]["rotations_v1"] = json!({"required":[],"forbidden":[],
+            "attempts":[{"status":retained,"observed_calls":[],"simulated_results":0}]});
+        save(dir, id, &[row]);
+        for (a, b, sign, rc) in [("base", id, 1.0, code), (id, "base", -1.0, 0)] {
+            let result = compare(dir, &[b, "--baseline", a], rc);
+            let case = &result["data"]["cases"][0];
+            let expected = sign * (successes as f64 - 2.0) / 3.0;
+            assert!((case["pass_rate_delta"].as_f64().unwrap() - expected).abs() < 1e-6);
+            if successes == 2 {
+                assert!(case["behavior_change"].is_null());
+            }
+        }
+    }
+    let mut partial = counted(0, 3);
+    partial["metrics"]
+        .as_object_mut()
+        .unwrap()
+        .remove("runs_succeeded");
+    save(dir, "partial", &[partial.clone()]);
+    compare(dir, &["partial", "--baseline", "base"], 2);
+    // A different matched case still supplies useful evidence.
+    save(dir, "both", &[counted(2, 3), case("b", "passed")]);
+    save(dir, "some", &[partial, case("b", "passed")]);
+    let result = compare(dir, &["some", "--baseline", "both"], 0);
+    assert_eq!(result["data"]["comparable_cases"], 1);
+    assert!(result["data"]["cases"][0]["pass_rate_delta"].is_null());
+}
+
+#[test]
+fn compare_recomputes_summary_pass_rates_from_the_cases() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for id in ["original", "stale"] {
+        save(dir, id, &[case("a", "passed")]);
+    }
+    Connection::open(dir.join("history.db"))
+        .unwrap()
+        .execute(
+            "UPDATE runs SET run_json=json_set(run_json,'$.summary.pass_rate',0) WHERE id='stale'",
+            [],
+        )
+        .unwrap();
+    let result = compare(dir, &["stale", "--baseline", "original"], 0);
+    assert_eq!(result["data"]["pass_rate_delta"], 0.0);
+}
+
+#[test]
+fn compare_keeps_case_regressions_when_the_mean_change_is_insignificant() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut rows = ["a", "b", "c", "d", "e"].map(|id| scored(id, 1.0));
+    save(dir, "before", &rows);
+    rows[4] = scored("e", 0.98);
+    rows[4]["status"] = json!("failed");
+    save(dir, "after", &rows);
+    let result = compare(dir, &["after", "--baseline", "before"], 1);
+    let data = &result["data"];
+    assert_eq!(data["significant"], false);
+    assert_eq!(data["overall_effectiveness_delta"], -0.004);
+    assert_eq!(data["cases"][4]["pass_rate_delta"], -1.0);
+    assert_eq!(data["cases"][4]["regression"], true);
 }
 
 #[test]
@@ -195,8 +269,14 @@ fn compare_resolves_exact_ids_and_tags_before_unique_prefixes() {
         assert_eq!(result["data"]["baseline_run_id"], "run-base");
     }
     save(dir, "stable", &[case("a", "failed")]);
-    let exact = compare(dir, &["--latest", "--baseline", "stable"], 0);
-    assert_eq!(exact["data"]["baseline_run_id"], "stable");
+    let conflict = compare(dir, &["--latest", "--baseline", "stable"], 2);
+    assert_eq!(conflict["error"]["code"], "ambiguous_run");
+    let tagged = compare(dir, &["stable", "--baseline-tag", "stable"], 1);
+    assert_eq!(tagged["data"]["baseline_run_id"], "run-base");
+    compare(dir, &["run-base", "--baseline-tag", "run-base"], 5);
+    compare(dir, &["stable", "--baseline", "stab"], 2);
+    compare(dir, &["run-base", "--baseline", "run-base"], 0);
+    compare(dir, &["run-base", "--baseline-tag", "stable"], 0);
 }
 
 #[test]
@@ -291,13 +371,26 @@ fn compare_uses_only_matched_scores_for_effectiveness() {
         assert_eq!(data["current_mean_effectiveness"], value);
     }
     save(dir, "other", &[scored("c", 0.0)]);
-    let result = compare(dir, &["other", "--baseline", "all"], 0);
-    let data = &result["data"];
-    assert!(data["overall_effectiveness_delta"].is_null());
-    assert!(data["p_value"].is_null());
-    assert!(data["comparability_warnings"]
-        .to_string()
-        .contains("No cases have scores"));
+    let result = compare(dir, &["other", "--baseline", "all"], 2);
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "no_comparable_cases");
+    assert!(result["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("other"));
+    save(
+        dir,
+        "score-only",
+        &[{
+            let mut row = scored("a", 0.5);
+            row["status"] = json!("flaky");
+            row
+        }],
+    );
+    let result = compare(dir, &["score-only", "--baseline", "all"], 0);
+    assert_eq!(result["data"]["comparable_cases"], 1);
+    assert_eq!(result["data"]["cases"][0]["delta"], 0.0);
+    assert!(result["data"]["cases"][0]["pass_rate_delta"].is_null());
 }
 
 #[test]
@@ -329,10 +422,75 @@ fn compare_honors_decimal_boundaries_without_masking_small_losses() {
     save(dir, "tiny", &[scored("a", 0.99999994)]);
     compare(
         dir,
+        &[
+            "limit",
+            "--baseline",
+            "perfect",
+            "--threshold",
+            "0.0499999999",
+        ],
+        1,
+    );
+    compare(
+        dir,
         &["tiny", "--baseline", "perfect", "--threshold", "0"],
         1,
     );
     compare(dir, &["tiny", "--baseline", "tiny", "--threshold", "0"], 0);
+}
+
+#[test]
+fn compare_breaks_timestamp_ties_in_history_order() {
+    for (older, immediate, expected) in [("failed", "passed", 1), ("passed", "failed", 0)] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        save(dir, "older", &[case("a", older)]);
+        save(dir, "immediate", &[case("a", immediate)]);
+        save(dir, "current", &[case("a", "failed")]);
+        let db = Connection::open(dir.join("history.db")).unwrap();
+        db.execute("UPDATE runs SET started_at=(SELECT started_at FROM runs WHERE id='current') WHERE id='immediate'", []).unwrap();
+        for args in [&[][..], &["--latest"], &["current"]] {
+            let result = compare(dir, args, expected);
+            assert_eq!(result["data"]["baseline_run_id"], "immediate");
+            assert_eq!(result["data"]["current_run_id"], "current");
+        }
+        let previous = compare(dir, &["immediate"], 1 - expected);
+        assert_eq!(previous["data"]["baseline_run_id"], "older");
+    }
+}
+
+#[test]
+fn compare_keeps_the_finer_scores_decimal_places() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for (id, value) in [
+        ("full", 1.0),
+        ("small", 0.051),
+        ("limit", 0.001),
+        ("below", 0.000999999),
+        ("tiny", 0.000000001),
+    ] {
+        let mut row = scored("a", value);
+        row["status"] = json!("passed");
+        save(dir, id, &[row]);
+    }
+    compare(dir, &["limit", "--baseline", "small"], 0);
+    let drop = compare(dir, &["below", "--baseline", "small"], 1);
+    assert_eq!(drop["data"]["cases"][0]["delta"], -0.050000001);
+    let boundary = compare(
+        dir,
+        &["tiny", "--baseline", "full", "--threshold", "0.999999999"],
+        0,
+    );
+    assert_eq!(
+        boundary["data"]["overall_effectiveness_delta"],
+        -0.999999999
+    );
+    for (id, value) in [("before", 1.0), ("after", 0.95)] {
+        save(dir, id, &["a", "b", "c"].map(|key| scored(key, value)));
+    }
+    let same = compare(dir, &["after", "--baseline", "before"], 0);
+    assert_eq!(same["data"]["overall_effectiveness_delta"], -0.05);
 }
 
 #[test]

@@ -615,7 +615,14 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
     ));
 
-    let _ = persist_run(&run);
+    if let Err(err) = persist_run(&run) {
+        return super::output::failure(
+            globals.json,
+            "eval",
+            ExitCode::RuntimeError,
+            err.to_string(),
+        );
+    }
     // Only verbose history inspection and explicit exports expose extra replies.
     if args.capture_responses {
         crate::reporters::omit_responses(&mut run);
