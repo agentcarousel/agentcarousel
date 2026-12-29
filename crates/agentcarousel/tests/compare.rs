@@ -164,3 +164,46 @@ fn compare_distinguishes_missing_and_unreadable_history() {
     db.execute("UPDATE runs SET run_json = '{}'", []).unwrap();
     compare(dir, &["--latest"], 4);
 }
+
+#[test]
+fn compare_resolves_exact_ids_and_tags_before_unique_prefixes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "run-base", &[case("a", "passed")]);
+    let tagged = compare(dir, &["tag", "run-", "--name", "stable"], 0);
+    assert_eq!(tagged["data"]["run_id"], "run-base");
+    for id in ["run-other", "stable-candidate"] {
+        save(dir, id, &[case("a", "failed")]);
+    }
+    compare(dir, &["run-", "--baseline", "run-base"], 2);
+    compare(dir, &["--latest", "--baseline", "run-"], 2);
+    for (id, code) in [("run-", 2), ("missing", 5), ("run_%", 5)] {
+        compare(dir, &["tag", id, "--name", "stable"], code);
+    }
+    // A broken project index must also leave the existing SQLite tag intact.
+    let index = dir.join(".agc/evidence/run-other");
+    std::fs::create_dir_all(&index).unwrap();
+    std::fs::write(index.join("index.json"), "{}").unwrap();
+    compare(dir, &["tag", "run-other", "--name", "stable"], 4);
+    for spec in ["stable", "run-b", "run-base"] {
+        let result = compare(dir, &["--latest", "--baseline", spec], 1);
+        assert_eq!(result["data"]["baseline_run_id"], "run-base");
+    }
+    save(dir, "stable", &[case("a", "failed")]);
+    let exact = compare(dir, &["--latest", "--baseline", "stable"], 0);
+    assert_eq!(exact["data"]["baseline_run_id"], "stable");
+}
+
+#[test]
+fn compare_never_follows_a_deleted_tag_target_as_a_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    save(dir, "old", &[case("a", "passed")]);
+    compare(dir, &["tag", "old", "--name", "prod"], 0);
+    save(dir, "old-new", &[case("a", "failed")]);
+    Connection::open(dir.join("history.db"))
+        .unwrap()
+        .execute("DELETE FROM runs WHERE id='old'", [])
+        .unwrap();
+    compare(dir, &["--latest", "--baseline", "prod"], 5);
+}

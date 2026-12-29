@@ -388,11 +388,17 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f32) -> Result<Valu
     let selected = if stable.exists() && a.baseline.as_deref().is_none_or(|n| n == "stable") {
         Some(fs::read_to_string(&stable).map_err(io)?)
     } else if let Some(name) = a.baseline {
-        Some(
-            reporters::find_tagged_run(&name)
-                .map_err(|e| e.to_string())?
-                .unwrap_or(name),
-        )
+        // Exact project IDs work even when only the archive was restored.
+        if directory(&name).is_ok_and(|dir| dir.join("index.json").exists()) {
+            Some(name)
+        } else {
+            Some(
+                reporters::fetch_baseline(&name)
+                    .map_err(|e| e.to_string())?
+                    .id
+                    .0,
+            )
+        }
     } else if marker.exists() {
         Some(fs::read_to_string(&marker).map_err(io)?)
     } else {

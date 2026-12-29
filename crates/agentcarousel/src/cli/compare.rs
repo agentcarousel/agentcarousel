@@ -1,6 +1,6 @@
 use crate::core::{CaseResult, CaseStatus};
 use crate::reporters::{
-    fetch_run, find_previous_run, find_tagged_run, list_runs, tag_run, HistoryError,
+    fetch_baseline, fetch_run, find_previous_run, list_runs, tag_with_pin, HistoryError,
 };
 use clap::{Parser, Subcommand};
 use console::style;
@@ -33,7 +33,8 @@ pub struct CompareArgs {
     #[arg(short = 'l', long, conflicts_with = "run_id")]
     latest: bool,
 
-    /// Baseline run id or named tag to compare against.
+    /// Baseline to compare against. Exact run IDs take precedence over named tags,
+    /// followed by unique run ID prefixes.
     #[arg(long)]
     baseline: Option<String>,
 
@@ -103,42 +104,26 @@ pub fn run_compare(args: CompareArgs, globals: &GlobalOptions) -> i32 {
 }
 
 fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
-    {
-        // Local SQLite tag
-        match tag_run(name, run_id)
-            .map_err(|err| err.to_string())
-            .and_then(|_| {
-                if name == "stable" {
-                    super::workflow::pin_stable(run_id)?;
-                }
-                Ok(())
-            }) {
-            Ok(()) => {
-                if globals.json {
-                    JsonOutput::ok(
-                        "compare tag",
-                        serde_json::json!({ "name": name, "run_id": run_id }),
-                    )
-                    .print();
-                } else {
-                    println!("tagged run {run_id} as '{name}'");
-                }
-                ExitCode::Ok.as_i32()
-            }
-            Err(err) => {
-                if globals.json {
-                    JsonOutput::err(
-                        "compare tag",
-                        JsonError::new("runtime_error", err.to_string()),
-                    )
-                    .print();
-                } else {
-                    eprintln!("error: {err}");
-                }
-                ExitCode::RuntimeError.as_i32()
-            }
+    let tagged = tag_with_pin(name, run_id, |id| {
+        if name == "stable" {
+            super::workflow::pin_stable(id)?;
         }
+        Ok(())
+    });
+    let id = match tagged {
+        Ok(id) => id,
+        Err(err) => return history_error(globals, "compare tag", err),
+    };
+    if globals.json {
+        JsonOutput::ok(
+            "compare tag",
+            serde_json::json!({ "name": name, "run_id": id }),
+        )
+        .print();
+    } else {
+        println!("tagged run {id} as '{name}'");
     }
+    ExitCode::Ok.as_i32()
 }
 
 fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
@@ -177,6 +162,7 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
 
 fn history_error(globals: &GlobalOptions, command: &'static str, err: HistoryError) -> i32 {
     let (code, status) = match err {
+        HistoryError::Ambiguous(_) => ("ambiguous_run", ExitCode::ValidationFailed),
         HistoryError::NotFound(_) => ("run_not_found", ExitCode::NotFound),
         _ => ("runtime_error", ExitCode::RuntimeError),
     };
@@ -222,15 +208,7 @@ fn resolve_baseline(
     globals: &GlobalOptions,
 ) -> Result<crate::core::Run, i32> {
     if let Some(spec) = baseline_arg {
-        let result = match fetch_run(spec) {
-            Err(err @ HistoryError::NotFound(_)) => match find_tagged_run(spec) {
-                Ok(Some(id)) => fetch_run(&id),
-                Ok(None) => Err(err),
-                Err(other) => Err(other),
-            },
-            result => result,
-        };
-        return result.map_err(|err| history_error(globals, "compare", err));
+        return fetch_baseline(spec).map_err(|err| history_error(globals, "compare", err));
     }
 
     // Auto-baseline: most recent prior run for same skill

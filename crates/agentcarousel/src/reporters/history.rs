@@ -15,6 +15,12 @@ pub struct RunListing {
 pub enum HistoryError {
     #[error("Run '{0}' not found in history database.")]
     NotFound(String),
+    #[error("Run prefix '{0}' matches multiple runs. Use the full run ID.")]
+    Ambiguous(String),
+    #[error("Stored run ID does not match history key '{0}'.")]
+    MismatchedId(String),
+    #[error("Could not pin baseline: {0}")]
+    Pin(String),
     #[error("failed to open history db at {path}: {source}")]
     OpenError {
         path: PathBuf,
@@ -26,7 +32,10 @@ pub enum HistoryError {
         source: rusqlite::Error,
     },
     #[error("failed to run history query: {source}")]
-    QueryError { source: rusqlite::Error },
+    QueryError {
+        #[from]
+        source: rusqlite::Error,
+    },
     #[error("failed to parse run json: {source}")]
     ParseError { source: serde_json::Error },
 }
@@ -141,40 +150,55 @@ pub fn find_previous_run(
     Ok(None)
 }
 
-/// Stores a named tag pointing to `run_id` (upserts — last write wins).
+/// Store a canonical run ID, even when the user supplied a short prefix.
 pub fn tag_run(name: &str, run_id: &str) -> Result<(), HistoryError> {
-    let conn = open_connection()?;
+    tag_with_pin(name, run_id, |_| Ok(())).map(|_| ())
+}
+
+pub(crate) fn tag_with_pin(
+    name: &str,
+    run_id: &str,
+    pin: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<String, HistoryError> {
+    let mut conn = open_connection()?;
     ensure_runs_table(&conn)?;
+    let tx = conn.transaction()?;
+    let id = resolve_id(&tx, run_id, false)?;
+    // Check that the selected row is readable before replacing an existing tag.
+    read_exact(&tx, &id, false)?;
+    ensure_tags_table(&tx)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO run_tags (name, run_id) VALUES (?1, ?2)",
+        params![name, id],
+    )?;
+    // Roll back the history change if the project refuses the pin.
+    pin(&id).map_err(HistoryError::Pin)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn ensure_tags_table(conn: &Connection) -> Result<(), HistoryError> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS run_tags (name TEXT PRIMARY KEY, run_id TEXT NOT NULL)",
         [],
-    )
-    .map_err(|source| HistoryError::QueryError { source })?;
-    conn.execute(
-        "INSERT OR REPLACE INTO run_tags (name, run_id) VALUES (?1, ?2)",
-        params![name, run_id],
-    )
-    .map_err(|source| HistoryError::QueryError { source })?;
+    )?;
     Ok(())
 }
 
 /// Returns the run ID stored under `name`, or `None` if the tag does not exist.
 pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
-    let conn = open_connection()?;
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS run_tags (name TEXT PRIMARY KEY, run_id TEXT NOT NULL)",
-        [],
-    )
-    .map_err(|source| HistoryError::QueryError { source })?;
-    let result = conn
+    tagged_id(&open_connection()?, name)
+}
+
+fn tagged_id(conn: &Connection, name: &str) -> Result<Option<String>, HistoryError> {
+    ensure_tags_table(conn)?;
+    Ok(conn
         .query_row(
             "SELECT run_id FROM run_tags WHERE name = ?1",
             [name],
-            |row| row.get::<_, String>(0),
+            |row| row.get(0),
         )
-        .optional()
-        .map_err(|source| HistoryError::QueryError { source })?;
-    Ok(result)
+        .optional()?)
 }
 
 /// Inspect one exact ID without creating a database, migrating tables or
@@ -213,27 +237,58 @@ pub fn fetch_run(run_id: &str) -> Result<Run, HistoryError> {
 pub(crate) fn fetch_with_capture(run_id: &str, include: bool) -> Result<Run, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
+    let id = resolve_id(&conn, run_id, false)?;
+    read_exact(&conn, &id, include)
+}
 
-    // Exact match first, then prefix match (allows short prefixes for older 26-char IDs).
-    let json: Option<String> = conn
-        .query_row("SELECT run_json FROM runs WHERE id = ?1", [run_id], |row| {
+pub(crate) fn fetch_baseline(spec: &str) -> Result<Run, HistoryError> {
+    let conn = open_connection()?;
+    ensure_runs_table(&conn)?;
+    let id = resolve_id(&conn, spec, true)?;
+    read_exact(&conn, &id, false)
+}
+
+fn resolve_id(conn: &Connection, spec: &str, allow_tag: bool) -> Result<String, HistoryError> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1)",
+        [spec],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(spec.into());
+    }
+    if allow_tag {
+        if let Some(id) = tagged_id(conn, spec)? {
+            // Never reinterpret a deleted target as a prefix of a newer run.
+            return Ok(id);
+        }
+    }
+    // Preserve ASCII case-insensitive short IDs. Treat % and _ as literal text.
+    let mut stmt = conn.prepare(
+        "SELECT id FROM runs WHERE length(?1) > 0 AND substr(id,1,length(?1)) = ?1 COLLATE NOCASE LIMIT 2"
+    )?;
+    let mut rows = stmt.query([spec])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| HistoryError::NotFound(spec.into()))?;
+    let id = row.get(0)?;
+    if rows.next()?.is_some() {
+        return Err(HistoryError::Ambiguous(spec.into()));
+    }
+    Ok(id)
+}
+
+fn read_exact(conn: &Connection, id: &str, include: bool) -> Result<Run, HistoryError> {
+    let json: String = conn
+        .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
             row.get(0)
         })
-        .optional()
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let json = match json {
-        Some(json) => json,
-        None => conn
-            .query_row(
-                "SELECT run_json FROM runs WHERE id LIKE ?1 ORDER BY started_at DESC LIMIT 1",
-                [format!("{run_id}%")],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|source| HistoryError::QueryError { source })?
-            .ok_or_else(|| HistoryError::NotFound(run_id.into()))?,
-    };
-    parse_with_capture(&json, include)
+        .optional()?
+        .ok_or_else(|| HistoryError::NotFound(id.into()))?;
+    let run = parse_with_capture(&json, include)?;
+    if run.id.0 != id {
+        return Err(HistoryError::MismatchedId(id.into()));
+    }
+    Ok(run)
 }
 
 /// Deserialize a stored run and re-apply secret scrubbing, so runs recorded

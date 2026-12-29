@@ -278,7 +278,7 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
         &[
             "compare",
             "tag",
-            second["run_id"].as_str().unwrap(),
+            &second["run_id"].as_str().unwrap()[..8],
             "--name",
             "stable",
         ],
