@@ -465,12 +465,13 @@ fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
 }
 
 fn print_compare_terminal(result: &CompareResult) {
+    let short_id = |id: &str| super::view::safe(&id.chars().take(8).collect::<String>());
     let skill = result.skill_or_agent.as_deref().unwrap_or("unknown");
     println!(
         "\n  Comparing run {} → {}  ({})\n",
-        &result.baseline_run_id[..result.baseline_run_id.len().min(8)],
-        &result.current_run_id[..result.current_run_id.len().min(8)],
-        skill,
+        short_id(&result.baseline_run_id),
+        short_id(&result.current_run_id),
+        super::view::safe(skill),
     );
 
     for warning in &result.comparability_warnings {

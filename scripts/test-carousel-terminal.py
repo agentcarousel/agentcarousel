@@ -587,10 +587,19 @@ def check(root):
         assert f"Consistently passed {1 if plain else 5}" in text
         assert marker.read_text() != failed_id and "No baseline saved." not in text
         # Plain test runs record verdicts without effectiveness scores.
-        code, tested = terminal(project, ["test", "--run-id", f"test-{version}"])
+        # Byte eight falls inside a multibyte character in each ID.
+        baseline_id = "1234567é-original"
+        current_id = "7654321界-modified"
+        code, tested = terminal(project, ["test", "--run-id", current_id if plain else baseline_id])
         assert code == int(plain), tested
         if plain:
-            code, diff = terminal(project, ["compare", "--latest", "--baseline", "test-original", "--no-color"])
+            compare = ["compare", "--latest", "--baseline", baseline_id, "--no-color"]
+            code, diff = terminal(project, compare)
+            assert "1234567é → 7654321界" in diff, diff
+            json_code, output = terminal(project, [*compare, "--json"])
+            data = json.loads(output)["data"]
+            assert json_code == code and data["regression"] is True, output
+            assert (data["baseline_run_id"], data["current_run_id"]) == (baseline_id, current_id), output
             assert code == 1 and "Exit 1" in diff and "No regression detected" not in diff, diff
             assert "parcel-review/trace-at-cutoff" in diff and "-80.0 pp" in diff, diff
             assert "right decision" in text and text.count("    Received") == 1, text
