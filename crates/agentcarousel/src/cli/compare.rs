@@ -10,8 +10,6 @@ use super::exit_codes::ExitCode;
 use super::output::{JsonError, JsonOutput};
 use super::GlobalOptions;
 
-const DEFAULT_THRESHOLD: f32 = 0.05;
-
 /// Check whether a new run is better or worse than a saved baseline.
 ///
 /// agc compare looks at pass rate, effectiveness scores, and per-case status changes between two runs and reports any regressions. Use it as a CI gate to catch quality drops before they reach production.
@@ -40,8 +38,9 @@ pub struct CompareArgs {
 
     /// Maximum allowed drop in pass rate or effectiveness, overall or for
     /// a matched case. A value of 0.05 allows five percentage points.
-    #[arg(long, default_value_t = DEFAULT_THRESHOLD)]
-    threshold: f32,
+    /// Defaults to report.regression_threshold in the project, or 0.05.
+    #[arg(long)]
+    threshold: Option<f32>,
 
     /// With at least five matched scores, the overall effectiveness drop
     /// also requires a Mann-Whitney U p-value below this level.
@@ -96,11 +95,12 @@ pub struct CaseCompare {
     pub regression: bool,
 }
 
-pub fn run_compare(args: CompareArgs, globals: &GlobalOptions) -> i32 {
+pub fn run_compare(args: CompareArgs, globals: &GlobalOptions, project_threshold: f32) -> i32 {
     if let Some(CompareCommand::Tag { run_id, name }) = args.command {
         return run_tag(&run_id, &name, globals);
     }
-    run_compare_runs(args, globals)
+    let threshold = args.threshold.unwrap_or(project_threshold);
+    run_compare_runs(args, globals, threshold)
 }
 
 fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
@@ -126,7 +126,7 @@ fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
     ExitCode::Ok.as_i32()
 }
 
-fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
+fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions, threshold: f32) -> i32 {
     let current = match resolve_current_run(args.run_id.as_deref(), args.latest, globals) {
         Ok(r) => r,
         Err(code) => return code,
@@ -137,8 +137,7 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions) -> i32 {
         Err(code) => return code,
     };
 
-    let result = match build_compare_result(&baseline, &current, args.threshold, args.significance)
-    {
+    let result = match build_compare_result(&baseline, &current, threshold, args.significance) {
         Ok(result) => result,
         Err(message) => {
             emit_error(globals, "compare", "validation_failed", &message, vec![]);

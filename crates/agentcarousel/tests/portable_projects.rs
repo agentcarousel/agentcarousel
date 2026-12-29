@@ -1981,3 +1981,70 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
     assert_eq!(filtered["data"]["pass_rate_delta"], -0.5);
     assert_eq!(filtered["data"]["regression"], false);
 }
+
+#[test]
+fn compare_shares_carousel_threshold_with_an_optional_override() {
+    let temp = tempfile::tempdir().unwrap();
+    setup(temp.path());
+    let dir = temp.path().join("demo");
+    fs::write(
+        dir.join("agentcarousel.toml"),
+        "[report]\nregression_threshold = 0.25\n",
+    )
+    .unwrap();
+    let fixture = dir.join(".agc/fixtures/cases.yaml");
+    let source = fs::read_to_string(&fixture).unwrap();
+    let (input, _) = source.split_once("    output:").unwrap();
+    fs::write(
+        fixture,
+        format!(
+            r#"{input}    rubric:
+    - id: content
+      description: Contains the word
+      weight: 0.85
+      auto_check: {{ kind: contains, value: done }}
+    - id: format
+      description: Exact reply
+      weight: 0.15
+      auto_check: {{ kind: equals, value: done }}
+"#
+        ),
+    )
+    .unwrap();
+    let first = ok(&dir, &["carousel", "--replay", "--runs", "2"]);
+    fs::write(
+        dir.join(".agc/mocks/responses.json"),
+        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!"}]"#,
+    )
+    .unwrap();
+    let second = ok(
+        &dir,
+        &["carousel", "--replay", "--runs", "2", "--require-baseline"],
+    );
+    let args = [
+        "compare",
+        second["run_id"].as_str().unwrap(),
+        "--baseline",
+        first["run_id"].as_str().unwrap(),
+    ];
+    let result = ok(&dir, &args);
+    let carousel = &second["comparison"]["delta"];
+    assert_eq!(carousel["threshold"], 0.25);
+    assert_eq!(carousel["regression"], false);
+    for key in [
+        "current_run_id",
+        "baseline_run_id",
+        "threshold",
+        "regression",
+        "overall_effectiveness_delta",
+    ] {
+        assert_eq!(result["data"][key], carousel[key], "{key}");
+    }
+    agc(&dir)
+        .args(args)
+        .args(["--threshold", "0.05"])
+        .assert()
+        .code(1);
+    fs::remove_file(dir.join("agentcarousel.toml")).unwrap();
+    agc(&dir).args(args).assert().code(1);
+}
