@@ -208,7 +208,7 @@ impl Args {
         let reports = self.html.is_some() || self.evidence.is_some();
         let baseline = self.baseline.is_some() || self.require_baseline;
         let conflict = "Incompatible run options. Check agc run --help.";
-        if self.batch && reports
+        if self.batch && (reports || e.run_id.is_some())
             || self.html.is_some() && self.html == self.evidence
             || self.batch && (adapter || s.fail_fast || self.judge_recordings)
             || e.filter_tags.is_some() && s.tag.is_some()
@@ -414,7 +414,7 @@ fn load_record(id: &str) -> Result<Record, String> {
     }
     Ok(rec)
 }
-fn has_archive(id: &str) -> Result<bool, String> {
+pub(super) fn has_archive(id: &str) -> Result<bool, String> {
     if !valid_carousel_id(id) {
         return Ok(false);
     }
@@ -442,11 +442,12 @@ fn read_archive(previous: &Record) -> Result<(Run, PathBuf), String> {
     Ok((before, archive))
 }
 
-pub(super) fn restored_run(id: &str) -> Result<Option<Run>, String> {
+pub(super) fn restored_run(id: &str) -> Result<Option<(Run, String)>, String> {
     if !has_archive(id)? {
         return Ok(None);
     }
-    Ok(Some(read_archive(&load_record(id)?)?.0))
+    let record = load_record(id)?;
+    Ok(Some((read_archive(&record)?.0, record.archive)))
 }
 
 const MODES: [&str; 4] = ["live", "agent", "replay", "fixture"];
@@ -1090,6 +1091,7 @@ fn execute(
         Some(&archive),
     )?;
     rec.archive = digest(fs::read(&archive).map_err(io)?);
+    reporters::bind_archive(&rec.id, &rec.archive).map_err(|e| e.to_string())?;
     if let Some((before, eligible)) = unchanged {
         let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
         changes["unchanged_case_results"] = json!(delta

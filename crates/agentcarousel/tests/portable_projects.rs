@@ -2411,3 +2411,216 @@ fn reviewed(dir: &Path, args: &[&str]) -> Command {
         .args(["--approve-plan", preview["sha256"].as_str().unwrap()]);
     cmd
 }
+
+#[test]
+fn spin_identity_race() {
+    for (split, changed, independent) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        setup(root);
+        let mut server = mockito::Server::new();
+        let request = server
+            .mock("POST", "/api/chat")
+            .with_body(r#"{"message":{"content":"done"}}"#)
+            .expect(1)
+            .create();
+        let endpoint = format!("{}/api/chat", server.url());
+        let history = root.join("test.db");
+        let metrics = if split {
+            root.join("metrics.db")
+        } else {
+            history.clone()
+        };
+        let attempt = |model: &str| {
+            let mut c = agc(root);
+            c.env("AGENTCAROUSEL_METRICS_DB", &metrics)
+                .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+                .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+                .args([
+                    "run",
+                    "demo",
+                    "--run-id",
+                    "shared",
+                    "--repeat",
+                    "1",
+                    "--model",
+                    model,
+                    "--generator-endpoint",
+                    &endpoint,
+                    "--json",
+                ])
+                .reviewed_fixture();
+            c
+        };
+        let mut a = attempt("ollama/test");
+        let mut b = attempt(if changed {
+            "ollama/other"
+        } else {
+            "ollama/test"
+        });
+        let other = root.join("other.db");
+        if independent {
+            b.env("AGENTCAROUSEL_HISTORY_DB", &other);
+        }
+        assert!(!history.exists() && !metrics.exists());
+        let mut exits = std::thread::scope(|s| {
+            let left = s.spawn(move || a.output().unwrap());
+            let right = b.output().unwrap();
+            [left.join().unwrap(), right].map(|o| {
+                let code = o.status.code().unwrap();
+                if code == 4 {
+                    let error: Value = serde_json::from_slice(&o.stdout).unwrap();
+                    assert!(
+                        error["error"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Run ID already used"),
+                        "{o:?}"
+                    );
+                }
+                code
+            })
+        });
+        exits.sort();
+        assert_eq!(exits, [0, 4]);
+        let mut winner = &history;
+        if independent {
+            let count = |path: &Path| {
+                rusqlite::Connection::open(path)
+                    .unwrap()
+                    .query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
+                    .unwrap()
+            };
+            assert_eq!(count(&history) + count(&other), 1);
+            if count(&other) == 1 {
+                winner = &other;
+            }
+        }
+        let db = rusqlite::Connection::open(winner).unwrap();
+        let calls = rusqlite::Connection::open(&metrics).unwrap();
+        let snapshot = || {
+            let run:(String,String)=db.query_row(
+                "SELECT run_json,workload FROM runs JOIN run_labels_v1 ON id=run_id WHERE id='shared'",
+                [],|r|Ok((r.get(0)?,r.get(1)?))
+            ).unwrap();
+            let receipts: (i64, String) = calls
+                .query_row(
+                    "SELECT count(*),min(call_id) FROM inference_calls_v1 WHERE run_id='shared'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            (run, receipts)
+        };
+        let before = snapshot();
+        let (_, (count, _)) = &before;
+        assert_eq!(*count, 1);
+        agc(root)
+            .env("AGENTCAROUSEL_HISTORY_DB", winner)
+            .args(["compare", "tag", "shared", "--name", "stable"])
+            .assert()
+            .success();
+        attempt("ollama/test")
+            .env("AGENTCAROUSEL_HISTORY_DB", winner)
+            .assert()
+            .code(4);
+        assert_eq!(snapshot(), before);
+        assert_eq!(
+            db.query_row("SELECT run_id FROM run_tags WHERE name='stable'", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "shared"
+        );
+        request.assert();
+    }
+}
+
+#[test]
+fn spin_identity_no_calls_and_interruption() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let metrics = dir.join("separate.db");
+    let attempt = |id: &str| {
+        let mut cmd = agc(&dir);
+        cmd.env("AGENTCAROUSEL_METRICS_DB", &metrics)
+            .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+            .args(["run", "--offline", "--run-id", id, "--json"]);
+        cmd
+    };
+    attempt("offline").assert().success();
+    assert!(!metrics.exists());
+    attempt("offline").assert().code(4);
+    let db = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+    // Simulate a stop before results, a dangling tag and an older split grid.
+    db.execute_batch(
+        "INSERT INTO spin_reservations_v1(run_id,owner) VALUES('stopped','old');
+                      INSERT INTO run_tags VALUES('stable','gone');",
+    )
+    .unwrap();
+    let calls = rusqlite::Connection::open(&metrics).unwrap();
+    calls
+        .execute_batch(include_str!("../src/reporters/inference.sql"))
+        .unwrap();
+    calls
+        .execute(
+            "INSERT INTO inference_plans_v1 VALUES('grid',hex(zeroblob(32)),1,1,0)",
+            [],
+        )
+        .unwrap();
+    for id in ["stopped", "gone", "grid"] {
+        attempt(id).assert().code(4);
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn spin_identity_archive_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let result = ok(&dir, &["carousel", "--offline", "--suite", "fixtures"]);
+    let id = result["run_id"].as_str().unwrap();
+    // Losing SQLite must not allow a fixture to shadow the project archive.
+    let fresh = dir.join("fresh.db");
+    agc(&dir)
+        .env("AGENTCAROUSEL_HISTORY_DB", &fresh)
+        .args(["run", "--offline", "--run-id", id])
+        .assert()
+        .code(4);
+    assert!(!fresh.exists());
+    let tag = ["compare", "tag", id, "--name", "stable"];
+    ok(&dir, &tag);
+    ok(&dir, &tag);
+    let db = rusqlite::Connection::open(dir.join("test.db")).unwrap();
+    let marker = dir.join(".agc/evidence/replay-stable");
+    let previous = fs::read(&marker).unwrap();
+    db.execute(
+        "UPDATE runs SET run_json=json_set(run_json,'$.config_hash','changed')",
+        [],
+    )
+    .unwrap();
+    agc(&dir).args(tag).assert().code(4);
+    assert_eq!(fs::read(marker).unwrap(), previous);
+    db.execute("DELETE FROM runs", []).unwrap();
+    db.execute(
+        "UPDATE spin_reservations_v1 SET archive_sha256=hex(zeroblob(32))",
+        [],
+    )
+    .unwrap();
+    agc(&dir).args(tag).assert().code(4);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

@@ -17,6 +17,7 @@ mod doctor;
 mod eval;
 mod exit_codes;
 mod export;
+pub(crate) use export::redact_prompt_material as archive_projection;
 mod findings;
 mod fixture_utils;
 mod framework;

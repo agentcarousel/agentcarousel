@@ -3,7 +3,7 @@ use crate::core::{
     CaseStatus, JudgeProvider,
 };
 use crate::fixtures::load_fixture;
-use crate::reporters::{persist_run, print_json, print_terminal};
+use crate::reporters::{print_json, print_terminal, Reservation};
 use crate::runner::{
     flatten_cases, run_eval_with_prompt, submit_batch_only, AgentAdapterConfig, EvalConfig,
     GenerationMode, GeneratorProvider, HttpAgentConfig, RunnerConfig,
@@ -34,7 +34,7 @@ pub(super) struct EvalArgs {
     /// Config file (defaults to ./agentcarousel.toml).
     #[arg(help_heading = "Output", long)]
     pub config: Option<PathBuf>,
-    /// Override the run id stored in the history DB for this run.
+    /// Choose an unused fixture run ID. Interrupted runs also consume their IDs.
     #[arg(help_heading = "Output", long)]
     pub run_id: Option<String>,
     #[arg(skip)]
@@ -771,7 +771,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         agent: agent_adapter.clone(),
     };
 
-    let eval_config = EvalConfig {
+    let mut eval_config = EvalConfig {
         runner,
         runs: args.runs,
         seed: args.seed,
@@ -921,23 +921,59 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         .prompt
         .filter(|_| prompt_enabled)
         .map(|p| p.text.into());
-    let mut run = if let Some(d) = dispatch.as_deref_mut() {
-        runtime.block_on(run_eval_with_prompt(
-            fixtures,
-            eval_config,
-            prompt,
-            Some(d),
-            None,
-        ))
-    } else {
-        runtime.block_on(run_eval_with_prompt(
-            fixtures,
-            eval_config,
-            prompt,
-            ordered.as_mut(),
-            fixture_plan.as_ref(),
-        ))
+    let id = eval_config
+        .runner
+        .run_id
+        .get_or_insert_with(|| crate::core::new_run_id().0);
+    // A recovered project can still have its archive after losing SQLite.
+    let admission = match super::workflow::has_archive(id) {
+        Ok(true) => Err(crate::reporters::HistoryError::UsedId),
+        Ok(false) => Reservation::start(id, eval_config.runner.offline),
+        Err(message) => Err(crate::reporters::HistoryError::Pin(message)),
     };
+    let reservation = match admission {
+        Ok(r) => r,
+        Err(e) => {
+            if !globals.json && matches!(e, crate::reporters::HistoryError::UsedId) {
+                use super::view::{Layout, Mark};
+                let layout = Layout::stderr();
+                eprintln!(
+                    "{}  {}",
+                    layout.heading("History"),
+                    layout.status(
+                        Mark::Warn,
+                        "Run ID already used or unavailable. No work started. Choose a new run ID."
+                    )
+                );
+                return ExitCode::RuntimeError.as_i32();
+            }
+            return super::output::failure(
+                globals.json,
+                "carousel",
+                ExitCode::RuntimeError,
+                e.to_string(),
+            );
+        }
+    };
+    let mut run = reservation.dispatch(|| {
+        if let Some(d) = dispatch.as_deref_mut() {
+            runtime.block_on(run_eval_with_prompt(
+                fixtures,
+                eval_config,
+                prompt,
+                Some(d),
+                None,
+            ))
+        } else {
+            runtime.block_on(run_eval_with_prompt(
+                fixtures,
+                eval_config,
+                prompt,
+                ordered.as_mut(),
+                fixture_plan.as_ref(),
+            ))
+        }
+    });
     run.summary.integration = plan.map(|p| p.identity);
     run.subject = Some(subject);
 
@@ -982,7 +1018,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             }
         };
     }
-    if let Err(err) = persist_run(&run) {
+    if let Err(err) = reservation.finish(&run) {
         return super::output::failure(
             globals.json,
             "carousel",

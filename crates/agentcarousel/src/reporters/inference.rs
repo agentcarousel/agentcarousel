@@ -26,6 +26,8 @@ fn digest(bytes: &[u8]) -> String {
 /// Snapshot of the approved grid. Write lazily on actual inference, so a
 /// refused preview or replay never creates a measurement or touches storage.
 pub(crate) struct Grid {
+    owner: String,
+    admitted: bool,
     id: String,
     plan: String,
     tests: Vec<String>,
@@ -37,7 +39,12 @@ pub(crate) struct Grid {
 
 impl Grid {
     pub(crate) fn new(id: &str, plan: &Plan) -> Arc<Self> {
+        let owner = super::history::reservation::OWNER
+            .try_with(Clone::clone)
+            .ok();
         Arc::new(Self {
+            admitted: owner.is_some(),
+            owner: owner.unwrap_or_else(|| ulid::Ulid::new().to_string()),
             id: id.into(),
             plan: digest(&serde_json::to_vec(plan).expect("serializable plan")),
             tests: plan.tests.iter().map(|t| digest(t.as_bytes())).collect(),
@@ -73,6 +80,7 @@ impl Grid {
     }
 
     fn save(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        super::history::reservation::grid_owner(tx, &self.id, &self.owner, self.admitted)?;
         if tx.execute(
             "INSERT INTO inference_plans_v1 VALUES (?1,?2,?3,?4,?5) ON CONFLICT(run_id) DO NOTHING",
             params![
@@ -404,6 +412,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("metrics.db");
         let grid = Arc::new(Grid {
+            owner: "test".into(),
+            admitted: false,
             id: "spin".into(),
             plan: "a".repeat(64),
             tests: vec![digest(b"case")],
@@ -455,7 +465,22 @@ mod tests {
         let mut call = Call::start("generator", "http://example.invalid", &request, None);
         call.db = None;
         let mut changed = grid;
-        Arc::get_mut(&mut changed).unwrap().plan = "b".repeat(64);
+        // The same plan and ID under a different execution must not append.
+        Arc::get_mut(&mut changed).unwrap().owner = "other".into();
+        call.slot = Some((
+            changed.clone(),
+            Trial {
+                position: 1,
+                repetition: 1,
+                mode: Mode::Instructions,
+                attempt: 1,
+            },
+        ));
+        assert!(call.write(&mut db).is_err());
+        call.slot = None;
+        let original = Arc::get_mut(&mut changed).unwrap();
+        original.owner = "test".into();
+        original.plan = "b".repeat(64);
         call.slot = Some((
             changed,
             Trial {

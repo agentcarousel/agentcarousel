@@ -1,3 +1,4 @@
+pub(super) mod reservation;
 use crate::core::Run;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -13,6 +14,10 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("Run ID already used or unavailable. Choose a new run ID.")]
+    UsedId,
+    #[error("Archive conflicts with local history. Keep the original and verify the selected project and run ID.")]
+    ArchiveConflict,
     #[error("Run '{0}' not found in history database.")]
     NotFound(String),
     #[error("Run prefix '{0}' matches multiple runs. Use the full run ID.")]
@@ -46,17 +51,18 @@ pub enum HistoryError {
     ParseError { source: serde_json::Error },
 }
 
+/// Save a new result once. A reused ID, including an interrupted run, is rejected.
 pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
-    let mut db = open_connection()?;
-    let conn = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    ensure_runs_table(&conn)?;
-    ensure_tags_table(&conn)?;
+    reservation::Reservation::start(&run.id.0, run.runner_offline)?.finish(run)
+}
+
+fn insert_run(conn: &Connection, run: &Run) -> Result<(), HistoryError> {
     conn.execute_batch(include_str!("origins.sql"))?;
     let json = serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
     // Check and write in one statement. A deleted tag target must not silently
     // acquire new contents either.
     if conn.execute(
-        "INSERT OR REPLACE INTO runs (id, started_at, run_json)
+        "INSERT INTO runs (id, started_at, run_json)
          SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM run_tags WHERE run_id = ?1)",
         params![run.id.0, run.started_at.to_rfc3339(), json],
     )? == 0
@@ -64,14 +70,13 @@ pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
         return Err(HistoryError::TaggedRun(run.id.0.clone()));
     }
     conn.execute(
-        "INSERT OR REPLACE INTO run_labels_v1 VALUES (?1, ?2, ?3)",
+        "INSERT INTO run_labels_v1(run_id,started_at,workload) VALUES (?1, ?2, ?3)",
         params![
             run.id.0,
             run.started_at.to_rfc3339(),
             super::inference::workload()
         ],
     )?;
-    conn.commit()?;
     Ok(())
 }
 
@@ -183,22 +188,17 @@ pub fn tag_run(name: &str, run_id: &str) -> Result<(), HistoryError> {
 pub(crate) fn tag_with_pin(
     name: &str,
     run_id: &str,
-    restored: Option<&Run>,
+    restored: Option<&(Run, String)>,
     pin: impl FnOnce(&str) -> Result<Option<PathBuf>, String>,
 ) -> Result<String, HistoryError> {
     let mut conn = open_connection()?;
     ensure_runs_table(&conn)?;
-    let tx = conn.transaction()?;
-    if let Some(run) = restored {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some((run, digest)) = restored {
         if run.id.0 != run_id {
             return Err(HistoryError::MismatchedId(run_id.into()));
         }
-        let json =
-            serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
-        tx.execute(
-            "INSERT OR IGNORE INTO runs (id, started_at, run_json) VALUES (?1, ?2, ?3)",
-            params![run_id, run.started_at.to_rfc3339(), json],
-        )?;
+        reservation::restore(&tx, run, digest)?;
     }
     let id = resolve_id(&tx, run_id)?;
     // Check that the selected row is readable before replacing an existing tag.

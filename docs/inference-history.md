@@ -4,6 +4,28 @@ A **carousel** is a reusable test setup. Its **track** orders the selected tests
 
 For example, a spin with four tests, three rotations and one mode plans twelve trials. A retry adds an attempt to the same trial. A trial can involve several model calls. A discovery request can occur outside a spin.
 
+## Reserve a run ID
+
+Let the CLI choose a fresh ID for each spin. Use a tag such as `stable` to give a result a reusable name. With a direct fixture run you can choose an unused ID with `--run-id`. An ID must contain visible text and no control characters. Keep it free of secrets. Batch submission cannot choose the eventual fetch ID.
+
+For a synthetic example, start in the [isolated greeting directory](results.md#find-the-failure-and-check-the-fix) with its private history and no metrics override. Run this command twice.
+
+```sh
+agc carousel suite.yaml --offline --mock-dir before --repeat 5 --run-id demo-first
+```
+
+The first command saves the failing evaluation and exits 1. The second exits 4 before dispatch. Inspect the original with `agc report show demo-first`. Omit the override for a new execution.
+
+After approval, SQLite reserves the ID before fixture evaluation. Preview and refused plans do not reserve IDs. An existing run, a dangling tag target, an interrupted reservation or an earlier grid prevents reuse. The configured history and separate measurement files each serialize admission. A stop between commits can consume an ID without starting work. Offline runs never create a separate measurement file. Independent stores without a shared file have separate namespaces. Never combine them on run ID alone.
+
+| spin_reservations_v1 field | Meaning |
+|---|---|
+| run_id TEXT | Required exact key in this database. One reservation per spin ID. |
+| owner TEXT | Required opaque execution identifier. Only matching writes can attach measurements to that reservation. This value provides no collection permission. |
+| archive_sha256 TEXT | Lowercase SHA-256 of the project archive bytes when bound in history. Null until bound or when no such archive applies. |
+
+A repeated tag operation must agree with the verified archive and the stored result after the export's disclosure rules. Conflicts leave the prior tag in place. Keep conflicting stores isolated. Preserve the original and its reservation, including during rollback. Older writers can ignore reservations, so use read-only access with older versions. Directory runtime records have their own generated IDs and acquire SQLite ownership only on their first linked measurement.
+
 ## Collect local measurements
 
 The CLI writes the [SQLite index](../crates/agentcarousel/src/reporters/inference.sql) on actual requests through native Ollama chat, local discovery and the custom generator and judge adapters. It defaults to the local history database. A directory runtime uses the default history location or `AGENTCAROUSEL_HISTORY_DB`. Set `AGENTCAROUSEL_METRICS_DB` to a separate private file for measurements. The CLI creates no model call for preview, cached answers or offline replay.

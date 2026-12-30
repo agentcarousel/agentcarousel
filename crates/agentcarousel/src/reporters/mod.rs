@@ -4,6 +4,7 @@
 #[cfg(feature = "dashboard")]
 pub mod dashboard;
 mod history;
+pub(crate) use history::reservation::{bind_archive, Reservation};
 pub(crate) mod inference;
 pub(crate) mod terminal;
 

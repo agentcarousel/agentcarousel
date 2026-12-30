@@ -1,6 +1,6 @@
 use crate::core::{annotate_run_cost, CaseStatus};
 use crate::fixtures::load_fixture;
-use crate::reporters::{persist_run, print_terminal_summary};
+use crate::reporters::{print_terminal_summary, Reservation};
 use crate::runner::{run_eval, BatchStateStore, EvalConfig, GenerationMode, RunnerConfig};
 use clap::{Parser, Subcommand};
 use console::style;
@@ -222,6 +222,18 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         .clone()
         .unwrap_or_else(|| config.judge.model.clone());
 
+    let id = crate::core::new_run_id().0;
+    let reservation = match Reservation::start(&id, false) {
+        Ok(r) => r,
+        Err(e) => {
+            return super::output::failure(
+                globals.json,
+                "batch fetch",
+                ExitCode::RuntimeError,
+                e.to_string(),
+            )
+        }
+    };
     let runner = RunnerConfig {
         concurrency: 1,
         timeout_secs: config.runner.timeout_secs,
@@ -236,7 +248,7 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         command: "batch-fetch".to_string(),
         agentcarousel_version: env!("CARGO_PKG_VERSION").to_string(),
         config_hash: config_hash(config),
-        run_id: None,
+        run_id: Some(id),
         batch_collect_id: Some(batch_id.to_string()),
         agent: None,
     };
@@ -260,7 +272,7 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         .build()
         .expect("tokio runtime");
 
-    let mut run = runtime.block_on(run_eval(fixtures, eval_config));
+    let mut run = reservation.dispatch(|| runtime.block_on(run_eval(fixtures, eval_config)));
 
     let generator_model = state.model.clone();
     let judge_model_for_cost = if judge_enabled {
@@ -277,7 +289,7 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         .count();
 
     // Persist to history.
-    if let Err(e) = persist_run(&run) {
+    if let Err(e) = reservation.finish(&run) {
         eprintln!("warn: could not persist run to history: {e}");
     }
 
