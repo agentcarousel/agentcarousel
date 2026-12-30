@@ -90,8 +90,23 @@ fn pending(p: &Project, gates: &[Gate], reviewed: bool, requests: bool) -> Resul
     Ok(value)
 }
 
+/// For a selected plan, refuse stale or missing approval before dispatch.
+/// Return exit 6, review_required, reason, message, planned execution count,
+/// started=0 and next. Include review for suite_changed, approval_missing or
+/// plan_changed, modes for permission_required. Review the current selection
+/// and retry. See directory_review for matching and changed suites.
 pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
     let Some(grants) = Grants::current(a, p) else {
+        let (reason, message) = match &p.decisions.expectations {
+            Some(previous) if previous != &p.review.expectations => {
+                ("suite_changed", "The suite changed after approval.")
+            }
+            None => ("approval_missing", "Review the suite before starting."),
+            _ => (
+                "plan_changed",
+                "Review the current requests and execution plan.",
+            ),
+        };
         let progress = pending(
             p,
             &[],
@@ -100,7 +115,7 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         )?;
         return Ok((
             6,
-            json!({"exit":6,"status":"review_required","planned":p.plan.planned,"started":0,"next":"agc review","review":progress}),
+            json!({"exit":6,"status":"review_required","reason":reason,"message":message,"planned":p.plan.planned,"started":0,"next":"agc review","review":progress}),
         ));
     };
     let mut gates: Vec<_> = p
@@ -121,7 +136,7 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
     if gates.iter().any(|g| g.code != 0) {
         return Ok((
             6,
-            json!({"status":"review_required","planned":p.plan.planned,"started":0,"next":"agc review","modes":gates}),
+            json!({"exit":6,"status":"review_required","reason":"permission_required","message":"Review execution permissions.","planned":p.plan.planned,"started":0,"next":"agc review","modes":gates}),
         ));
     }
     for gate in &mut gates {

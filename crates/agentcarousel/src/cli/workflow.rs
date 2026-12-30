@@ -100,15 +100,13 @@ pub(super) fn reports(
         let input = if let Some(p) = archive {
             p
         } else {
-            export::export_run_artifact_with(&run.id.0, Some(&path), &Default::default())?;
+            export::completed(run, &path)?;
             verify::check_archive(&path)?;
             &path
         };
-        std::io::copy(
-            &mut fs::File::open(input).map_err(io)?,
-            &mut fs::File::create_new(out).map_err(io)?,
-        )
-        .map_err(io)?;
+        let mut file = export::temporary(out)?;
+        std::io::copy(&mut fs::File::open(input).map_err(io)?, &mut file).map_err(io)?;
+        file.persist_noclobber(out).map_err(|e| e.to_string())?;
     }
     if let Some(out) = html {
         let escape = |v: &str| {
@@ -116,10 +114,10 @@ pub(super) fn reports(
                 .replace('<', "&lt;")
                 .replace('>', "&gt;")
         };
-        let mut file = fs::File::create_new(out).map_err(io)?;
+        let mut file = export::temporary(out)?;
         write!(
             file,
-            "<!doctype html><meta charset=utf-8><title>AgentCarousel</title><h1>Run {}</h1>",
+            "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'\"><title>AgentCarousel</title><h1>Run {}</h1>",
             escape(&run.id.0)
         )
         .map_err(io)?;
@@ -142,6 +140,7 @@ pub(super) fn reports(
             .map_err(io)?
         }
         write!(file, "</table>").map_err(io)?;
+        file.persist_noclobber(out).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -302,6 +301,14 @@ impl Args {
                 evidence: self.evidence.take(),
                 html: self.html.take(),
             })));
+        }
+        // Project preparation may change directory. Keep explicit output
+        // destinations relative to the caller and bind them before approval.
+        for path in [&mut self.html, &mut self.evidence].into_iter().flatten() {
+            *path = std::path::absolute(&*path).map_err(io)?;
+        }
+        if self.html.is_some() && self.html == self.evidence {
+            return Err(conflict.into());
         }
         self.direct = advanced
             || self.offline && s.suite.is_none()
@@ -1044,7 +1051,12 @@ fn execute(
             .map_err(io)?;
     }
     let run = if dispatch.started > 0 {
-        Some(reporters::fetch_run(&rec.id).map_err(|_| "Could not read saved evaluation")?)
+        Some(
+            reporters::inspect_run(reporters::history_path(), &rec.id, false)
+                .map_err(|_| "Could not read saved evaluation")?
+                .filter(|run| run.id.0 == rec.id)
+                .ok_or("Missing or mismatched evaluation")?,
+        )
     } else {
         None
     };
@@ -1069,7 +1081,7 @@ fn execute(
         .counts
         .exit(false);
     let archive = dir.join("run.tar.gz");
-    export::export_run_artifact_with(&rec.id, Some(&archive), &Default::default())?;
+    export::completed(&run, &archive)?;
     let integrity = verify::check_archive(&archive)?;
     reports(
         &run,

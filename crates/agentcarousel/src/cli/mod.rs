@@ -230,6 +230,10 @@ pub fn run() -> i32 {
     }
 
     let json_mode = cli.json || !stdout_is_tty;
+    if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(false);
+    }
     if let Command::Verify(args) = &cli.command {
         if args.runtime {
             return crate::runtime::project::inspect_record(
@@ -239,10 +243,6 @@ pub fn run() -> i32 {
                 json_mode,
             );
         }
-    }
-    if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
-        console::set_colors_enabled(false);
-        console::set_colors_enabled_stderr(false);
     }
     if let Command::Carousel(a) = &mut cli.command {
         match a.route(json_mode, cli.no_color) {

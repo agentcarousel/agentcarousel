@@ -259,3 +259,61 @@ fn preview_and_completion_use_the_same_command() {
             .contains("COMPLETE"));
     }
 }
+
+#[test]
+fn caller_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("SKILL.md"), "Greet the user.").unwrap();
+    invoke(&project, &["init", "--skill", "SKILL.md", "--yes"], 0);
+    fs::write(
+        project.join(".agc/fixtures/cases.yaml"),
+        r#"schema_version: 1
+skill_or_agent: hello
+cases:
+- id: hello/greeting
+  input:
+    messages: [{role: user, content: Greet}]
+  expected:
+    output: [{kind: equals, value: Hello}]
+"#,
+    )
+    .unwrap();
+    fs::write(project.join(".agc/mocks/responses.json"),r#"[{"tool":"agent_response","args_match":{"case_id":"hello/greeting"},"response":"Hello"}]"#).unwrap();
+    let run = invoke(
+        root,
+        &[
+            "run",
+            "project",
+            "--offline",
+            "--ci",
+            "--html",
+            "results.html",
+            "--evidence",
+            "original.tar.gz",
+        ],
+        0,
+    );
+    assert!(root.join("results.html").is_file());
+    assert!(!project.join("results.html").exists());
+    assert_eq!(
+        invoke(root, &["verify", "original.tar.gz"], 0)["data"]["run_id"],
+        run["data"]["id"]
+    );
+    invoke(
+        root,
+        &[
+            "carousel",
+            "project",
+            "--offline",
+            "--html",
+            "duplicate",
+            "--evidence",
+            "./duplicate",
+        ],
+        2,
+    );
+    assert!(!root.join("duplicate").exists());
+}

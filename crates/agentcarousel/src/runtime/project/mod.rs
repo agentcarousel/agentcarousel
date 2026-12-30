@@ -91,8 +91,13 @@ pub(crate) fn execute(args: DirectoryArgs) -> i32 {
     } else if body["status"] == "review_required" && body["planned"].is_number() {
         let ui = crate::cli::view::Layout::stdout();
         println!(
-            "{}\n{}\n{}\n  {}",
+            "{}\n  {}\n{}\n{}\n  {}",
             ui.status(crate::cli::view::Mark::Warn, "Review required"),
+            ui.metadata(
+                body["message"]
+                    .as_str()
+                    .unwrap_or("Check the current plan.")
+            ),
             ui.field("Planned executions", &body["planned"].to_string(), None),
             ui.field("Started", "0", None),
             ui.command("agc review")

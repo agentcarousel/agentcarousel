@@ -138,6 +138,9 @@ fn approved_skill() {
     let verify = |v: &Value| {
         let mut check = v["verification"].clone();
         assert_eq!(check["evidence"], v["archive"]);
+        assert_eq!(check["run_id"], v["run_id"]);
+        assert_eq!(check["reliability"], v["summary"]["reliability"]);
+        check.as_object_mut().unwrap().remove("run_id");
         check.as_object_mut().unwrap().remove("evidence");
         check
     };
@@ -323,6 +326,7 @@ fn directory_review() {
         6,
         None,
     );
+    assert_eq!(blocked["reason"], "plan_changed");
     assert_eq!(blocked["planned"], 5);
     assert_eq!(blocked["started"], 0);
     let blocked = invoke(
@@ -334,6 +338,21 @@ fn directory_review() {
         None,
     );
     assert_eq!(blocked["started"], 0);
+    let mut changed = suite;
+    changed["cases"][0]["contains"] = json!(["Welcome!"]);
+    fs::write(state.join("suite.json"), changed.to_string()).unwrap();
+    let refusal = invoke(
+        root,
+        &[
+            "carousel", "desk", "--ci", "--tools", "none", "--repeat", "3",
+        ],
+        6,
+        None,
+    );
+    assert_eq!(refusal["reason"], "suite_changed");
+    assert_eq!(refusal["started"], 0);
+    assert_eq!(refusal["planned"], 3);
+    assert_eq!(refusal["next"], "agc review");
 }
 
 #[cfg(unix)]

@@ -200,3 +200,61 @@ For example, a judge change leaves `scope.matched` empty with
 `scope.conditions.judge` set to `changed`. Restore the original judge and
 rerun. A missing observation limits that test. Never count it as a pass.
 See the [positive and negative CLI examples](../crates/agentcarousel/tests/reliability.rs).
+
+## Export and verify a run
+
+A failed test still produces useful evidence. From the repository root,
+use fresh output names and run the following offline example.
+
+```sh
+agc run examples/skills/parcel-review --offline --ci --html results.html --evidence original.tar.gz --json
+agc verify original.tar.gz --json
+agc export --last 1 --out evidence.tar.gz --json
+agc verify evidence.tar.gz
+```
+
+Open the HTML for a summary. The fixture archive contains Markdown
+(`report.md`) and machine-readable results (`run.json`). Both use the
+[Report fields](#read-the-rust-and-json-fields) above. The separate case
+table includes excluded cases. A later export can have different packaging
+metadata. Keep the original bytes and any independently recorded digest.
+
+- **Select one run.** Use the same history database as the run.
+  `--last 1 --out FILE` selects the newest saved row. For a specific run,
+  substitute its full ID for `--last 1`. A unique prefix resolves once.
+  [ExportReceipt](../crates/agentcarousel/src/cli/export.rs) requires
+  `data.run_id` (the full string ID) and `data.paths` (one file path).
+  A successful example is `{"run_id":"r12","paths":["evidence.tar.gz"]}`.
+  Repeating the export to the same file exits 4 with `runtime_error`.
+  Choose an unused path. For an ambiguous ID use the full key from history.
+  Multiple runs use a separate archive index with original and reviewed totals.
+- **Check integrity offline.** Pass a gzip tar archive or its extracted
+  bundle directory. A valid archive exits 0 even when the evaluation failed.
+  Read `data.status` (`integrity_only`), `signature`, `files_verified` (count),
+  `conformance` and `spec_version`. For a checked fixture plan, `run_id` and
+  `reliability` carry the original ID and recomputed result. Without a plan
+  both are absent. `evaluation` reports the recorded overall status when
+  available. A changed listed file returns 1 with `verification_failed`.
+  Inconsistent identities or counts return 1 with `nonconformant`.
+  Restore the original file. A missing path returns 4. An unsigned manifest
+  cannot prove authorship.
+- **Check a directory runtime record.** Use `agc verify --runtime run.json`
+  for the JSON produced by that runtime's `--evidence`. Add `--sha256`
+  with a separately trusted `sha256:` digest of the canonical record.
+  This reader returns top-level `valid`, `exit` and, on success, `run`,
+  `digest`, `reliability` and `evaluation_exit`. An invalid record or digest
+  returns 4. A fixture archive's inner JSON cannot replace the archive.
+- **Control disclosure.** Extra fixture replies require `--capture-responses`
+  during execution and `--include-responses` on export. Missing capture
+  produces a warning and zero extra replies. System prompts default to
+  digest markers. Review inputs, representative outputs and attachments
+  before sharing. Credential scrubbing is best effort.
+
+For both execution names, `--ci` disables prompts. When a directory plan
+lacks approval, exit 6 with `status: review_required` reports `planned`
+executions, `started: 0`, a message and `next: agc review`. Inspect
+`reason` for `approval_missing`, `suite_changed`, `plan_changed` or
+`permission_required`. The last includes mode gates, the others include
+review progress. Review the current suite and permissions before retrying.
+See the [changed suite](../crates/agentcarousel/tests/run_plan.rs) and
+[altered archive](../crates/agentcarousel/tests/reliability.rs) checks.

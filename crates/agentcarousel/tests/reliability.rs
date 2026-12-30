@@ -12,7 +12,9 @@ fn cli(root: &Path, args: &[&str], exit: i32) -> String {
         .args(args)
         .output()
         .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("SyntheticOnly"));
     let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains("SyntheticOnly"));
     assert_eq!(
         out.status.code(),
         Some(exit),
@@ -53,6 +55,7 @@ fn saved_failure() {
     .unwrap();
     let args = [
         "run",
+        "--ci",
         "--offline",
         "suite.yaml",
         "--tag",
@@ -167,7 +170,61 @@ fn saved_failure() {
             .is_none()
     );
     let html = fs::read_to_string(root.join("report.html")).unwrap();
-    let mut outputs = vec![html];
+    let exported = json_cli(
+        root,
+        &["export", "--last", "1", "--out", "evidence.tar.gz"],
+        0,
+    );
+    assert_eq!(exported["data"]["run_id"], second["data"]["id"]);
+    let clean = tempfile::tempdir().unwrap();
+    let archive = clean.path().join("evidence.tar.gz");
+    fs::copy(root.join("evidence.tar.gz"), &archive).unwrap();
+    let verified = json_cli(clean.path(), &["verify", "evidence.tar.gz"], 0);
+    assert_eq!(verified["data"]["run_id"], second["data"]["id"]);
+    assert_eq!(verified["data"]["reliability"], *r);
+    assert_eq!(
+        verified["data"]["evaluation"],
+        run["data"]["summary"]["overall_status"]
+    );
+    assert!(!clean.path().join("runs.db").exists());
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(
+        fs::File::open(archive).unwrap(),
+    ));
+    tar.unpack(clean.path()).unwrap();
+    let bundle = clean.path().join(format!(
+        "agentcarousel-evidence-{}",
+        second["data"]["id"].as_str().unwrap()
+    ));
+    let original: Value =
+        serde_json::from_slice(&fs::read(bundle.join("run.json")).unwrap()).unwrap();
+    assert_eq!(original["summary"]["reliability"], *r);
+    let md = fs::read_to_string(bundle.join("report.md")).unwrap();
+    fs::write(bundle.join("report.md"), "altered").unwrap();
+    assert_eq!(
+        json_cli(clean.path(), &["verify", bundle.to_str().unwrap()], 1)["error"]["code"],
+        "verification_failed"
+    );
+    assert!(html.contains("default-src 'none'"));
+    assert_eq!(exported["data"]["paths"], json!(["evidence.tar.gz"]));
+    let mut outputs = vec![html, md];
+    #[cfg(unix)]
+    {
+        let text = terminal(clean.path(), &["verify", "evidence.tar.gz"], true, 100, 0);
+        assert!(
+            text.contains("Original record verified")
+                && text.contains("One execution failed.")
+                && text.contains("\x1b[")
+        );
+        outputs.push(text);
+        let export = terminal(
+            root,
+            &["export", "--last", "1", "--out", "new.tar.gz"],
+            false,
+            100,
+            0,
+        );
+        assert!(export.contains("Exported run") && export.contains("agc verify new.tar.gz"));
+    }
     #[cfg(unix)]
     for (color, width) in [(false, 44), (false, 100), (true, 100)] {
         let text = terminal(root, &args, color, width, 1).replace("\r", "");
@@ -211,6 +268,10 @@ fn saved_failure() {
     }
     let checked = json_cli(root, &["verify", "run.tar.gz"], 0);
     assert_eq!(checked["data"]["status"], "integrity_only");
+    assert_eq!(checked["data"]["run_id"], id);
+    assert_eq!(checked["data"]["reliability"], *r);
+    json_cli(root, &["export", id, "--out", "run.tar.gz"], 4);
+    assert_eq!(json_cli(root, &["verify", "run.tar.gz"], 0), checked);
     fs::write(root.join("run.tar.gz"), b"damaged").unwrap();
     let corrupt = Command::new(env!("CARGO_BIN_EXE_agc"))
         .current_dir(root)
@@ -248,6 +309,23 @@ fn saved_failure() {
     );
     assert!(!detail.to_string().contains("SyntheticOnly"));
     assert!(detail.to_string().contains("[REDACTED]"));
+    json_cli(root, &["export", "stable-", "--out", "ambiguous.tar.gz"], 4);
+    assert!(!root.join("ambiguous.tar.gz").exists());
+    let diagnostic = json_cli(
+        root,
+        &["export", "Bearer SyntheticOnly", "--out", "none.tar.gz"],
+        4,
+    );
+    assert_eq!(diagnostic["error"]["code"], "runtime_error");
+    let exact = json_cli(root, &["export", "STABLE-N", "--out", "selected.tar.gz"], 0);
+    assert_eq!(exact["data"]["run_id"], "stable-next");
+    assert_eq!(
+        json_cli(root, &["verify", "selected.tar.gz"], 0)["data"]["run_id"],
+        "stable-next"
+    );
+    db.execute("UPDATE runs SET run_json=(SELECT run_json FROM runs WHERE id='stable-other') WHERE id='stable-next'",[]).unwrap();
+    json_cli(root, &["export", "stable-next", "--out", "wrong.tar.gz"], 4);
+    assert!(!root.join("wrong.tar.gz").exists());
     db.execute(
         "UPDATE runs SET run_json='invalid' WHERE id='stable-next'",
         [],
