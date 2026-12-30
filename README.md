@@ -21,7 +21,7 @@ agc --version
 Try a saved greeting offline. No model or account required.
 
 ```sh
-agc run --offline --example
+agc carousel --offline --example
 ```
 
 Expect 1/1 [100%] recorded responses passed and zero model calls. [Try a failing example](docs/results.md#find-the-failure-and-check-the-fix) to inspect and compare runs.
@@ -39,7 +39,7 @@ If approval is missing, run `agc carousel --preview`. Check the destination and 
 
 ## CLI command reference
 
-`agc run` is an alias for `agc carousel`. Use `agc --help` for commands and `agc help run` for options.
+Use `agc --help` for commands and `agc help carousel` for run options.
 
 | Command | What it does | Useful flags |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ If approval is missing, run `agc carousel --preview`. Check the destination and 
 | `agc discover` | Propose new tests | `--include-tests --preview` shows existing tests for review |
 | `agc validate PATH` | Check definitions | `--strict` fails on warnings |
 | `agc review` | Review tests | `--suite tests/greetings.yaml` opens an authored suite |
-| `agc run` | Repeat tests | `--preview` checks the plan. `--filter greeting --repeat 1` debugs one pass |
+| `agc carousel` (alias `agc run`) | Repeat tests | `--preview` checks the plan. `--filter greeting --repeat 1` debugs one pass |
 | `agc history` | List saved runs | `--limit 5` shows the latest five |
 | `agc show TEST_ID` | Inspect a failure | `--run RUN_ID --verbose` shows captured replies |
 | `agc compare` | Check for regressions | `agc compare AFTER --baseline BEFORE` compares two run IDs |
@@ -59,7 +59,7 @@ If approval is missing, run `agc carousel --preview`. Check the destination and 
 From the repository root, score fixtures, save a report and verify the archive.
 
 ```sh
-agc run examples/skills/parcel-review --offline --ci --html results.html --evidence original.tar.gz
+agc carousel examples/skills/parcel-review --offline --ci --html results.html --evidence original.tar.gz
 agc verify original.tar.gz
 ```
 
