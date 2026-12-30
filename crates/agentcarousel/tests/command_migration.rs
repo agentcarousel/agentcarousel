@@ -50,7 +50,6 @@ fn proposed_options_are_not_legacy_aliases() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         &["run", "--filter", "greeting", "--repeat", "1", "--preview"][..],
-        &["carousel", "--offline"],
         &["carousel", "--replay", "--runs", "0"],
     ] {
         assert_eq!(invoke(dir.path(), args, 2)["error"]["code"], "invalid_args");

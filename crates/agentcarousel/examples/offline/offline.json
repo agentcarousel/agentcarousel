@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "project": "Parcel Desk",
+  "target": "greeter-v1",
+  "mode": "session",
+  "source": "recorded",
+  "suite": {
+    "tests": [
+      {
+        "id": "greeting",
+        "name": "Named greeting",
+        "input": "Say hello.",
+        "expect": {
+          "response": "Hello!"
+        }
+      }
+    ]
+  },
+  "suite_sha256": "59496ef6e79a2c1c090726bb7abcdce6effb6e30b55b66b69953111c8114c6e6",
+  "records": [
+    {
+      "original": "capture-1",
+      "test": "greeting",
+      "repetition": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Say hello."
+        }
+      ],
+      "response": "Hello!"
+    }
+  ]
+}

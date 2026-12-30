@@ -3,6 +3,7 @@
 pub mod assertions;
 mod checks;
 mod decode;
+pub(super) mod offline;
 mod review;
 use super::view::{Layout, Mark};
 pub(super) use review::review;

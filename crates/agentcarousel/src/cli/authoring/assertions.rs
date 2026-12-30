@@ -301,6 +301,28 @@ impl Plan<'_> {
     /// Score one trusted attempt locally, in check order. Never dispatch or
     /// invoke a judge. Retain every finding, including failures beside errors.
     pub fn evaluate(&self, e: &Evidence) -> Vec<Finding> {
+        let trace = e.trace.as_ref().filter(|t| !t.redacted);
+        self.score(
+            e,
+            trace
+                .filter(|t| {
+                    t.steps.last().is_some_and(|s| {
+                        s.kind == StepKind::LlmCall && s.source == Some(TraceSource::Observed)
+                    })
+                })
+                .and_then(|t| t.final_output.as_deref()),
+            "observed response",
+        )
+    }
+
+    /// Score supplied text without inventing a witnessed model step. Offline
+    /// callers bind the response to the source before supplying its label.
+    pub(super) fn score(
+        &self,
+        e: &Evidence,
+        response: Option<&str>,
+        origin: &'static str,
+    ) -> Vec<Finding> {
         self.checks
             .iter()
             .map(|check| {
@@ -322,14 +344,8 @@ impl Plan<'_> {
                 match &check.method {
                     Method::Response(r) => f.response(
                         r,
-                        trace
-                            .filter(|t| {
-                                t.steps.last().is_some_and(|s| {
-                                    s.kind == StepKind::LlmCall
-                                        && s.source == Some(TraceSource::Observed)
-                                })
-                            })
-                            .and_then(|t| t.final_output.as_deref()),
+                        response,
+                        origin,
                         e,
                         &self.test["fixtures"],
                         check.forbidden,
@@ -506,6 +522,7 @@ impl Finding {
         &mut self,
         r: &Response,
         text: Option<&str>,
+        origin: &'static str,
         e: &Evidence,
         fixtures: &Value,
         forbidden: bool,
@@ -527,7 +544,7 @@ impl Finding {
         }
         let Some(text) = text else { return };
         self.actual = json!(text);
-        self.observation = "observed response";
+        self.observation = origin;
         let matched = match r {
             Equals(s) => text == s,
             Contains(s) => text.contains(s),

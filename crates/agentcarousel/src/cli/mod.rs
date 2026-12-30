@@ -162,6 +162,9 @@ enum Command {
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
+    if let Some(code) = authoring::offline::dispatch() {
+        return code;
+    }
     CompleteEnv::with_factory(Cli::command).complete();
     if let Some(code) = crate::runtime::project::run_project() {
         return code;
