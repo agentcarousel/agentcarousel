@@ -699,10 +699,8 @@ pub(super) fn evaluate(
 
     if globals.verbose > 0 {
         eprintln!(
-            "debug: eval setup mode={:?} generator_model={} judge_model={} judge_enabled={} fixtures={}",
+            "debug: eval setup mode={:?} judge_enabled={} fixtures={}",
             generation_mode,
-            generator_model,
-            judge_model,
             judge_enabled,
             fixtures.len()
         );

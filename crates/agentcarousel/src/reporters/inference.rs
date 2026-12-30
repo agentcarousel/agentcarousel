@@ -1,5 +1,6 @@
 //! Queryable measurements of local model requests. A call is neither a trial nor
 //! evidence of success. Unclassified inputs remain outside operational reports.
+use super::grant::{canonical_hash, Field, Grant};
 use crate::cli::{
     planning::{Plan, Trial},
     results::mode_name,
@@ -8,7 +9,7 @@ use crate::runtime::observations::Mode;
 use rusqlite::{params, Connection, Transaction};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{env, path::PathBuf, sync::Arc, time::Instant};
+use std::{env, sync::Arc, time::Instant};
 
 /// Only an explicit test declaration classifies inputs. No client flag can
 /// promote a workload into an operational cohort.
@@ -145,17 +146,18 @@ struct Usage {
 }
 
 impl Usage {
-    fn read(v: &Value, ollama: bool) -> Self {
+    fn read(v: &Value, ollama: bool, tokens: bool) -> Self {
+        let counts = if tokens { v } else { &Value::Null };
         if !ollama {
             return Self {
-                input: v["usage"]["prompt_tokens"].as_u64(),
-                output: v["usage"]["completion_tokens"].as_u64(),
+                input: counts["usage"]["prompt_tokens"].as_u64(),
+                output: counts["usage"]["completion_tokens"].as_u64(),
                 ..Self::default()
             };
         }
         Self {
-            input: v["prompt_eval_count"].as_u64(),
-            output: v["eval_count"].as_u64(),
+            input: counts["prompt_eval_count"].as_u64(),
+            output: counts["eval_count"].as_u64(),
             total: v["total_duration"].as_u64(),
             load: v["load_duration"].as_u64(),
             prompt: v["prompt_eval_duration"].as_u64(),
@@ -166,11 +168,13 @@ impl Usage {
 
 /// Start immediately before sending. Finish at most once on return, error or
 /// cancellation. A missing run link denotes a call outside a reviewed trial.
-pub(crate) struct Call {
-    db: Option<PathBuf>,
+pub(crate) struct Call(Option<Recording>);
+
+struct Recording {
+    grant: Grant,
     slot: Option<(Arc<Grid>, Trial)>,
     stage: &'static str,
-    model: Option<String>,
+    model_hash: Option<String>,
     pin: Option<String>,
     source: &'static str,
     started: String,
@@ -187,28 +191,48 @@ pub(crate) struct Call {
 
 impl Call {
     pub(crate) fn start(stage: &'static str, url: &str, body: &Value, pin: Option<&str>) -> Self {
-        let db = env::var_os("AGENTCAROUSEL_METRICS_DB")
-            .map(PathBuf::from)
-            .or_else(|| super::HISTORY_DB.try_with(|_| super::history_path()).ok());
-        let model = body["model"].as_str().filter(|s| {
-            !s.is_empty()
-                && s.len() <= 256
-                && s.bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"._-/:".contains(&c))
-                && !s.contains("://")
-                && !s.starts_with(['/', '.'])
-                && !s.contains("..")
-        });
-        let reserved = env::var("AGC_TEST_ENDPOINT").ok().is_some_and(|base| {
-            matches!(
-                url.strip_prefix(base.trim_end_matches('/')),
-                Some("" | "/" | "/api/chat" | "/api/generate")
-            )
-        }) && model.is_some()
+        Self(Grant::load().map(|grant| Recording::new(grant, stage, url, body, pin)))
+    }
+    pub(crate) fn finish(&mut self, status: &'static str) {
+        if let Some(record) = &mut self.0 {
+            record.finish(status)
+        }
+    }
+    pub(crate) fn response(&mut self, v: &Value, valid: bool) {
+        if let Some(record) = &mut self.0 {
+            record.observe_response(v, valid)
+        }
+    }
+}
+
+impl Recording {
+    fn new(grant: Grant, stage: &'static str, url: &str, body: &Value, pin: Option<&str>) -> Self {
+        let settings = if grant.allows(Field::Settings) {
+            body
+        } else {
+            &Value::Null
+        };
+        let ollama = pin.is_some();
+        let model = grant
+            .needs_model()
+            .then(|| body["model"].as_str())
+            .flatten()
+            .filter(|s| !s.is_empty());
+        let identity = grant.allows(Field::Digest);
+        let pin = pin.filter(|s| identity && s.strip_prefix("sha256:").is_some_and(canonical_hash));
+        let reserved = identity
+            && env::var("AGC_TEST_ENDPOINT").ok().is_some_and(|base| {
+                matches!(
+                    url.strip_prefix(base.trim_end_matches('/')),
+                    Some("" | "/" | "/api/chat" | "/api/generate")
+                )
+            })
+            && model.is_some()
             && env::var("AGC_TEST_MODEL").ok().as_deref() == model;
-        let reservation = env::var("AGC_TEST_DIGEST")
-            .ok()
-            .filter(|d| reserved && d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+        let reservation = reserved
+            .then(|| env::var("AGC_TEST_DIGEST").ok())
+            .flatten()
+            .filter(|d| reserved && canonical_hash(d))
             .map(|d| format!("sha256:{d}"));
         let mock = env::var("AGENTCAROUSEL_INFERENCE_SOURCE").as_deref() == Ok("mock");
         let source = if mock {
@@ -218,12 +242,15 @@ impl Call {
         } else {
             "unverified"
         };
-        let options = &body["options"];
+        let options = &settings["options"];
         Self {
-            db,
-            slot: SLOT.try_with(Clone::clone).ok(),
+            slot: grant
+                .allows(Field::Grid)
+                .then(|| SLOT.try_with(Clone::clone).ok())
+                .flatten(),
+            grant,
             stage,
-            model: model.map(str::to_owned),
+            model_hash: model.map(|s| digest(s.as_bytes())),
             pin: pin.map(str::to_owned).or(reservation),
             source,
             temperature: options["temperature"]
@@ -233,14 +260,14 @@ impl Call {
             context: options["num_ctx"].as_u64().filter(|x| *x > 0),
             limit: options["num_predict"]
                 .as_u64()
-                .or_else(|| body["max_tokens"].as_u64())
+                .or_else(|| settings["max_tokens"].as_u64())
                 .filter(|x| *x > 0),
             started: chrono::Utc::now().to_rfc3339(),
             clock: Instant::now(),
             elapsed: None,
             outcome: "cancelled",
             usage: Usage::default(),
-            ollama: pin.is_some()
+            ollama: ollama
                 || reqwest::Url::parse(url).is_ok_and(|u| {
                     matches!(
                         u.path().trim_end_matches('/'),
@@ -250,19 +277,22 @@ impl Call {
         }
     }
 
-    pub(crate) fn finish(&mut self, status: &'static str) {
+    fn finish(&mut self, status: &'static str) {
         if self.elapsed.is_none() {
             self.elapsed = i64::try_from(self.clock.elapsed().as_nanos()).ok();
         }
         self.outcome = status;
     }
 
-    pub(crate) fn response(&mut self, v: &Value, valid: bool) {
-        self.usage = Usage::read(v, self.ollama);
+    fn observe_response(&mut self, v: &Value, valid: bool) {
+        if !self.grant.current() {
+            return;
+        }
+        self.usage = Usage::read(v, self.ollama, self.grant.allows(Field::Tokens));
         let mismatch = v["model"]
             .as_str()
-            .zip(self.model.as_deref())
-            .is_some_and(|(a, b)| a != b);
+            .zip(self.model_hash.as_deref())
+            .is_some_and(|(a, b)| digest(a.as_bytes()) != b);
         if mismatch {
             self.source = if self.source == "mock" {
                 "mock"
@@ -296,8 +326,11 @@ impl Call {
         if let Some((g, _)) = &self.slot {
             g.save(&tx)?;
         }
-        let job = env::var("AGC_TEST_JOB_ID")
-            .ok()
+        let job = self
+            .grant
+            .allows(Field::Job)
+            .then(|| env::var("AGC_TEST_JOB_ID").ok())
+            .flatten()
             .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
         let measured = |v: Option<u64>| v.and_then(|x| i64::try_from(x).ok());
         let u = &self.usage;
@@ -321,7 +354,9 @@ impl Call {
                 self.source,
                 env!("CARGO_PKG_VERSION"),
                 self.started,
-                self.model,
+                self.model_hash
+                    .as_deref()
+                    .and_then(|hash| self.grant.alias(hash)),
                 self.pin,
                 self.temperature,
                 self.seed,
@@ -337,17 +372,25 @@ impl Call {
                 measured(u.decode),
             ],
         )?;
+        if !self.grant.current() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         tx.commit()
     }
 }
 
-impl Drop for Call {
+impl Drop for Recording {
     fn drop(&mut self) {
-        let Some(path) = self.db.take() else { return };
         if self.elapsed.is_none() {
             self.finish(self.outcome);
         }
-        if super::history::measurement_connection(&path)
+        let path = &self.grant.destination;
+        if !self.grant.current() || !super::grant::prepare(path) {
+            eprintln!("warning: inference measurements unavailable. Check permission and private storage.");
+            return;
+        }
+
+        if super::history::measurement_connection(path)
             .and_then(|mut db| self.write(&mut db).map_err(Into::into))
             .is_err()
         {
@@ -364,12 +407,12 @@ mod tests {
     #[test]
     fn provider_units() {
         let body = json!({"usage":{"prompt_tokens":0,"completion_tokens":23},"total_duration":41});
-        let custom = Usage::read(&body, false);
+        let custom = Usage::read(&body, false, true);
         assert_eq!(
             (custom.input, custom.output, custom.total),
             (Some(0), Some(23), None)
         );
-        let native = Usage::read(&body, true);
+        let native = Usage::read(&body, true, true);
         assert_eq!(
             (native.input, native.output, native.total),
             (None, None, Some(41))
@@ -407,9 +450,50 @@ mod tests {
             .is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn restricted_identity() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("calls.db");
+        let request = json!({"model":"team/MOCK-PRIVATE","options":{"seed":7}});
+        for (status, name) in [("failed", "other"), ("cancelled", "team/MOCK-PRIVATE")] {
+            let grant = serde_json::from_value(json!({
+                "purpose":"local-diagnostics","destination":path,
+                "fields":["timing","digest"],"expires_unix":i64::MAX,
+                "alias":{"model_sha256":digest(name.as_bytes()),"name":"model-abcdef0123456789"}
+            }))
+            .unwrap();
+            let mut record = Recording::new(
+                grant,
+                "judge",
+                "http://MOCK-PRIVATE.invalid",
+                &request,
+                Some("sha256:MOCK-PRIVATE"),
+            );
+            if status == "failed" {
+                record.finish(status);
+            }
+        }
+        let db = Connection::open(&path).unwrap();
+        let sql="SELECT count(*) FROM inference_calls_v1 WHERE model_digest IS NULL AND seed IS NULL AND elapsed_ns>=0
+            AND ((outcome='failed' AND requested_model IS NULL)
+            OR (outcome='cancelled' AND requested_model='model-abcdef0123456789'))";
+        assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert!(!String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains("MOCK-PRIVATE"));
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn calls_are_not_trials() {
         let tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            tmp.path(),
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+        )
+        .unwrap();
         let path = tmp.path().join("metrics.db");
         let grid = Arc::new(Grid {
             owner: "test".into(),
@@ -423,11 +507,20 @@ mod tests {
             filtered: 0,
         });
         let request = json!({"model":"example:7","prompt":"private","options":{"temperature":0,"num_ctx":64,"num_predict":12,"seed":0}});
+        let grant = || {
+            serde_json::from_value(json!({"purpose":"local-diagnostics","destination":path,"fields":["timing","tokens","grid","settings"],"expires_unix":i64::MAX})).unwrap()
+        };
         let record = |stage, body: Value| {
-            let mut call = Call::start(stage, "http://example.invalid/api/chat", &request, None);
-            call.db = Some(path.clone());
+            let mut call = Recording::new(
+                grant(),
+                stage,
+                "http://example.invalid/api/chat",
+                &request,
+                None,
+            );
+
             call.source = "mock";
-            call.response(&body, true);
+            call.observe_response(&body, true);
         };
         for attempt in 1..=2 {
             let trial = Trial {
@@ -462,8 +555,14 @@ mod tests {
                    ((outcome='truncated' AND input_tokens=0 AND output_tokens IS NULL) OR
                     (outcome='incomplete' AND input_tokens IS NULL AND output_tokens=7))";
         assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 4);
-        let mut call = Call::start("generator", "http://example.invalid", &request, None);
-        call.db = None;
+        let mut call = Recording::new(
+            grant(),
+            "generator",
+            "http://example.invalid",
+            &request,
+            None,
+        );
+
         let mut changed = grid;
         // The same plan and ID under a different execution must not append.
         Arc::get_mut(&mut changed).unwrap().owner = "other".into();
@@ -491,6 +590,10 @@ mod tests {
             },
         ));
         assert!(call.write(&mut db).is_err());
+        call.grant = serde_json::from_value(json!({"purpose":"local-diagnostics","destination":path,"fields":["timing"],"expires_unix":0})).unwrap();
+        call.slot = None;
+        assert!(call.write(&mut db).is_err());
+        drop(call);
         assert_eq!(
             db.query_row("SELECT count(*) FROM inference_calls_v1", [], |r| r
                 .get::<_, i64>(0))

@@ -323,6 +323,17 @@ pub fn run() -> i32 {
         .history_db
         .as_deref()
         .map(config::expand_tilde);
+    if let Some(root) = std::env::var_os("AGENTCAROUSEL_PRIVATE_ROOT") {
+        let expected = std::path::Path::new(&root).join("history.db");
+        if history_db.as_ref().is_some_and(|path| path != &expected)
+            || std::env::var_os("AGENTCAROUSEL_HISTORY_DB").as_deref() != Some(expected.as_os_str())
+        {
+            return workflow::invalid(
+                json_mode,
+                "History destination conflicts with private storage. Check project settings.",
+            );
+        }
+    }
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
         Command::Help { .. } | Command::Config(_) | Command::Robots(_) => unreachable!(),
         Command::Scan(a) => framework::finish(

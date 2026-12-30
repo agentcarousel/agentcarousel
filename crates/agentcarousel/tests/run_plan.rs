@@ -1,4 +1,6 @@
 //! Every endpoint here belongs to a deterministic in-process test double.
+#[path = "support/grant.rs"]
+mod grant;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
@@ -17,6 +19,10 @@ fn call(root: &Path, args: &[&str], exit: i32, trust: Option<&str>) -> Value {
         .env_clear()
         .env("HOME", root)
         .env("CI", "1")
+        .env(
+            "AGENTCAROUSEL_CALL_GRANT",
+            grant::synthetic(&root.join("history.db")),
+        )
         .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"));
@@ -152,7 +158,9 @@ fn approved_skill() {
     }
     assert_eq!(result["started"], 3);
     assert_eq!(result["baseline_created"], false);
+    #[cfg(unix)]
     let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    #[cfg(unix)]
     for report in [&result, &again] {
         let id = report["run_id"].as_str().unwrap();
         let n: i64 = db
@@ -162,7 +170,7 @@ fn approved_skill() {
           JOIN history_origins_v1 h ON h.id=c.run_id
           WHERE c.run_id=?1 AND h.workload='synthetic' AND h.operational_eligible=0
           AND c.stage='generator' AND c.source='mock' AND c.workload='synthetic'
-          AND c.requested_model='example:small' AND c.model_digest IS NULL
+          AND c.requested_model='model-1234567890abcdef' AND c.model_digest IS NULL
           AND c.elapsed_ns>=0 AND input_tokens=0 AND output_tokens IS NULL
           AND total_ns=1234 AND load_ns=34 AND prompt_ns=744 AND decode_ns=456
           AND c.attempt=1 AND c.outcome='response'",
@@ -274,7 +282,9 @@ fn fixture_stops_early() {
     assert_eq!(r["selected"], 2);
     assert_eq!(r["failed"], 1);
     assert_eq!(r["skipped"], 9);
+    #[cfg(unix)]
     let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    #[cfg(unix)]
     let rows: (i64, i64) = db
         .query_row(
             "SELECT count(*),count(call_id) FROM inference_trials_v1
@@ -284,6 +294,7 @@ fn fixture_stops_early() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
+    #[cfg(unix)]
     assert_eq!(rows, (10, 1));
     assert_eq!(r["perfect"], 0);
     request.assert();
@@ -417,6 +428,10 @@ fn cancelled_history() {
         .env_clear()
         .env("HOME", root)
         .env("CI", "1")
+        .env(
+            "AGENTCAROUSEL_CALL_GRANT",
+            grant::synthetic(&root.join("history.db")),
+        )
         .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
@@ -456,7 +471,9 @@ fn cancelled_history() {
     assert_eq!(partial["reliability"]["planned"], 10);
     assert_eq!(partial["reliability"]["completed"], 0);
     assert_eq!(partial["reliability"]["passed"], 0);
+    #[cfg(unix)]
     let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    #[cfg(unix)]
     assert_eq!(
         db.query_row(
             "SELECT outcome FROM inference_calls_v1 WHERE run_id=?1",
@@ -502,6 +519,10 @@ fn storage_failure_preserves_verdict() {
         .env("AGENTCAROUSEL_METRICS_DB", root)
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
         .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+        .env(
+            "AGENTCAROUSEL_CALL_GRANT",
+            grant::synthetic(&root.join("history.db")),
+        )
         .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .arg("--json")
         .args(args)
@@ -549,4 +570,155 @@ fn replay_excluded() {
     let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
     let sql="SELECT count(*) FROM history_origins_v1 WHERE operational_eligible=0 AND execution='fixture' AND workload='unknown'";
     assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_measurements() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("cases.yaml"), suite()).unwrap();
+    let mut server = mockito::Server::new();
+    let request=server.mock("POST","/api/generate")
+        .match_body(mockito::Matcher::PartialJson(json!({"model":"example:small"})))
+        .with_body(r#"{"response":"Hello!","done":true,"eval_count":776,"prompt_eval_count":123,"total_duration":42}"#)
+        .expect(10).create();
+    let url = server.url();
+    let args = [
+        "carousel",
+        "--model",
+        "ollama/example:small",
+        "--endpoint",
+        &url,
+        "--suite",
+        "cases.yaml",
+        "--tag",
+        "smoke",
+        "--repeat",
+        "1",
+    ];
+    let preview = call(root, &[&args[..], &["--preview"]].concat(), 0, None);
+    assert!(!root.join("history.db").exists());
+    let original = root.join("original");
+    fs::write(&original, b"unchanged").unwrap();
+    fs::set_permissions(&original, fs::Permissions::from_mode(0o600)).unwrap();
+    for case in [
+        "missing",
+        "expired",
+        "purpose",
+        "destination",
+        "link",
+        "hard",
+        "sidecar",
+        "public",
+        "corrupt",
+        "timing",
+    ] {
+        let db = root.join(format!("RESTRICTED-{case}.db"));
+        let mut grant = json!({"purpose":"local-diagnostics","destination":db,"fields":["timing"],"expires_unix":chrono::Utc::now().timestamp()+300});
+        match case {
+            "expired" => grant["expires_unix"] = json!(1),
+            "purpose" => grant["purpose"] = json!("unapproved"),
+            "destination" => grant["destination"] = json!(original),
+            "link" => symlink(&original, &db).unwrap(),
+            "hard" => fs::hard_link(&original, &db).unwrap(),
+            "sidecar" => symlink(&original, db.with_extension("db-wal")).unwrap(),
+            "corrupt" => {
+                fs::write(&db, b"unchanged").unwrap();
+                fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap()
+            }
+            "public" => {
+                fs::write(&db, b"unchanged").unwrap();
+                fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap()
+            }
+            _ => (),
+        }
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agc"));
+        cmd.current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("CI", "1")
+            .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+            .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+            .env("AGENTCAROUSEL_PRIVATE_ROOT", root)
+            .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+            .env("AGENTCAROUSEL_METRICS_DB", &db);
+        if case != "missing" {
+            cmd.env("AGENTCAROUSEL_CALL_GRANT", grant.to_string());
+        }
+        let out = cmd
+            .arg("--json")
+            .args(args)
+            .args(["--approve-plan", preview["sha256"].as_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{case} {out:?}");
+        if case == "corrupt" {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("measurements unavailable"));
+        }
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["summary"]["reliability"]["passed"], 1);
+        let archive = root.join(value["archive"].as_str().unwrap());
+        let mut unpacked = Vec::new();
+        std::io::Read::read_to_end(
+            &mut flate2::read::GzDecoder::new(fs::File::open(archive).unwrap()),
+            &mut unpacked,
+        )
+        .unwrap();
+        for bytes in [
+            &unpacked,
+            &out.stdout,
+            &out.stderr,
+            &fs::read(root.join("history.db")).unwrap(),
+        ] {
+            assert!(!String::from_utf8_lossy(bytes).contains("RESTRICTED-"));
+        }
+        assert_eq!(fs::read(&original).unwrap(), b"unchanged");
+        match case {
+            "timing" => {
+                let conn = rusqlite::Connection::open(&db).unwrap();
+                let sql="SELECT count(*) FROM inference_calls_v1 WHERE elapsed_ns>=0 AND total_ns=42 AND outcome='response'
+                    AND input_tokens IS NULL AND output_tokens IS NULL AND requested_model IS NULL AND model_digest IS NULL
+                    AND temperature IS NULL AND seed IS NULL AND max_tokens IS NULL AND context_tokens IS NULL AND run_id IS NULL AND job_id IS NULL";
+                assert_eq!(conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+                assert!(!conn.table_exists(None, "spin_reservations_v1").unwrap());
+                assert!(!String::from_utf8_lossy(&fs::read(db).unwrap()).contains("example:small"));
+            }
+            "link" | "hard" | "public" | "corrupt" => {
+                assert_eq!(fs::read(db).unwrap(), b"unchanged")
+            }
+            _ => assert!(!db.exists()),
+        }
+    }
+    request.assert();
+}
+
+#[test]
+fn private_history_rejects_project_override() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let other = root.join("RESTRICTED.db");
+    fs::write(
+        root.join("project.toml"),
+        format!("[report]\nhistory_db = '{}'", other.display()),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_PRIVATE_ROOT", root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .args(["--json", "history", "--config", "project.toml"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && !other.exists());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("private storage"),
+        "{out:?}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("RESTRICTED"));
 }

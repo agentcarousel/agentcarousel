@@ -3,6 +3,8 @@
 //! passing `auto_check` does not skip the judge.
 #[path = "support/fixture_review.rs"]
 mod fixture_review;
+#[path = "support/grant.rs"]
+mod grant;
 use assert_cmd::Command;
 use fixture_review::FixtureReview;
 use serde_json::Value;
@@ -129,6 +131,10 @@ fn judge_mode_enforces_deterministic_checks() {
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .env("AGENTCAROUSEL_METRICS_DB", dir.path().join("metrics.db"))
+        .env(
+            "AGENTCAROUSEL_CALL_GRANT",
+            grant::synthetic(&dir.path().join("metrics.db")),
+        )
         .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .args([
@@ -187,14 +193,18 @@ fn judge_mode_enforces_deterministic_checks() {
     // The exported evidence is conformant and records the gate as a deterministic assertion, so
     // the critical case is not reported as decided by the judge alone.
     let run_id = run["id"].as_str().expect("run id");
-    let db = rusqlite::Connection::open(dir.path().join("metrics.db")).unwrap();
-    let sql = "SELECT count(*),count(DISTINCT position) FROM inference_calls_v1
+    if cfg!(unix) {
+        let db = rusqlite::Connection::open(dir.path().join("metrics.db")).unwrap();
+        let sql = "SELECT count(*),count(DISTINCT position) FROM inference_calls_v1
              WHERE stage='judge' AND source='mock' AND workload='synthetic'
              AND run_id=?1 AND input_tokens=17 AND output_tokens=4 AND total_ns IS NULL";
-    let calls: (i64, i64) = db
-        .query_row(sql, [run_id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap();
-    assert_eq!(calls, (3, 3));
+        let calls: (i64, i64) = db
+            .query_row(sql, [run_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(calls, (3, 3));
+    } else {
+        assert!(!dir.path().join("metrics.db").exists());
+    }
     let tarball = dir.path().join("evidence.tar.gz");
     Command::cargo_bin("agc")
         .unwrap()

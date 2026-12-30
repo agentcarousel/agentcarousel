@@ -2,6 +2,8 @@
 mod discovery;
 #[path = "support/fixture_review.rs"]
 mod fixture_review;
+#[path = "support/grant.rs"]
+mod grant;
 use assert_cmd::Command;
 use fixture_review::FixtureReview;
 use serde_json::{json, Value};
@@ -2412,6 +2414,7 @@ fn reviewed(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+#[cfg(unix)]
 #[test]
 fn spin_identity_race() {
     for (split, changed, independent) in [
@@ -2439,6 +2442,7 @@ fn spin_identity_race() {
         let attempt = |model: &str| {
             let mut c = agc(root);
             c.env("AGENTCAROUSEL_METRICS_DB", &metrics)
+                .env("AGENTCAROUSEL_CALL_GRANT", grant::synthetic(&metrics))
                 .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
                 .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
                 .args([
@@ -2549,6 +2553,7 @@ fn spin_identity_no_calls_and_interruption() {
     let attempt = |id: &str| {
         let mut cmd = agc(&dir);
         cmd.env("AGENTCAROUSEL_METRICS_DB", &metrics)
+            .env("AGENTCAROUSEL_CALL_GRANT", grant::synthetic(&metrics))
             .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
             .args(["run", "--offline", "--run-id", id, "--json"]);
         cmd
@@ -2564,6 +2569,12 @@ fn spin_identity_no_calls_and_interruption() {
     )
     .unwrap();
     let calls = rusqlite::Connection::open(&metrics).unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(
+        &metrics,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+    )
+    .unwrap();
     calls
         .execute_batch(include_str!("../src/reporters/inference.sql"))
         .unwrap();
@@ -2574,6 +2585,9 @@ fn spin_identity_no_calls_and_interruption() {
         )
         .unwrap();
     for id in ["stopped", "gone", "grid"] {
+        if !cfg!(unix) && id == "grid" {
+            continue;
+        }
         attempt(id).assert().code(4);
     }
     assert_eq!(

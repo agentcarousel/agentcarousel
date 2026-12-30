@@ -14,6 +14,8 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("History destination conflicts with private storage. Check settings and permissions.")]
+    PrivateDestination,
     #[error("Run ID already used or unavailable. Choose a new run ID.")]
     UsedId,
     #[error("Archive conflicts with local history. Keep the original and verify the selected project and run ID.")]
@@ -502,6 +504,11 @@ pub(super) fn measurement_connection(path: &std::path::Path) -> Result<Connectio
 }
 
 fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
+    if let Some(root) = env::var_os("AGENTCAROUSEL_PRIVATE_ROOT") {
+        if path.parent() != Some(std::path::Path::new(&root)) || !super::grant::prepare(path) {
+            return Err(HistoryError::PrivateDestination);
+        }
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| HistoryError::OpenError {
             path: parent.to_path_buf(),

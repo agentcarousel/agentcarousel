@@ -1,4 +1,6 @@
 //! Synthetic local checks through the installed command surface.
+#[path = "support/grant.rs"]
+mod grant;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 fn call(root: &Path, args: &[&str], code: i32) -> Value {
@@ -11,6 +13,10 @@ fn call(root: &Path, args: &[&str], code: i32) -> Value {
         .env("USERPROFILE", &home)
         .env("AGENTCAROUSEL_METRICS_DB", root.join("measurements.db"))
         .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+        .env(
+            "AGENTCAROUSEL_CALL_GRANT",
+            grant::synthetic(&root.join("measurements.db")),
+        )
         .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .env("CI", "1")
         .arg("--json")
@@ -342,6 +348,10 @@ fn additive_review() {
 }
 
 fn check_stages(root: &Path, runtime: bool, inventory: bool) {
+    if !cfg!(unix) {
+        assert!(!root.join("measurements.db").exists());
+        return;
+    }
     let db = rusqlite::Connection::open(root.join("measurements.db")).unwrap();
     for stage in ["reader", "designer", "runtime", "inventory"] {
         let n: i64 = db

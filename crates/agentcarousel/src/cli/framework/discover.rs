@@ -1000,11 +1000,7 @@ fn discover(
                 .cyan()
             );
         } else if !json_mode && !quiet {
-            eprintln!(
-                "Running {stage} for {} with {} at {url}",
-                super::super::view::safe(&agent),
-                super::super::view::safe(&model)
-            )
+            eprintln!("Running {stage} for {}", super::super::view::safe(&agent))
         }
         let mut reviewed = vec![];
         for page in &pages {
@@ -1885,10 +1881,10 @@ fn generate(
             c.finish("failed");
         }
         if e.is_timeout() {
-            format!("Discovery timed out at {url}. Try --limit 1 or a faster model.")
+            "Discovery timed out. Try --limit 1 or a faster model.".to_owned()
         } else {
             format!(
-                "{} at {url}. Check agc config --test",
+                "{}. Check agc config --test",
                 crate::core::tls::request_error_message(e)
             )
         }

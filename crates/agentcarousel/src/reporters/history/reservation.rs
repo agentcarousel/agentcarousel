@@ -1,6 +1,7 @@
 //! Each participating database serializes admission before any worker starts.
 //! A crash between files can consume an ID, but cannot authorize a second spin.
 use super::*;
+use crate::reporters::grant::{self, Field, Grant};
 use rusqlite::TransactionBehavior::Immediate;
 
 tokio::task_local! {
@@ -46,10 +47,15 @@ fn occupied(db: &Connection, id: &str) -> rusqlite::Result<bool> {
     Ok(false)
 }
 
-fn claim(path: &std::path::Path, id: &str, owner: &str, history: bool) -> Result<(), HistoryError> {
+fn claim(
+    path: &std::path::Path,
+    id: &str,
+    owner: &str,
+    metrics: Option<&Grant>,
+) -> Result<(), HistoryError> {
     let mut db = open_path(path)?;
     let tx = db.transaction_with_behavior(Immediate)?;
-    if history {
+    if metrics.is_none() {
         ensure_runs_table(&tx)?;
         ensure_tags_table(&tx)?;
     }
@@ -64,6 +70,9 @@ fn claim(path: &std::path::Path, id: &str, owner: &str, history: bool) -> Result
     )?;
     // Two different paths may designate the same database.
     check_owner(&tx, id, owner)?;
+    if metrics.is_some_and(|g| !g.current()) {
+        return Err(HistoryError::PrivateDestination);
+    }
     tx.commit()?;
     Ok(())
 }
@@ -87,20 +96,24 @@ impl Reservation {
         if id.trim().is_empty() || id.chars().any(char::is_control) {
             return Err(HistoryError::UsedId);
         }
-        claim(&path, id, &owner, true)?;
-        if let Some(metrics) = env::var_os("AGENTCAROUSEL_METRICS_DB").map(PathBuf::from) {
-            if path != metrics && (!offline || metrics.is_file()) {
-                // An existing store with unreadable keys cannot safely be
-                // assumed empty. A missing optional sink has no prior grid.
-                if let Err(error) = claim(&metrics, id, &owner, false) {
-                    if matches!(
-                        error,
-                        HistoryError::UsedId | HistoryError::QueryError { .. }
-                    ) || metrics.is_file()
-                    {
-                        return Err(error);
+        let grant = Grant::load();
+        if grant.as_ref().is_some_and(|g| g.destination == path) {
+            grant::prepare(&path);
+        }
+        claim(&path, id, &owner, None)?;
+        if let Some(g) = grant.filter(|g| g.allows(Field::Grid)) {
+            let metrics = &g.destination;
+            if path != *metrics && (!offline || metrics.is_file()) {
+                if !g.current() || !grant::prepare(metrics) {
+                    eprintln!(
+                        "warning: inference measurements unavailable. Check private storage."
+                    );
+                } else {
+                    match claim(metrics, id, &owner, Some(&g)) {
+                        Ok(()) => (),
+                        Err(HistoryError::UsedId) => return Err(HistoryError::UsedId),
+                        Err(_) => eprintln!("warning: inference measurements unavailable."),
                     }
-                    eprintln!("warning: inference measurements unavailable. Cannot reserve measurement storage.");
                 }
             }
         }
