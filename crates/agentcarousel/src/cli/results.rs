@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     core::{
-        reliability::{Grid, Reason, Report, Source},
+        reliability::{Execution, Grid, Reason, Report, Source, Test},
         CaseStatus, Run, Severity,
     },
     runtime::observations::Mode,
@@ -194,6 +194,41 @@ fn project(
     Ok(grid.finish(remaining))
 }
 
+/// Use the same highest-priority non-pass for the summary and test detail.
+/// The iterator covers only this test in plan order. A pass has no failure.
+pub(super) fn verdict<'a>(
+    test: &Test,
+    rows: impl Iterator<Item = &'a Execution>,
+) -> (Mark, &'static str, Option<&'a Execution>) {
+    let detail = rows
+        .filter(|e| e.reason != Reason::Matched)
+        .min_by_key(|e| match e.reason {
+            Reason::Mismatch => 0,
+            Reason::ExecutionFailed => 1,
+            Reason::ReviewRequired => 2,
+            _ => 3,
+        });
+    let (mark, label) = if test.inconsistent {
+        (Mark::Fail, "Inconsistent")
+    } else if test.failed > 0 {
+        (Mark::Fail, "Failed")
+    } else if test.passed == test.planned {
+        (Mark::Pass, "Passed")
+    } else {
+        (
+            Mark::Review,
+            match detail.map(|e| e.reason) {
+                Some(Reason::ExecutionFailed) => "Error",
+                Some(Reason::ReviewRequired) => "Needs review",
+                Some(Reason::Missing | Reason::Unobserved) => "Inconclusive",
+                Some(Reason::Skipped) => "Skipped",
+                _ => "Incomplete",
+            },
+        )
+    };
+    (mark, label, detail)
+}
+
 pub(crate) fn display(report: &Report, ui: Layout) -> String {
     let c = &report.counts;
     let mut lines = vec![ui.heading(match report.source {
@@ -201,6 +236,27 @@ pub(crate) fn display(report: &Report, ui: Layout) -> String {
         Source::Recorded => "Recorded results",
         Source::Fixture => "Fixture results",
     })];
+    lines.push(ui.field("Tests", &c.selected.to_string(), None));
+    if let Some(n) = report
+        .tests
+        .first()
+        .and_then(|t| t.planned.checked_div(report.modes.len()))
+    {
+        lines.push(ui.field("Repetitions", &n.to_string(), None));
+    }
+    if c.completed < c.planned || c.review > 0 {
+        lines.push(ui.status(Mark::Warn, "Provisional results"));
+        lines.push(ui.field(
+            "Completed",
+            &ui.rate(c.completed as u64, c.planned as u64),
+            None,
+        ));
+        lines.push(ui.field(
+            "Remaining",
+            &c.planned.saturating_sub(c.completed).to_string(),
+            None,
+        ));
+    }
     let aligned = |name: &str| {
         if ui.width < 60 {
             name.to_string()
@@ -210,34 +266,7 @@ pub(crate) fn display(report: &Report, ui: Layout) -> String {
     };
     let mut rows = report.executions.iter();
     for test in &report.tests {
-        let detail = rows
-            .by_ref()
-            .take(test.planned)
-            .filter(|e| e.reason != Reason::Matched)
-            .min_by_key(|e| match e.reason {
-                Reason::Mismatch => 0,
-                Reason::ExecutionFailed => 1,
-                Reason::ReviewRequired => 2,
-                _ => 3,
-            });
-        let (mark, label) = if test.inconsistent {
-            (Mark::Fail, "Inconsistent")
-        } else if test.failed > 0 {
-            (Mark::Fail, "Failed")
-        } else if test.passed == test.planned {
-            (Mark::Pass, "Passed")
-        } else {
-            (
-                Mark::Review,
-                match detail.map(|e| e.reason) {
-                    Some(Reason::ExecutionFailed) => "Error",
-                    Some(Reason::ReviewRequired) => "Needs review",
-                    Some(Reason::Missing | Reason::Unobserved) => "Inconclusive",
-                    Some(Reason::Skipped) => "Skipped",
-                    _ => "Incomplete",
-                },
-            )
-        };
+        let (mark, label, detail) = verdict(test, rows.by_ref().take(test.planned));
         let rate = ui.rate(test.passed as u64, test.planned as u64);
         let title = ui.status(mark, &format!("{}  {label}", test.name));
         let cells = console::measure_text_width(&title);

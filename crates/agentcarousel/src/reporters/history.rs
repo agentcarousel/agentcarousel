@@ -67,6 +67,28 @@ pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
 pub fn list_runs(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
+    listings(&conn, limit)
+}
+
+/// Read existing keys newest first without creating a database or tables.
+/// A missing database is empty. Propagate access and decoding failures.
+pub(crate) fn inspect_keys(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
+    let path = history_path();
+    if !path
+        .try_exists()
+        .map_err(|source| HistoryError::OpenError {
+            path: path.clone(),
+            source,
+        })?
+    {
+        return Ok(vec![]);
+    }
+    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|source| HistoryError::ConnectError { path, source })?;
+    listings(&conn, limit)
+}
+
+fn listings(conn: &Connection, limit: usize) -> Result<Vec<RunListing>, HistoryError> {
     let mut stmt = conn
         .prepare("SELECT id, started_at FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
         .map_err(|source| HistoryError::QueryError { source })?;

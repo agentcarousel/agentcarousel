@@ -335,3 +335,71 @@ fn directory_review() {
     );
     assert_eq!(blocked["started"], 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn cancelled_history() {
+    use std::{
+        net::TcpListener,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("cases.yaml"), suite()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let args = [
+        "carousel",
+        "--suite",
+        "cases.yaml",
+        "--model",
+        "ollama/example:small",
+        "--endpoint",
+        &url,
+    ];
+    let preview = invoke(root, &[&args[..], &["--preview"]].concat(), 0, None);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("CI", "1")
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .arg("--json")
+        .args(args)
+        .args(["--approve-plan", preview["sha256"].as_str().unwrap()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Wait for actual dispatch and hold the synthetic connection open.
+    let start = Instant::now();
+    let _socket = loop {
+        if let Ok((s, _)) = listener.accept() {
+            break s;
+        }
+        if start.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("No dispatch")
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // SAFETY: signal only the unreaped child created by this test.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    let partial: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(partial["status"], "cancelled");
+    let row = call(
+        root,
+        &["show", partial["run_id"].as_str().unwrap()],
+        0,
+        None,
+    );
+    assert_eq!(row["data"]["provisional"], true);
+    assert_eq!(row["data"]["reliability"], partial["reliability"]);
+    assert_eq!(partial["reliability"]["planned"], 10);
+    assert_eq!(partial["reliability"]["completed"], 0);
+    assert_eq!(partial["reliability"]["passed"], 0);
+}

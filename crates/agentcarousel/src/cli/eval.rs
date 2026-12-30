@@ -883,7 +883,22 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     }
     // Repeated runs and fail-fast use the same ordered grid as project runs.
     // A single parallel pass keeps the configured worker limit.
-    let mut progress = |_: &str, _: usize, _: CaseStatus| {};
+    let mut tracker = fixture_plan
+        .as_ref()
+        .filter(|_| show_progress && std::env::var_os("CI").is_none())
+        .map(|p| {
+            eprintln!(
+                "{}",
+                super::view::Layout::stderr()
+                    .heading(&format!("Running {} test executions", p.planned))
+            );
+            super::workflow::Progress::new(&p.tests, p.repeat)
+        });
+    let mut progress = |id: &str, n: usize, status: CaseStatus| {
+        if let Some(p) = &mut tracker {
+            p.record(id, n, status)
+        }
+    };
     let mut ordered = fixture_plan
         .as_ref()
         .filter(|p| p.fail_fast || p.repeat > 1 || concurrency == 1)
@@ -988,9 +1003,20 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             "json" => print_json(&run),
             _ => {
                 if let Some(report) = &run.summary.reliability {
+                    let ui = super::view::Layout::stdout();
                     println!(
-                        "{}",
-                        super::results::display(report, super::view::Layout::stdout())
+                        "{}\n{}\n{}",
+                        super::browse::summary(&run, ui),
+                        super::results::display(report, ui),
+                        super::browse::command_line(
+                            ui,
+                            &super::browse::configured_next(
+                                &run.id.0,
+                                Some(report),
+                                None,
+                                args.config.as_deref()
+                            )
+                        )
                     );
                 }
                 if globals.quiet {

@@ -562,7 +562,7 @@ def check(root):
     code, held = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"])
     assert code == 6 and "Human review required" in held and "Evaluation failed" not in held, held
     assert "correct the implementation" not in held and "Awaiting human review" in held
-    held_id = held.split("agc report show ")[1].split()[0]
+    held_id = held.split("agc show --run=")[1].split()[0]
     code, report = terminal(project, ["report", "show", held_id, "--no-color"])
     assert code == 0 and "Review criterion  behavior-1" in report and "Please start a trace." in report, report
     reviewed.unlink()
@@ -577,7 +577,7 @@ def check(root):
     assert "first fully passing run" in first and "quarantin" not in first.lower()
     marker = project / ".agc/evidence/replay-baseline"
     assert not marker.exists()
-    failed_id = first.split("agc report show ")[1].split()[0]
+    failed_id = first.split("agc show --run=")[1].split()[0]
     for version in ("original", "modified"):
         shutil.copyfile(EXAMPLE / version / "prompt.md", project / "prompt.md")
         shutil.copyfile(EXAMPLE / "recordings" / (version + ".json"),
@@ -622,8 +622,8 @@ def check(root):
             # Paths remain intact for copying. Wrap prose at word boundaries.
             for line in text.splitlines():
                 assert len(line) <= 44 or line.startswith(".agc/evidence/"), line
-            assert "Next\nagc report show " in text, text
-            run_id = text.split("agc report show ")[1].split()[0]
+            assert "Next\nagc show --run=" in text, text
+            run_id = text.split("agc show --run=")[1].split()[0]
             code, report = terminal(project, ["report", "show", run_id, "--verbose", "--no-color"])
             assert code == 0 and report.count("Attempt 1 ") == 5, report
             assert "Expected decision  TRACE" in report and "Observed decision  TRACE" in report

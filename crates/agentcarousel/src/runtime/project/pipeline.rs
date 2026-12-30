@@ -172,6 +172,7 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         if show_progress {
             crate::cli::view::heading("Carousel");
         }
+        let (mut done, mut passed, mut failed) = (0, 0, 0);
         let mut error = None;
         let history = p
             .plan
@@ -191,6 +192,19 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
                         Ok(attempt) => {
                             if show_progress {
                                 super::terminal::attempt(&attempt, p.plan.repeat);
+                                done += 1;
+                                passed += usize::from(attempt.verdict.code == 0);
+                                failed += usize::from(attempt.verdict.code == 1);
+                                if let Some(line) = crate::cli::view::Layout::stderr().progress(
+                                    done,
+                                    passed,
+                                    p.plan.planned,
+                                ) {
+                                    eprintln!(
+                                        "{line}\nFailed {failed}  Remaining {}",
+                                        p.plan.planned - done
+                                    );
+                                }
                             }
                             let failed = attempt.verdict.code != 0;
                             Step::Settle(attempt, failed)
@@ -269,6 +283,14 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         write_bytes(path, &bytes).map_err(error(4))?;
     }
     let mut view = super::report::view(&record);
+    view["next"] = json!(crate::cli::browse::next(
+        &record.run.id,
+        Some(&record.summary.reliability),
+        Some(&a.dir)
+    ));
+    view["project"] = json!(a.dir);
+    view["target"] = json!(super::catalog::fingerprint(&record.run.manifest));
+    view["suite"] = json!(super::catalog::fingerprint(&record.run.suite));
     view["planned"] = json!(p.plan.planned);
     view["started"] = json!(record.run.attempts.len());
     view["review"] = review;

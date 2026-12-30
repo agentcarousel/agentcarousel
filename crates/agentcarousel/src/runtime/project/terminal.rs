@@ -328,8 +328,16 @@ pub(super) fn summary(v: &Value) {
         );
     }
     let ui = Layout::stdout();
+    for (label, key) in [
+        ("Project", "project"),
+        ("Target", "target"),
+        ("Suite", "suite"),
+    ] {
+        println!("{}", ui.identifier_field(label, &report::safe(&v[key])))
+    }
     println!("{}", crate::cli::results::render(&v["reliability"], ui));
     println!("{}", outcome(ui, &v["exit"]));
+    println!("{}", ui.command(&report::safe(&v["next"])));
     println!(
         "{}",
         ui.field("Checks passed", &report::passed_rate(ui, v), None)

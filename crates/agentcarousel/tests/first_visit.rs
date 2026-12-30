@@ -47,7 +47,7 @@ fn first_visit() {
     assert_eq!(help, call(p, &["help"], 0));
     for cmd in [
         "init", "discover", "review", "run", "carousel", "validate", "doctor", "config", "report",
-        "compare", "export", "verify", "robots",
+        "compare", "export", "verify", "robots", "history", "show",
     ] {
         let page = call(p, &["help", cmd], 0);
         assert_eq!(page, call(p, &[cmd, "--help"], 0));
@@ -228,6 +228,9 @@ fn additive_review() {
         .create();
     let _chat=server.mock("POST","/api/chat").with_body_from_request(|r|{
         let body:Value=serde_json::from_slice(r.body().unwrap()).unwrap();
+        if body["format"].is_null(){
+            return json!({"model":"example:7","done":true,"message":{"role":"assistant","content":"Hello!"}}).to_string().into_bytes()
+        }
         let data=if body["format"]=="json"{
             let rows:Vec<Value>=serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
             json!({"coverage":rows.iter().map(|v|json!({"revision":v["revision"],"behavior":"Checks the greeting"})).collect::<Vec<_>>()})
@@ -297,4 +300,38 @@ fn additive_review() {
     assert_eq!(discover(0)["status"], "unchanged");
     assert_eq!(fs::read(&file).unwrap(), saved);
     assert_eq!(run("run", &["--ci"], 6)["started"], 0);
+
+    let review = run("review", &["--preview"], 0);
+    let approval = &review["review"];
+    run(
+        "review",
+        &[
+            "--approve-requests",
+            approval["requests_sha256"].as_str().unwrap(),
+            "--approve-expectations",
+            approval["expectations_sha256"].as_str().unwrap(),
+        ],
+        0,
+    );
+    let result = run("run", &["--ci"], 0);
+    let id = result["run"].as_str().unwrap();
+    let history = call(root, &["history", "--project", "desk"], 0);
+    assert_eq!(history["data"]["runs"][0]["id"], id);
+    let show = call(
+        root,
+        &["show", "--project", "desk", "--run", id, "hello"],
+        0,
+    );
+    assert_eq!(show["data"]["reliability"], result["reliability"]);
+    assert_eq!(show["data"]["detail"]["attempts"][0]["reply"], "Hello!");
+    assert!(!show.to_string().contains("example:7"));
+    fs::write(
+        dir.join(format!(".agc/runtime/history/{id}.json")),
+        b"broken",
+    )
+    .unwrap();
+    assert_eq!(
+        call(root, &["show", "--project", "desk", id], 4)["error"]["code"],
+        "unreadable"
+    );
 }

@@ -1,6 +1,7 @@
 mod assurance;
 pub mod authoring;
 mod batch_cmd;
+pub(crate) mod browse;
 mod bundle;
 mod carousel;
 mod compare;
@@ -134,6 +135,30 @@ enum Command {
     Validate(validate::ValidateArgs),
     /// Check a batch job or collect its results
     Batch(batch_cmd::BatchArgs),
+    /// Browse saved runs, newest first
+    History {
+        /// Use this configuration for SQLite history
+        #[arg(long, conflicts_with = "project")]
+        config: Option<std::path::PathBuf>,
+        /// Read a directory project's local history instead of SQLite
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Inspect a run or an exact test ID in the latest run
+    Show {
+        reference: String,
+        /// Scope the test to this exact run ID
+        #[arg(long)]
+        run: Option<String>,
+        /// Use this configuration for SQLite history
+        #[arg(long, conflicts_with = "project")]
+        config: Option<std::path::PathBuf>,
+        /// Read a directory project's local history instead of SQLite
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+    },
     /// List past runs or show one in detail
     Report(report::ReportArgs),
     /// Browse run history and trends in a local web UI
@@ -244,6 +269,7 @@ pub fn run() -> i32 {
                 None
             }
         }
+        Command::History { config, .. } | Command::Show { config, .. } => config.as_deref(),
         Command::Report(a) => a.config.as_deref(),
         Command::Bundle(a) => a.config.as_deref(),
         Command::Promote(a) => a.config.as_deref(),
@@ -312,6 +338,23 @@ pub fn run() -> i32 {
         Command::Trust(a) => framework::finish(framework::trust::run(a, json_mode), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),
         Command::Batch(args) => batch_cmd::run_batch_command(args, &config, &globals),
+        Command::History {
+            project,
+            limit,
+            config,
+        } => browse::open(project.as_deref(), config.as_deref(), limit, None, &globals),
+        Command::Show {
+            config,
+            project,
+            reference,
+            run,
+        } => browse::open(
+            project.as_deref(),
+            config.as_deref(),
+            1,
+            Some((&reference, run.as_deref())),
+            &globals,
+        ),
         Command::Report(args) => report::run_report(args, &config, &globals),
         #[cfg(feature = "dashboard")]
         Command::Dashboard(args) => dashboard::run_dashboard(args, &globals),

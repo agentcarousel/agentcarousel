@@ -246,6 +246,15 @@ fn html(v: &Value) -> String {
 pub(super) fn save_html(path: &Path, v: &Value) -> ResultCode<()> {
     write_bytes(path, html(v).as_bytes()).map_err(error(4))
 }
+fn checked(path: &Path) -> ResultCode<Record> {
+    let record: Record = load(path).map_err(error(4))?;
+    record.check().map_err(error(4))?;
+    if path.file_stem().and_then(|s| s.to_str()) != Some(record.run.id.as_str()) {
+        return Err((4, "misnamed history record".into()));
+    }
+    Ok(record)
+}
+
 pub(super) fn history(store: &Store) -> Answer {
     let mut history = vec![];
     for entry in std::fs::read_dir(store.state.join("history"))
@@ -255,16 +264,115 @@ pub(super) fn history(store: &Store) -> Answer {
             .map_err(|_| (4, "invalid history entry".to_owned()))?
             .path();
         if path.extension().is_some_and(|s| s == "json") {
-            let record: Record = load(&path).map_err(error(4))?;
-            record.check().map_err(error(4))?;
-            if path.file_stem().and_then(|s| s.to_str()) != Some(record.run.id.as_str()) {
-                return Err((4, "misnamed history record".into()));
-            }
+            let record = checked(&path)?;
             history.push(view(&record));
         }
     }
     history.sort_by(|a, b| b["run"].as_str().cmp(&a["run"].as_str()));
     Ok((0, json!({"history":history})))
+}
+
+/// Only enumerate local record names. Never create a store or follow a linked history.
+pub(crate) fn history_keys(root: &Path) -> Result<Vec<String>, ()> {
+    let mut path = root.to_owned();
+    for name in [".agc", "runtime", "history"] {
+        path.push(name);
+        if path.is_symlink() || !path.is_dir() {
+            return Err(());
+        }
+    }
+    let mut keys = vec![];
+    for entry in std::fs::read_dir(path).map_err(|_| ())? {
+        let file = entry.map_err(|_| ())?.path();
+        if file.extension().is_some_and(|s| s == "json") {
+            keys.push(
+                file.file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or(())?
+                    .to_owned(),
+            );
+        }
+    }
+    keys.sort_by(|a, b| b.cmp(a));
+    Ok(keys)
+}
+
+/// Project one checked record by enumerated key. Keep argument values and
+/// private answers out of the projection, compare calls at their original index.
+pub(crate) fn saved(
+    root: &Path,
+    key: &str,
+    test: Option<&str>,
+) -> Result<crate::cli::browse::Saved, ()> {
+    use super::catalog::fingerprint;
+    use crate::cli::browse::{clean, Saved};
+    let record = checked(
+        &root
+            .join(".agc/runtime/history")
+            .join(format!("{key}.json")),
+    )
+    .map_err(|_| ())?;
+    let r = &record.run;
+    let detail = test
+        .and_then(|id| r.suite.cases.iter().find(|c| c.id == id))
+        .map(|c| {
+            let attempts = r
+                .attempts
+                .iter()
+                .filter(|a| a.id.case_id.0 == c.id)
+                .map(|a| attempt_detail(a, c, r.grants.execution.is_some()))
+                .collect::<Vec<_>>();
+            let baseline = record
+                .summary
+                .modes
+                .iter()
+                .filter(|m| matches!(m.comparison.as_str(), "stable" | "drift"))
+                .map(|m| json!({"mode":m.mode,"comparison":m.comparison}))
+                .collect::<Vec<_>>();
+            json!({
+                "id":c.id, "input":clean(&c.prompt),
+                "required":c.calls.iter().map(|x|clean(&x.name)).collect::<Vec<_>>(),
+                "forbidden":c.forbidden.iter().map(|s|clean(s)).collect::<Vec<_>>(),
+                "attempts":attempts, "baseline":(!baseline.is_empty()).then_some(baseline)
+            })
+        });
+    Ok(Saved {
+        id: key.into(),
+        project: clean(&root.to_string_lossy()),
+        target: fingerprint(&r.manifest),
+        suite: fingerprint(&r.suite),
+        provisional: record.summary.provisional,
+        reliability: Some(record.summary.reliability),
+        detail,
+    })
+}
+
+fn attempt_detail(a: &Attempt, c: &super::design::Case, permission: bool) -> Value {
+    use crate::cli::browse::clean;
+    let mut calls = vec![];
+    let mut differences = vec![];
+    let mut outputs = vec![];
+    for row in &a.observations {
+        match &row.event{
+            Event::Requested{request:Request{action:Action::Tool{name,arguments},..}}=>{
+                if let Some(expected)=c.calls.get(calls.len()){
+                    if expected.name==*name && expected.arguments!=*arguments{differences.push(calls.len()+1)}
+                }
+                calls.push(json!({"name":clean(name),"origin":row.class}));
+            }
+            Event::Returned{result:Response::Captured{status,stdout,stderr,..},..}=>{
+                outputs.push(json!({"status":status,"stdout":clean(stdout),"stderr":clean(stderr),"origin":row.class}))
+            }
+            _=>{}
+        }
+    }
+    let v = rotation(a);
+    json!({
+        "repetition":a.id.attempt, "mode":a.id.mode, "reply":v["response"].as_str().map(clean),
+        "calls":calls, "differences":differences, "outputs":outputs, "permission":permission,
+        "evidence":v["evidence"], "failures":a.verdict.failures.iter().map(|s|clean(s)).collect::<Vec<_>>(),
+        "gaps":a.verdict.gaps.iter().map(|s|clean(s)).collect::<Vec<_>>()
+    })
 }
 
 #[cfg(test)]

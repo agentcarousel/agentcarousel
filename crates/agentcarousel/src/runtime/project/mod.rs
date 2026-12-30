@@ -13,6 +13,7 @@ use std::io::IsTerminal;
 mod pipeline;
 mod protocol;
 mod report;
+pub(crate) use report::{history_keys, saved};
 mod review;
 mod run;
 mod terminal;

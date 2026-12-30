@@ -66,3 +66,79 @@ for confirmed violations. Never treat a nonzero exit as an all-pass result.
 A verified archive can contain a failed evaluation. Use `agc verify` for
 integrity and inspect the original checks for behavior. Restore the original
 record if its summary disagrees with the observations.
+
+## Find a saved result
+
+Run `agc history` to list the latest 20 runs in the configured history
+database. Use `--limit 1` for the newest. Pass `--config FILE` to both
+commands when using a separate SQLite configuration. For a directory project, use
+`agc history --project ./desk` and the same `--project ./desk` on `show`.
+Reading history does not start the target. Standalone authored offline
+bundles produce an immediate replay summary without writing a history row.
+
+In the synthetic Parcel Desk example, these commands inspect the newest
+run and its failure. The third command exits 5 because the selection
+excluded that test.
+
+```sh
+agc history --limit 1
+agc show delayed-shipment
+agc show parcel/test-13
+```
+
+Use `agc show RUN_ID` for the whole run or
+`agc show --run RUN_ID delayed-shipment` to pin the test to a run.
+Copy the full ID from history. Exact run IDs take precedence. A literal
+case-insensitive run prefix must be unique and cannot also match a test
+in the newest run. Test IDs are exact and case sensitive. No lookup
+searches older runs for a similar test or opens a reference as a file.
+
+| JSON error | Exit | Recovery |
+| --- | --- | --- |
+| `not_found` | 5 | Check the store, exact ID and selected tests. |
+| `ambiguous` | 5 | Supply the complete run ID. |
+| `inaccessible` | 4 | Check the project directory and read access. |
+| `unreadable` | 4 | Restore the original record and check integrity. |
+
+### Read the saved view
+
+The Rust `Saved` view appears in `data` for `show` and in newest-first
+`data.runs` for `history`. An empty history gives an empty array.
+The run `id`, `project`, `target` and `suite` identify the selection.
+Fixtures use the recorded skill or agent, its declared version when available,
+and the bundle version or file digests. Directory records use the project
+path and manifest and suite digests. Use JSON for full revisions.
+`provisional` flags pending review or incomplete work. `reliability` uses
+the counts above and is null for aggregate-only history.
+
+Only an exact test selection supplies `detail`. It holds the test ID,
+user input, required and forbidden calls, and attempts keyed by one-based
+repetition and mode. Fixture severity is the original rating when present.
+Read assertions in recorded order. Null means unavailable.
+For a mixed result the terminal focuses on non-passing repetitions. Use `--verbose`
+to see individually captured fixture replies. A representative reply
+cannot fill a missing repetition. Simulated result counts describe mocks.
+Directory attempts include evidence classes, execution grant presence,
+ordered requests, one-based positions of argument differences for matching
+tools, captured process status and scrubbed output. An empty request list
+alone cannot prove that no action occurred. Check the evidence class.
+Directory baseline status describes the entire compatible mode.
+
+Use `agc run --preview` to review the next selection and permissions.
+Use `agc compare` to check compatibility before claiming an improvement.
+For project runs with a comparable baseline, `comparison.regressions`
+counts tests marked as regressions by the comparison engine. The run
+also includes the reviewed project, target, suite and `suite_version`
+digest. The `next` command scopes inspection to the saved selection. An absent
+comparison gives no regression count.
+
+
+### Follow progress
+
+The Rust `Progress` tracker starts with the selected IDs and a positive
+repeat count. One completed event for test A in a two-test, two-repeat
+run gives `Completed 1/4 [25%]`. Sending the same repetition twice leaves
+that count unchanged. An unknown test, a gap or an out-of-range repetition
+produces no update. Skipped work stays in the planned denominator.
+Use the final checked report for the verdict. Interactive progress goes to
+stderr and is disabled in JSON mode.

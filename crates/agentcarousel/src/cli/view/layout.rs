@@ -163,6 +163,20 @@ impl Layout {
         self.styled_field(label, self.paint("1", value), previous)
     }
 
+    /// Wrap long evidence values by display cells, escaping controls before styling.
+    pub(crate) fn detail_field(self, label: &str, value: &str) -> String {
+        let width = self.width.saturating_sub(4);
+        let value = safe(value);
+        if cells(&value) <= width {
+            return self.field(label, &value, None);
+        }
+        let parts = lines(&value, width)
+            .into_iter()
+            .map(|s| self.paint("1", &s))
+            .collect::<Vec<_>>();
+        format!("  {}\n    {}", safe(label), parts.join("\n    "))
+    }
+
     /// Project and suite references use the same cell layout as other fields.
     pub(crate) fn identifier_field(self, label: &str, value: &str) -> String {
         self.styled_field(label, self.identifier(value), None)

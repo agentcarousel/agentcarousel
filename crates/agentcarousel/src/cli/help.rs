@@ -204,8 +204,7 @@ fn argument(arg: &Arg) -> (String, String, Vec<String>) {
     (label, description, hints)
 }
 
-// Keep navigation tied to real command paths. Replace report subcommands
-// when their top-level counterparts become available.
+// Keep navigation tied to real command paths.
 const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Getting started",
@@ -227,8 +226,8 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
         "Results",
         &[
-            ("report list", "Browse previous runs"),
-            ("report show", "Inspect a result"),
+            ("history", "Browse previous runs"),
+            ("show", "Inspect a result"),
             ("compare", "Find regressions"),
         ],
     ),

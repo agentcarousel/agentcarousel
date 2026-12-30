@@ -6,6 +6,16 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Propose test cases, then run agc review", "discover"),
             ("Run reviewed tests and check evidence", "carousel"),
         ],
+        "agc history" => [
+            ("List recent runs", ""),
+            ("Show the latest run", "--limit 1"),
+            ("Read directory history", "--project ."),
+        ],
+        "agc show" => [
+            ("Inspect a saved run", "RUN_ID"),
+            ("Inspect a test in the latest run", "delayed-shipment"),
+            ("Choose the exact run", "--run RUN_ID delayed-shipment"),
+        ],
         "agc robots" => [
             ("Find a check", "lookup gate_on_rules"),
             ("Check source ranges", "map"),

@@ -575,7 +575,8 @@ struct Event {
 /// Cumulative counts over the ordered events of a single run. Start at
 /// zero. Each known case advances once per one-based rotation. Ignore
 /// duplicates and gaps. Skips advance the position without earning credit.
-struct Progress {
+pub(super) struct Progress {
+    failed: usize,
     cases: BTreeMap<String, usize>,
     passed: usize,
     runs: usize,
@@ -583,8 +584,9 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(tests: &[String], runs: u32) -> Self {
+    pub(super) fn new(tests: &[String], runs: u32) -> Self {
         Self {
+            failed: 0,
             cases: tests.iter().map(|id| (id.clone(), 0)).collect(),
             runs: runs as usize,
             done: 0,
@@ -592,6 +594,18 @@ impl Progress {
         }
     }
 
+    pub(super) fn record(&mut self, id: &str, completed: usize, status: CaseStatus) {
+        if let Some(line) = self.update(
+            Event {
+                case: id.into(),
+                completed,
+                status: Some(status),
+            },
+            Layout::stderr(),
+        ) {
+            eprintln!("{line}")
+        }
+    }
     fn update(&mut self, event: Event, ui: Layout) -> Option<String> {
         let total = self.cases.len() * self.runs;
         let seen = self.cases.get_mut(&event.case)?;
@@ -599,12 +613,19 @@ impl Progress {
             None if event.completed == 0 && *seen == 0 => {}
             Some(status) if event.completed == *seen + 1 && event.completed <= self.runs => {
                 *seen += 1;
+                self.failed += usize::from(status == CaseStatus::Failed);
                 self.passed += usize::from(status == CaseStatus::Passed);
                 self.done += usize::from(status != CaseStatus::Skipped);
             }
             _ => return None,
         }
-        ui.progress(self.done, self.passed, total)
+        ui.progress(self.done, self.passed, total).map(|line| {
+            format!(
+                "{line}\nFailed {}  Remaining {}",
+                self.failed,
+                total - self.done
+            )
+        })
     }
 }
 
@@ -981,6 +1002,7 @@ fn execute(
     if progress {
         let sep = Layout::stderr().separator();
         super::view::heading("Carousel");
+        eprintln!("{}", Layout::stderr().heading("Running"));
         eprintln!(
             "{}",
             super::view::wrap(
@@ -1001,17 +1023,8 @@ fn execute(
         plan: &plan,
         current: &|| current(file, mode, &plan),
         progress: &mut |id, completed, status| {
-            if let Some(line) = progress.as_mut().and_then(|p| {
-                p.update(
-                    Event {
-                        case: id.into(),
-                        completed,
-                        status: Some(status),
-                    },
-                    Layout::stderr(),
-                )
-            }) {
-                eprintln!("{line}")
+            if let Some(p) = &mut progress {
+                p.record(id, completed, status)
             }
         },
         stopped: None,
@@ -1102,7 +1115,7 @@ fn execute(
         )?;
         let report = verify::check_archive(&out)?;
         let baseline = counts(&before);
-        comparison = json!({"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
+        comparison = json!({"regressions":delta.cases.iter().filter(|c|c.regression).count(),"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
     }
     let passed = exit == 0
         && code == 0
@@ -1143,9 +1156,18 @@ fn execute(
     )
     .map_err(|e| e.to_string())?;
     let cases = counts(&run);
-    Ok(
-        json!({"exit":if exit!=0{exit}else{i32::from(!passed||regression)},"planned":plan.planned,"started":dispatch.started,"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
-    )
+    Ok(json!({
+        "project":plan.source.project,"target":plan.source.target,
+        "suite":plan.source.suite,"suite_version":rec.suite,
+        "next":super::browse::next(&rec.id,run.summary.reliability.as_ref(),None),
+        "exit":if exit!=0{exit}else{i32::from(!passed||regression)},
+        "planned":plan.planned,"started":dispatch.started,"findings":findings,
+        "ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,
+        "model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),
+        "cases":cases,"summary":run.summary,"regression":regression,
+        "baseline_created":established,"suite_changes":changes,"archive":archive,
+        "verification":integrity,"comparison":comparison
+    }))
 }
 pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> i32 {
     let json_mode = globals.json;
@@ -1212,6 +1234,28 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                     super::findings::show(&v["findings"], globals.verbose > 0)
                 }
                 let ui = Layout::stdout();
+                for (label, key) in [
+                    ("Project", "project"),
+                    ("Target", "target"),
+                    ("Suite", "suite"),
+                ] {
+                    println!(
+                        "{}",
+                        ui.identifier_field(label, v[key].as_str().unwrap_or("Unavailable"))
+                    )
+                }
+                if let Some(version) = v["suite_version"].as_str() {
+                    println!(
+                        "{}",
+                        ui.identifier_field(
+                            "Suite revision",
+                            &version.chars().take(16).collect::<String>()
+                        )
+                    );
+                }
+                if let Some(count) = v["comparison"]["regressions"].as_u64() {
+                    println!("{}", ui.field("Regressions", &count.to_string(), None))
+                }
                 println!(
                     "{}",
                     super::results::render(&v["summary"]["reliability"], ui)
@@ -1445,10 +1489,10 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                     "{}",
                     pair(
                         "Next",
-                        &ui.command(&format!(
-                            "agc report show {}",
-                            v["run_id"].as_str().unwrap_or_default()
-                        )),
+                        &super::browse::command_line(
+                            ui,
+                            v["next"].as_str().unwrap_or("agc history")
+                        ),
                         width
                     )
                 );
@@ -1461,6 +1505,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
 #[test]
 fn progress_counts_only_completed_attempts() {
     let mut p = Progress {
+        failed: 0,
         cases: BTreeMap::from([("a".into(), 0), ("b".into(), 0)]),
         runs: 2,
         done: 0,
