@@ -244,6 +244,12 @@ fn fixture_stops_early() {
     )
     .unwrap();
     assert_eq!(record["planned"], 10);
+    assert_eq!(record["reliability"], result["reliability"]);
+    let r = &result["reliability"];
+    assert_eq!(r["selected"], 2);
+    assert_eq!(r["failed"], 1);
+    assert_eq!(r["skipped"], 9);
+    assert_eq!(r["perfect"], 0);
     request.assert();
 }
 

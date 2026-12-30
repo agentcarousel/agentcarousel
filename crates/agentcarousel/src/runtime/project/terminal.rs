@@ -315,6 +315,7 @@ pub(super) fn summary(v: &Value) {
         );
     }
     let ui = Layout::stdout();
+    println!("{}", crate::cli::results::render(&v["reliability"], ui));
     println!("{}", outcome(ui, &v["exit"]));
     println!(
         "{}",

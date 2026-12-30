@@ -212,14 +212,25 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
                 },
                 |e| e.0,
             );
+            let reliability = super::run::reliability(
+                &p.suite,
+                &gates,
+                p.plan.repeat,
+                p.plan.total - p.plan.tests.len(),
+                history.settled.iter().map(|(_, a)| a),
+                Some(reason),
+            )
+            .map_err(super::command::error(4))?;
+            let mut partial = json!(history);
+            partial["reliability"] = json!(reliability);
             write(
                 &p.store.state.join(format!("history/{}.partial", run_id)),
-                &history,
+                &partial,
             )
             .map_err(super::command::error(4))?;
             return Ok((
                 code,
-                json!({"exit":code,"run_id":run_id,"status":reason,"started":history.started,"planned":history.planned,"completed":history.settled.len(),"next":"agc review"}),
+                json!({"reliability":reliability,"exit":code,"run_id":run_id,"status":reason,"started":history.started,"planned":history.planned,"completed":history.settled.len(),"next":"agc review"}),
             ));
         }
         attempts.extend(history.settled.into_iter().map(|(_, v)| v));
@@ -243,6 +254,7 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         grants,
         modes: gates,
         runs: p.plan.repeat,
+        filtered: p.plan.total - p.plan.tests.len(),
         require_baseline: a.require_baseline,
         previous: vec![],
         attempts,

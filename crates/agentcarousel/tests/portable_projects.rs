@@ -1137,9 +1137,20 @@ fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
         .as_object_mut()
         .unwrap()
         .remove("rotations_v1");
+    fs::write(dir.join("damaged.json"), old.to_string()).unwrap();
+    agc(&dir)
+        .args(["report", "show", "damaged.json"])
+        .assert()
+        .code(4);
+    // A genuine aggregate-only run also lacks the derived report.
+    old["summary"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reliability");
     fs::write(dir.join("old.json"), old.to_string()).unwrap();
     let historical = ok(&dir, &["report", "show", "old.json", "--verbose"]);
     assert!(historical["data"]["cases"][0]["metrics"]["rotations_v1"].is_null());
+    assert!(historical["data"]["summary"].get("reliability").is_none());
 }
 
 fn check_response_exports(dir: &Path, run: &Value, secret: &str) {
@@ -1289,7 +1300,7 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
             "2",
         ])
         .assert()
-        .code(1);
+        .code(6);
     let result: Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
     assert_eq!(result["cases"][&explain]["status"], "needs_human_review");
     assert_eq!(result["cases"][&route]["passed"], 2);
@@ -1422,7 +1433,7 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
     let original = fs::read_to_string(&fixture).unwrap();
     let prefix = original.split_once("    output:").unwrap().0;
     for (value, held, status, code) in [
-        ("done", true, "needs_human_review", 1),
+        ("done", true, "needs_human_review", 6),
         ("wrong", true, "failed", 1),
         ("done", false, "passed", 0),
         ("wrong", false, "failed", 1),
@@ -1447,7 +1458,7 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
     let out = agc(&dir)
         .args(["run", "--offline", ".", "--fail-fast"])
         .assert()
-        .code(1);
+        .code(6);
     let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(run["data"]["summary"]["needs_human_review"], 1);
     assert_eq!(run["data"]["cases"][0]["status"], "needs_human_review");
@@ -2011,7 +2022,7 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
         agc(&dir)
             .args(["run", "--offline", "--repeat", "2", "--run-id", run])
             .assert()
-            .code(1);
+            .code(4);
     }
     let output = agc(&dir)
         .args(["compare", "after", "--baseline", "before"])
@@ -2041,7 +2052,7 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
             "filtered",
         ])
         .assert()
-        .code(1);
+        .code(4);
     let filtered = ok(&dir, &["compare", "filtered", "--baseline", "after"]);
     assert_eq!(filtered["data"]["pass_rate_delta"], -0.5);
     assert_eq!(filtered["data"]["regression"], false);

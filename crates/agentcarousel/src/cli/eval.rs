@@ -360,7 +360,7 @@ fn review_fixtures(
         allowed: vec![mode],
         repeat: Some(args.runs),
     };
-    let plan = Options {
+    let mut plan = Options {
         preview: req.preview,
         fail_fast: args.fail_fast,
         ..Default::default()
@@ -372,6 +372,10 @@ fn review_fixtures(
             .flat_map(|f| &f.cases)
             .map(|c| (c.id.0.as_str(), "", c.tags.as_slice())),
     )?;
+    plan.total += fixtures
+        .iter()
+        .map(|f| f.excluded_cases.len())
+        .sum::<usize>();
     if req.preview {
         if json_mode {
             println!(
@@ -938,6 +942,19 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     {
         return 1;
     }
+    let selection = dispatch.as_ref().map(|d| (d.plan, d.stopped)).or_else(|| {
+        fixture_plan
+            .as_ref()
+            .map(|p| (p, ordered.as_ref().and_then(|d| d.stopped)))
+    });
+    if let Some((selection, stop)) = selection {
+        run.summary.reliability = match super::results::fixtures(&run, selection, stop) {
+            Ok(report) => Some(report),
+            Err(e) => {
+                return super::output::failure(globals.json, "carousel", ExitCode::RuntimeError, e)
+            }
+        };
+    }
     if let Err(err) = persist_run(&run) {
         return super::output::failure(
             globals.json,
@@ -970,6 +987,12 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         match format_str {
             "json" => print_json(&run),
             _ => {
+                if let Some(report) = &run.summary.reliability {
+                    println!(
+                        "{}",
+                        super::results::display(report, super::view::Layout::stdout())
+                    );
+                }
                 if globals.quiet {
                     crate::reporters::print_terminal_summary(&run);
                 } else {
@@ -997,6 +1020,14 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
                 tally.fails_gate(gate)
             }
         };
+    if let Some(report) = &run.summary.reliability {
+        let exit = report
+            .counts
+            .exit(args.fail_on_severity.is_some() && !failed);
+        if exit != 0 {
+            return exit;
+        }
+    }
     if failed {
         ExitCode::Failed.as_i32()
     } else {

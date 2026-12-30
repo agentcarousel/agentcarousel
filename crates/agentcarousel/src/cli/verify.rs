@@ -393,6 +393,11 @@ fn verify_outcome_counts(
         .filter(|m| m["id"] == SUPPORTED_OUTCOME_RATE);
     let rate = rates.next();
     let extension = evidence.get(assurance::OUTCOME_EXTENSION);
+    if run.pointer("/summary/reliability").is_some() {
+        let parsed: crate::core::Run = serde_json::from_value(run.clone())
+            .map_err(|_| VerifyError::Nonconformant(vec!["Invalid result summary".into()]))?;
+        super::results::check_saved(&parsed).map_err(|e| VerifyError::Nonconformant(vec![e]))?;
+    }
     let summary = run.pointer("/summary/outcomes");
     if extension.is_none()
         && rate.is_none()

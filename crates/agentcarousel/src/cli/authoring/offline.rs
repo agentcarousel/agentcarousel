@@ -3,6 +3,7 @@ use super::{
     assertions::{Capability, Evidence, Outcome},
     *,
 };
+use crate::core::reliability::{self, Grid, Reason};
 use crate::core::{ExecutionTrace, StepKind, TraceSource};
 use std::fs;
 
@@ -265,6 +266,7 @@ struct Row {
 /// All execution counters remain zero. Exit 1 takes priority over 6.
 #[derive(Serialize)]
 struct Report {
+    reliability: Option<reliability::Report>,
     project: String,
     target: String,
     mode: String,
@@ -383,7 +385,24 @@ fn replay(options: Options) -> Check<Report> {
     if total > 4096 {
         return Err(invalid());
     }
+    let source = if b.source == SourceKind::Recorded {
+        reliability::Source::Recorded
+    } else {
+        reliability::Source::Fixture
+    };
+    let mut grid = Grid::new(
+        source,
+        selected
+            .iter()
+            .map(|(_, name, _)| name.to_string())
+            .collect(),
+        vec![b.mode.clone()],
+        repeat,
+        tests.len() - selected.len(),
+    )
+    .map_err(|_| invalid())?;
     let mut report = Report {
+        reliability: None,
         project: b.project,
         target: b.target,
         mode: b.mode,
@@ -410,7 +429,7 @@ fn replay(options: Options) -> Check<Report> {
         SourceKind::Mock => "mock response",
     };
     for repetition in 1..=repeat {
-        for (plan, name, rows) in &mut selected {
+        for (index, (plan, name, rows)) in selected.iter_mut().enumerate() {
             let r = rows.next().unwrap();
             let observed = r.trace.is_some();
             let evidence = Evidence {
@@ -422,18 +441,46 @@ fn replay(options: Options) -> Check<Report> {
             let missing_tools = findings
                 .iter()
                 .any(|f| f.outcome == Outcome::Missing && f.field.contains(".tools"));
-            let outcome = if findings.iter().any(|f| f.outcome == Outcome::Failed) {
-                report.exit = 1;
-                "failed"
-            } else if findings.iter().all(|f| f.outcome == Outcome::Passed) {
-                report.passed += 1;
-                "passed"
-            } else {
-                if report.exit == 0 {
-                    report.exit = 6
-                }
-                "inconclusive"
+            // Describe the deciding assertion even if an earlier one was unobservable.
+            let finding = findings
+                .iter()
+                .min_by_key(|f| match f.outcome {
+                    Outcome::Error => 0,
+                    Outcome::Failed => 1,
+                    Outcome::Review => 2,
+                    Outcome::Missing => 3,
+                    Outcome::Passed => 4,
+                })
+                .ok_or_else(invalid)?;
+            let (reason, outcome) = match finding.outcome {
+                Outcome::Error => (Reason::ExecutionFailed, "error"),
+                Outcome::Failed => (Reason::Mismatch, "failed"),
+                Outcome::Passed => (Reason::Matched, "passed"),
+                Outcome::Review => (Reason::ReviewRequired, "review-required"),
+                Outcome::Missing => (Reason::Unobserved, "inconclusive"),
             };
+            let row = grid
+                .settle(
+                    index + 1,
+                    repetition,
+                    &report.mode,
+                    reason,
+                    1,
+                    findings
+                        .iter()
+                        .any(|f| f.critical && f.outcome == Outcome::Failed),
+                )
+                .map_err(|_| invalid())?;
+            row.trace = observed.then(|| r.original.clone());
+            row.method = finding.method.clone();
+            row.origin = finding.observation.into();
+            row.expected = format!("Satisfy {}", finding.field);
+            row.message = finding.reason.into();
+            if finding.actual.is_null() {
+                row.actual = None
+            } else if let Some(calls) = finding.actual.as_array() {
+                row.actual = Some(format!("{} observed calls", calls.len()))
+            }
             report.rescores.push(Row {
                 original: r.original,
                 test: r.test,
@@ -445,6 +492,10 @@ fn replay(options: Options) -> Check<Report> {
             });
         }
     }
+    let result = grid.finish(Reason::Pending);
+    report.passed = result.counts.passed;
+    report.exit = result.counts.exit(false);
+    report.reliability = Some(result);
     Ok(report)
 }
 
@@ -503,6 +554,9 @@ impl Report {
                     )
                 )
             }
+        }
+        if let Some(r) = &self.reliability {
+            println!("{}", crate::cli::results::display(r, ui));
         }
         let rate = ui.rate(self.passed as u64, self.total as u64);
         for (key, value) in [

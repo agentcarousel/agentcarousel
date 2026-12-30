@@ -538,6 +538,7 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
     };
 
     RunSummary {
+        reliability: None,
         outcomes: crate::core::OutcomeSummary::from_cases(results),
         total,
         passed,

@@ -8,6 +8,8 @@ use super::{
     pipeline::{Gate, Grants},
     review::*,
 };
+use crate::cli::results::{mode_name, unfinished};
+use crate::core::reliability::{Grid, Reason, Report, Source};
 use crate::runtime::observations::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,6 +27,7 @@ pub(super) struct Run {
     pub grants: Grants,
     pub modes: Vec<Gate>,
     pub runs: u32,
+    pub filtered: usize,
     pub require_baseline: bool,
     pub previous: Vec<Baseline>,
     pub attempts: Vec<Attempt>,
@@ -33,6 +36,7 @@ pub(super) struct Run {
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Summary {
+    pub reliability: Report,
     pub exit: i32,
     pub provisional: bool,
     pub passed: usize,
@@ -58,6 +62,77 @@ fn decision(codes: &[i32]) -> i32 {
         .into_iter()
         .find(|x| codes.contains(x))
         .unwrap_or(0)
+}
+
+/// Rebuild from the original attempt identities. A stopped worker can leave
+/// one started slot without a verdict. Subsequent slots stay in the plan.
+pub(super) fn reliability<'a>(
+    suite: &Suite,
+    modes: &[Gate],
+    repeat: u32,
+    filtered: usize,
+    attempts: impl Iterator<Item = &'a Attempt>,
+    stop: Option<&str>,
+) -> Result<Report, String> {
+    let names = suite.cases.iter().map(|c| c.id.clone()).collect();
+    let mut grid = Grid::new(
+        Source::Fresh,
+        names,
+        modes.iter().map(|g| mode_name(g.mode).into()).collect(),
+        repeat as usize,
+        filtered,
+    )?;
+    let mut completed = 0;
+    for a in attempts {
+        let i = suite
+            .cases
+            .iter()
+            .position(|c| c.id == a.id.case_id.0)
+            .ok_or("Unknown result test")?;
+        let reason = match a.verdict.code {
+            0 => Reason::Matched,
+            1 => Reason::Mismatch,
+            6 if a
+                .verdict
+                .gaps
+                .iter()
+                .any(|g| g == "final response unavailable") =>
+            {
+                Reason::Missing
+            }
+            6 => Reason::Unobserved,
+            _ => Reason::ExecutionFailed,
+        };
+        let row = grid.settle(
+            i + 1,
+            a.id.attempt.get() as usize,
+            mode_name(a.id.mode),
+            reason,
+            1,
+            false,
+        )?;
+        completed += 1;
+        row.trace = Some(format!("rotations/{completed}"));
+        row.method = "runtime observations".into();
+    }
+    if matches!(stop, Some("interrupted" | "cancelled")) {
+        let size = suite.cases.len();
+        let mode = modes[(completed / size) % modes.len()].mode;
+        let reason = if stop == Some("cancelled") {
+            Reason::Cancelled
+        } else {
+            Reason::Interrupted
+        };
+        grid.settle(
+            completed % size + 1,
+            completed / size / modes.len() + 1,
+            mode_name(mode),
+            reason,
+            1,
+            false,
+        )?;
+    }
+    Ok(grid.finish(unfinished(stop)))
 }
 
 impl Run {
@@ -154,6 +229,14 @@ impl Run {
             return Err("unexpected baseline or missing mode".into());
         }
         Ok(Summary {
+            reliability: reliability(
+                &self.suite,
+                &self.modes,
+                self.runs,
+                self.filtered,
+                self.attempts.iter(),
+                None,
+            )?,
             exit: decision(&modes.iter().map(|m| m.exit).collect::<Vec<_>>()),
             provisional,
             passed: modes.iter().map(|m| m.passed).sum(),

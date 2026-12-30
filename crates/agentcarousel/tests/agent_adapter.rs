@@ -1760,7 +1760,7 @@ fn v1_stdio_project_exits() {
     assert!(error["message"].as_str().unwrap().contains("--agent-cmd"));
 
     let id = "adapter-demo/looks-up-patient";
-    for (scenario, exit, status) in [("lookup", 0, "passed"), ("noisy", 1, "error")] {
+    for (scenario, exit, status) in [("lookup", 0, "passed"), ("noisy", 4, "error")] {
         let output = ws
             .agc()
             .env("AGC_STUB_AGENT", scenario)

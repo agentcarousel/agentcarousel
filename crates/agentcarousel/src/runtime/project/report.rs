@@ -155,6 +155,12 @@ pub(super) fn text(v: &Value) -> String {
         return history.iter().map(text).collect::<Vec<_>>().join("\n");
     }
     if !v["rotations"].is_array() {
+        if v["reliability"].is_object() {
+            return crate::cli::results::render(
+                &v["reliability"],
+                crate::cli::view::Layout::plain(80),
+            );
+        }
         return serde_json::to_string_pretty(v).unwrap_or_default();
     }
     let ui = crate::cli::view::Layout::plain(80);
@@ -166,6 +172,9 @@ pub(super) fn text(v: &Value) -> String {
         safe(&v["run"]),
         safe(&v["runtime"])
     );
+    if v["reliability"].is_object() {
+        let _ = writeln!(s, "{}", crate::cli::results::render(&v["reliability"], ui));
+    }
     if v["provisional"] == true {
         s.push_str("Provisional results. Review pending decisions before using this run.\n")
     }

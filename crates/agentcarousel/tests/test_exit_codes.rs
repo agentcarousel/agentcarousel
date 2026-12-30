@@ -23,8 +23,10 @@ cases:
     )
     .expect("write fixture");
 
+    wrong_reply(dir.path());
     Command::cargo_bin("agc")
         .unwrap()
+        .current_dir(dir.path())
         .args([
             "run",
             "--offline",
@@ -63,12 +65,33 @@ cases:
         ),
     )
     .expect("write fixture");
+    wrong_reply(dir);
     path
+}
+
+fn wrong_reply(dir: &std::path::Path) {
+    fs::create_dir(dir.join("mocks")).unwrap();
+    fs::write(
+        dir.join("mocks/reply.json"),
+        r#"[{"tool":"agent_response","response":"wrong"}]"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn severity_cannot_waive_runtime_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = failing_fixture(dir.path(), Some("P3"));
+    fs::write(dir.path().join("mocks/reply.json"), "[]").unwrap();
+    agc_test(&fixture, dir.path(), &["--fail-on-severity", "P1"])
+        .assert()
+        .code(4);
 }
 
 fn agc_test(fixture: &std::path::Path, history: &std::path::Path, extra: &[&str]) -> Command {
     let mut cmd = Command::cargo_bin("agc").unwrap();
-    cmd.env("AGENTCAROUSEL_HISTORY_DB", history.join("history.db"))
+    cmd.current_dir(history)
+        .env("AGENTCAROUSEL_HISTORY_DB", history.join("history.db"))
         .args([
             "run",
             "--offline",

@@ -29,6 +29,7 @@ mod profile;
 mod project;
 mod promote;
 mod report;
+pub(crate) mod results;
 mod reviewer_mappings;
 mod robots;
 mod safe_extract;

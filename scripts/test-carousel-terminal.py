@@ -556,7 +556,7 @@ def check(root):
                                   "response": "Please start a trace."}]))
     recorded_pair(mocks)
     code, held = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"])
-    assert code == 1 and "Human review required" in held and "Evaluation failed" not in held, held
+    assert code == 6 and "Human review required" in held and "Evaluation failed" not in held, held
     assert "correct the implementation" not in held and "Awaiting human review" in held
     held_id = held.split("agc report show ")[1].split()[0]
     code, report = terminal(project, ["report", "show", held_id, "--no-color"])

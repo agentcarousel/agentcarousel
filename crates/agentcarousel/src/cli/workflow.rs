@@ -117,7 +117,21 @@ pub(super) fn reports(
                 .replace('>', "&gt;")
         };
         let mut file = fs::File::create_new(out).map_err(io)?;
-        write!(file,"<!doctype html><meta charset=utf-8><title>AgentCarousel</title><h1>Run {}</h1><table><tr><th>Test</th><th>Result</th></tr>",escape(&run.id.0)).map_err(io)?;
+        write!(
+            file,
+            "<!doctype html><meta charset=utf-8><title>AgentCarousel</title><h1>Run {}</h1>",
+            escape(&run.id.0)
+        )
+        .map_err(io)?;
+        if let Some(r) = &run.summary.reliability {
+            write!(
+                file,
+                "<pre>{}</pre>",
+                escape(&super::results::display(r, Layout::plain(100)))
+            )
+            .map_err(io)?;
+        }
+        write!(file, "<table><tr><th>Test</th><th>Result</th></tr>").map_err(io)?;
         for case in &run.cases {
             write!(
                 file,
@@ -1014,18 +1028,31 @@ fn execute(
             .and_then(|mut f| f.write_all(b"*\n"))
             .map_err(io)?;
     }
+    let run = if dispatch.started > 0 {
+        Some(reporters::fetch_run(&rec.id).map_err(|_| "Could not read saved evaluation")?)
+    } else {
+        None
+    };
     if let Some(reason) = dispatch.stopped {
-        if dispatch.started > 0 {
+        let reliability = run.as_ref().and_then(|r| r.summary.reliability.as_ref());
+        if let Some(run) = &run {
+            reports(run, a.html.as_deref(), None, None)?;
             let path = dir.join("partial.json");
             checked(&path)?;
-            serde_json::to_writer(fs::File::create_new(path).map_err(io)?,&json!({"run_id":rec.id,"tests":plan.tests,"repeat":runs,"planned":plan.planned,"started":dispatch.started,"reason":reason})).map_err(|e|e.to_string())?;
+            serde_json::to_writer(fs::File::create_new(path).map_err(io)?,&json!({"reliability":reliability,"run_id":rec.id,"tests":plan.tests,"repeat":runs,"planned":plan.planned,"started":dispatch.started,"reason":reason})).map_err(|e|e.to_string())?;
         }
         return Ok(
-            json!({"status":reason,"run_id":rec.id,"planned":plan.planned,"started":dispatch.started,"next":"Review the incomplete run before retrying."}),
+            json!({"reliability":reliability,"status":reason,"run_id":rec.id,"planned":plan.planned,"started":dispatch.started,"next":"Review the incomplete run before retrying."}),
         );
     }
-    let run = reporters::fetch_run(&rec.id)
-        .map_err(|e| format!("Could not read evaluation {}: {e}", rec.id))?;
+    let run = run.ok_or("Missing evaluation")?;
+    let exit = run
+        .summary
+        .reliability
+        .as_ref()
+        .ok_or("Missing result plan")?
+        .counts
+        .exit(false);
     let archive = dir.join("run.tar.gz");
     export::export_run_artifact_with(&rec.id, Some(&archive), &Default::default())?;
     let integrity = verify::check_archive(&archive)?;
@@ -1075,7 +1102,8 @@ fn execute(
         let baseline = counts(&before);
         comparison = json!({"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
     }
-    let passed = code == 0
+    let passed = exit == 0
+        && code == 0
         && run.cases.len() == plan.total
         && run
             .cases
@@ -1114,7 +1142,7 @@ fn execute(
     .map_err(|e| e.to_string())?;
     let cases = counts(&run);
     Ok(
-        json!({"planned":plan.planned,"started":dispatch.started,"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
+        json!({"exit":if exit!=0{exit}else{i32::from(!passed||regression)},"planned":plan.planned,"started":dispatch.started,"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
     )
 }
 pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> i32 {
@@ -1147,6 +1175,9 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
             }
             if !json_mode {
                 let l = Layout::stdout();
+                if v["reliability"].is_object() {
+                    println!("{}", super::results::render(&v["reliability"], l));
+                }
                 println!(
                     "{}\n{}\n{}\n{}",
                     l.status(
@@ -1164,6 +1195,8 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
             }
             match v["status"].as_str() {
                 Some("review_required") => 6,
+                Some("fail_fast") if v["reliability"]["error"].as_u64().unwrap_or(0) > 0 => 4,
+                Some("fail_fast") if v["reliability"]["failed"] == 0 => 6,
                 Some("fail_fast") => 1,
                 _ => 4,
             }
@@ -1177,6 +1210,10 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                     super::findings::show(&v["findings"], globals.verbose > 0)
                 }
                 let ui = Layout::stdout();
+                println!(
+                    "{}",
+                    super::results::render(&v["summary"]["reliability"], ui)
+                );
                 let width = ui.width;
                 let sep = ui.separator();
                 let held = v["diagnostics"]["held_attempts"].as_u64().unwrap_or(0);
@@ -1414,11 +1451,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                     )
                 );
             }
-            if v["ok"] == true {
-                0
-            } else {
-                1
-            }
+            v["exit"].as_i64().unwrap_or(4) as i32
         }
     }
 }

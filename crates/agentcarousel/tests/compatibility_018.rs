@@ -260,7 +260,7 @@ fn configured_generate_keeps_the_project_prompt_and_response_contract() {
     for (reply, exit, status) in [
         (json!({"response":"ACTIVE","done":true}), 0, "passed"),
         (json!({"response":"ACTIVE!","done":true}), 1, "failed"),
-        (json!({"done":true}), 1, "error"),
+        (json!({"done":true}), 4, "error"),
     ] {
         let mock = server
             .mock("POST", "/api/generate")
@@ -316,7 +316,7 @@ fn v1_http_accepts_final_only_and_rejects_an_agent_supplied_result() {
         (json!({"type":"final","output":"ACTIVE!"}), 1, "failed"),
         (
             json!({"type":"tool_result","id":"a","result":{}}),
-            1,
+            4,
             "error",
         ),
     ] {

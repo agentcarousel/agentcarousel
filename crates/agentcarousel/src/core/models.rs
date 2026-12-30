@@ -669,6 +669,9 @@ pub enum ScoreSource {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RunSummary {
+    /// Derived from a known plan and original settlements. Absent for aggregate-only history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reliability: Option<super::reliability::Report>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcomes: Option<super::OutcomeSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

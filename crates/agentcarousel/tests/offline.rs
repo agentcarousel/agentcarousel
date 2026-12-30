@@ -262,3 +262,48 @@ fn configured_spies() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn missing_observation_keeps_both_denominators() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bundle = example();
+    let mut tests = vec![];
+    let mut records = vec![];
+    for i in 1..=16 {
+        let id = format!("greeting-{i}");
+        tests.push(json!({"id":id,"name":format!("Greeting {i}"),"input":"Say hello.","expect":{"response":"Hello!","tools":["lookup"]}}));
+        for n in 1..=5 {
+            let mut row = example()["records"][0].clone();
+            row["test"] = json!(id);
+            row["original"] = json!(format!("capture-{i}-{n}"));
+            row["repetition"] = json!(n);
+            if (i, n) != (4, 3) {
+                row["complete_tools"] = json!(true);
+                row["trace"] = json!({"final_output":"Hello!","steps":[
+                    {"index":0,"kind":"tool_call","source":"observed","tool":"lookup","args":{},"latency_ms":0},
+                    {"index":1,"kind":"llm_call","source":"observed","result":{"adapter":"agc-agent/1"},"latency_ms":0}
+                ]});
+            }
+            records.push(row);
+        }
+    }
+    bundle["suite"]["tests"] = json!(tests);
+    bundle["records"] = json!(records);
+    save(dir.path(), &bundle);
+    let run = both(dir.path(), &[], 6);
+    let r = &run["reliability"];
+    for (key, n) in [
+        ("planned", 80),
+        ("completed", 80),
+        ("passed", 79),
+        ("selected", 16),
+        ("perfect", 15),
+        ("inconsistent", 0),
+        ("missing", 1),
+    ] {
+        assert_eq!(r[key], n, "{key}");
+    }
+    assert_eq!(r["source"], "recorded");
+    assert_eq!(r["executions"][17]["reason"], "unobserved");
+    assert!(r["executions"][17]["actual"].is_null());
+}
