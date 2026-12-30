@@ -219,7 +219,13 @@ pub(super) fn approve(a: &Args, p: &mut Project, id: &str) -> Answer {
         || record.summary.provisional
         || r.version != env!("CARGO_PKG_VERSION")
         || r.grants.requests != p.review.requests
-        || p.decisions.requests.as_ref() != Some(&r.grants.requests)
+        || p.decisions.requests.as_ref() != Some(&p.request_key())
+        || p.plan.repeat != r.runs
+        || !r
+            .modes
+            .iter()
+            .map(|g| g.mode)
+            .eq(p.plan.source.modes.iter().copied())
         || p.decisions.expectations.as_ref() != Some(&p.review.expectations)
         || r.attempts
             .iter()

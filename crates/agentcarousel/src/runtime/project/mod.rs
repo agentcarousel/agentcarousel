@@ -44,7 +44,7 @@ pub(crate) fn run_project() -> Option<i32> {
     let (code, mut body) = match rt.block_on(async {
         tokio::select! {
             response = command::execute(&args)=>response,
-            _ = cancelled()=>Err((4, "evaluation interrupted".into()))
+            _ = cancelled(), if args.action!="carousel"=>Err((4, "evaluation interrupted".into()))
         }
     }) {
         Ok(value) => value,
@@ -55,6 +55,8 @@ pub(crate) fn run_project() -> Option<i32> {
     }
     if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
+    } else if body["status"] == "preview" {
+        // The typed preview was rendered before conversion to JSON.
     } else if let Some(error) = body["error"].as_str() {
         use crate::cli::view::{Layout, Mark};
         eprintln!(
@@ -93,7 +95,7 @@ mod attempt;
 mod baseline;
 mod score;
 
-async fn cancelled() {
+pub(crate) async fn cancelled() {
     #[cfg(unix)]
     if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {

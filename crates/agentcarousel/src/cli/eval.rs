@@ -30,8 +30,6 @@ use super::GlobalOptions;
 pub struct EvalArgs {
     #[arg(long, hide = true)]
     capture_responses: bool,
-    #[arg(long, hide = true)]
-    progress_events: bool,
     /// Run the trusted local agent live against reviewed .agc/fixtures.
     #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
     pub(super) target: Option<String>,
@@ -186,18 +184,68 @@ Review them before using agc export --include-responses."
     );
 }
 
-pub fn run_eval_command(
+pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
+    evaluate(args, config, globals, None)
+}
+impl EvalArgs {
+    /// Construct one evaluated run from a resolved plan. The caller binds the
+    /// reviewed paths, prompt and grant before passing it to evaluate.
+    pub(super) fn carousel(
+        id: String,
+        runs: u32,
+        model: Option<String>,
+        endpoint: Option<String>,
+        agent: bool,
+        replay: bool,
+        capture_responses: bool,
+    ) -> Self {
+        Self {
+            capture_responses,
+            target: agent.then(|| "local".into()),
+            paths: vec![],
+            config: None,
+            run_id: Some(id),
+            runs,
+            seed: 0,
+            evaluator: "rules".into(),
+            judge: false,
+            judge_model: None,
+            execution_mode: if replay {
+                GenerationMode::MockOnly
+            } else {
+                GenerationMode::Live
+            },
+            model,
+            disable_max_tokens: false,
+            concurrency: None,
+            timeout: None,
+            mock_dir: None,
+            prompt: None,
+            filter: None,
+            filter_tags: None,
+            generator_endpoint: endpoint,
+            judge_endpoint: None,
+            fail_on_severity: None,
+            agent_cmd: None,
+            agent_url: None,
+            agent_token_env: None,
+            allow_loopback_agent_http: false,
+        }
+    }
+}
+/// With a dispatch, use its reviewed order and return status only. The caller
+/// owns presentation. A missing dispatch retains the direct evaluator path.
+pub(super) fn evaluate(
     mut args: EvalArgs,
     config: &ResolvedConfig,
     globals: &GlobalOptions,
+    mut dispatch: Option<&mut super::planning::Dispatch<'_>>,
 ) -> i32 {
     if args.capture_responses {
         warn_capture();
     }
     crate::evaluators::diagnostics::CAPTURE
         .store(args.capture_responses, std::sync::atomic::Ordering::Relaxed);
-    crate::evaluators::diagnostics::PROGRESS
-        .store(args.progress_events, std::sync::atomic::Ordering::Relaxed);
     if globals.verbose >= 2 {
         std::env::set_var("AGENTCAROUSEL_DEBUG_JUDGE", "1");
     }
@@ -206,11 +254,16 @@ pub fn run_eval_command(
         if let Err(e) = super::framework::load() {
             return super::framework::finish(Err(e), globals.json);
         }
-        args.paths = vec![".agc/fixtures".into()];
+        if dispatch.is_none() {
+            args.paths = vec![".agc/fixtures".into()];
+        }
         args.mock_dir = Some(".agc/mocks".into());
         args.execution_mode = GenerationMode::Live;
     }
-    let fixture_paths = collect_fixture_paths(&args.paths);
+    let mut fixture_paths = collect_fixture_paths(&args.paths);
+    if dispatch.is_some() {
+        fixture_paths.sort()
+    }
     if fixture_paths.is_empty() && args.target.is_none() {
         return super::output::failure(
             globals.json,
@@ -238,7 +291,25 @@ pub fn run_eval_command(
         }
     }
 
-    if args.target.is_some() {
+    if let Some(d) = dispatch.as_ref() {
+        for fixture in &mut fixtures {
+            let (kept, excluded) = std::mem::take(&mut fixture.cases)
+                .into_iter()
+                .partition(|c| d.plan.tests.contains(&c.id.0));
+            fixture.cases = kept;
+            fixture.excluded_cases = excluded;
+        }
+        if !fixtures
+            .iter()
+            .flat_map(|f| &f.cases)
+            .map(|c| &c.id.0)
+            .eq(&d.plan.tests)
+            || !(d.current)()
+        {
+            return 4;
+        }
+    }
+    if args.target.is_some() || dispatch.is_some() {
         let cases: Vec<_> = fixtures.iter().flat_map(|f| &f.cases).collect();
         if cases.is_empty() || args.runs == 0 {
             return super::framework::finish(
@@ -564,7 +635,10 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         }
     }
 
-    if plan.is_none() && (generation_mode != GenerationMode::MockOnly || judge_enabled) {
+    if dispatch.is_none()
+        && plan.is_none()
+        && (generation_mode != GenerationMode::MockOnly || judge_enabled)
+    {
         prefetch_pricing();
     }
 
@@ -589,6 +663,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         args.prompt
             .filter(|_| prompt_enabled)
             .map(|p| p.text.into()),
+        dispatch.as_deref_mut(),
     ));
     run.summary.integration = plan.map(|p| p.identity);
     run.subject = Some(subject);
@@ -615,6 +690,12 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
     ));
 
+    if dispatch
+        .as_ref()
+        .is_some_and(|d| d.started == 0 && d.stopped.is_some())
+    {
+        return 1;
+    }
     if let Err(err) = persist_run(&run) {
         return super::output::failure(
             globals.json,
@@ -630,6 +711,9 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
 
     let format_str = format.as_str();
 
+    if dispatch.is_some() {
+        return i32::from(has_eval_failures(&run, config.eval.effectiveness_threshold));
+    }
     if globals.json {
         let value = serde_json::to_value(&run).unwrap_or(serde_json::Value::Null);
         JsonOutput::ok("eval", value).print();
@@ -781,9 +865,14 @@ fn recorded_command_line(args: impl IntoIterator<Item = String>) -> String {
     let mut command = vec!["agc".to_owned()];
     while let Some(arg) = args.next() {
         let option = arg.split('=').next().unwrap_or(&arg);
-        if matches!(option, "--agent-url" | "--agent-token-env") {
-            command.push(option.to_owned());
-            command.push("[REDACTED]".to_owned());
+        if matches!(
+            option,
+            "--agent-url" | "--agent-token-env" | "--endpoint" | "--approve-plan"
+        ) {
+            if matches!(option, "--agent-url" | "--agent-token-env") {
+                command.push(option.to_owned());
+                command.push("[REDACTED]".to_owned());
+            }
             if option == arg {
                 args.next();
             }
@@ -800,5 +889,19 @@ mod recorded_command_line_tests {
     fn records_the_program_as_agc() {
         let args = ["/Users/someone/src/target/debug/agc", "eval", "cases.yaml"].map(String::from);
         assert_eq!(super::recorded_command_line(args), "agc eval cases.yaml");
+        let args = [
+            "agc",
+            "carousel",
+            "--approve-plan=secret",
+            "--endpoint",
+            "private",
+            "--repeat",
+            "3",
+        ]
+        .map(String::from);
+        assert_eq!(
+            super::recorded_command_line(args),
+            "agc carousel --repeat 3"
+        );
     }
 }

@@ -20,6 +20,7 @@ pub(super) enum Backend {
 
 pub(super) struct Driver<'a> {
     pub catalog: &'a Catalog,
+    pub current: &'a (dyn Fn() -> bool + Sync),
     pub backend: Backend,
     pub mode: Mode,
     pub invocation: String,
@@ -108,6 +109,14 @@ impl AgentRuntime for Driver<'_> {
         E: ExecutionEnvironment,
         R: ObservationRecorder<Report = Event, Metadata = P::Metadata, Capture = E::Capture>,
     {
+        let check = || {
+            if (self.current)() {
+                Ok(())
+            } else {
+                Err(invalid("review required"))
+            }
+        };
+        check()?;
         let mut instruction = String::new();
         let mut selected = self.direct;
         if selected.is_none() && !self.catalog.skills.is_empty() {
@@ -175,6 +184,7 @@ impl AgentRuntime for Driver<'_> {
                 history.push(ChatMessage::System(instruction));
                 history.push(ChatMessage::User(prompt));
                 for _ in 0..MAX_TURNS {
+                    check()?;
                     let reply = session
                         .consult(ModelRequest {
                             messages: &history,
@@ -186,6 +196,7 @@ impl AgentRuntime for Driver<'_> {
                     }
                     let mut results = Vec::new();
                     for call in &reply.requests {
+                        check()?;
                         results.push(session.submit(call).await?)
                     }
                     history.push(ChatMessage::Assistant(reply));
@@ -195,6 +206,7 @@ impl AgentRuntime for Driver<'_> {
             }
             Backend::Service(http) => peer = Some(http),
             Backend::Isolated(approval) => {
+                check()?;
                 bridge = Some(
                     Bridge::start(*approval)
                         .await
@@ -212,6 +224,7 @@ impl AgentRuntime for Driver<'_> {
         let mut pending = Vec::new();
         let mut system = None;
         loop {
+            check()?;
             let query = channel.send(next).map_err(AttemptError::Runtime)?;
             let frame = if let Some(bridge) = &mut bridge {
                 timeout(Duration::from_secs(25), bridge.exchange(&query))
@@ -254,6 +267,7 @@ impl AgentRuntime for Driver<'_> {
                         return Err(invalid("system instruction changed"));
                     }
                     turns += 1;
+                    check()?;
                     let reply = session
                         .consult(ModelRequest {
                             messages: &history,
@@ -282,6 +296,7 @@ impl AgentRuntime for Driver<'_> {
                         return Err(invalid("tool did not match proposed call"));
                     }
                     pending.remove(0);
+                    check()?;
                     let result = session
                         .submit(&ToolRequest {
                             id: id.clone(),

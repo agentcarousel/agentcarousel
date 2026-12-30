@@ -209,13 +209,14 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
 /// Like [`run_fixtures`], but runs the eval pipeline (repeated runs, effectiveness threshold,
 /// selected [`crate::Evaluator`]) and attaches [`crate::EvalScores`] when applicable.
 pub async fn run_eval(fixtures: Vec<FixtureFile>, config: EvalConfig) -> Run {
-    run_eval_with_prompt(fixtures, config, None).await
+    run_eval_with_prompt(fixtures, config, None, None).await
 }
 
 pub(crate) async fn run_eval_with_prompt(
     fixtures: Vec<FixtureFile>,
     config: EvalConfig,
     prompt: Option<Arc<str>>,
+    dispatch: Option<&mut crate::cli::planning::Dispatch<'_>>,
 ) -> Run {
     let started_at = Utc::now();
     let (fixture_bundle_id, fixture_bundle_version) = orchestration::bundle_metadata(&fixtures);
@@ -233,9 +234,21 @@ pub(crate) async fn run_eval_with_prompt(
     let planned = planned_case_ids(&cases);
     let judge_cache = Arc::new(Mutex::new(orchestration::BoundedCache::new(1000)));
 
-    let mut results =
+    let mut results = if let Some(dispatch) = dispatch {
+        orchestration::run_track(
+            cases,
+            &mock_engine,
+            &config,
+            &run_id,
+            judge_cache,
+            prompt,
+            dispatch,
+        )
+        .await
+    } else {
         orchestration::run_eval_cases(cases, &mock_engine, &config, &run_id, judge_cache, prompt)
-            .await;
+            .await
+    };
     aggregation::mark_critical(&mut results, &planned);
     aggregation::append_not_tested(&mut results, &planned, excluded);
     for result in &mut results {

@@ -20,7 +20,7 @@ const AGENTCAROUSEL_IGNORE: &str = ".agentcarousel-ignore";
 /// Check authored YAML and JSON suites or legacy fixtures without running tests.
 ///
 /// agc validate reads your YAML fixture files and reports any structural problems — missing required fields, invalid values, unknown keys. Nothing is executed, so no API keys are needed. Run it in CI to catch broken fixtures before they block a test run.
-#[derive(Debug, Parser)]
+#[derive(Debug, Default, Parser)]
 #[command(
     after_help = "Exit Codes\n  0  all fixtures are valid\n  2  one or more validation errors found\n  4  runtime error (disk, schema load failure)\n  5  fixture path not found"
 )]
@@ -92,7 +92,23 @@ struct ValidateJsonBody<'a> {
     atf_summary: &'a AtfSummary,
 }
 
+impl ValidateArgs {
+    pub(super) fn for_paths(paths: Vec<PathBuf>) -> Self {
+        Self {
+            paths,
+            ..Self::default()
+        }
+    }
+}
 pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
+    validate(args, config, globals, false)
+}
+pub(super) fn validate(
+    args: ValidateArgs,
+    config: &ResolvedConfig,
+    globals: &GlobalOptions,
+    internal: bool,
+) -> i32 {
     let mut reports = Vec::new();
     let mut has_errors = false;
     let mut has_warnings = false;
@@ -198,6 +214,13 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
         }
     }
 
+    if internal {
+        return if has_errors || strict && has_warnings {
+            2
+        } else {
+            0
+        };
+    }
     let atf_summary = summarize_atf(&atf_rows);
     if globals.json || format == "json" && (!suites.is_empty() || !issues.is_empty()) {
         let mut messages = collect_messages(&reports);

@@ -274,7 +274,6 @@ pub(crate) fn diagnose(case: &Case, result: &CaseResult, variant: Option<usize>)
 
 use std::sync::atomic::AtomicBool;
 pub(crate) static CAPTURE: AtomicBool = AtomicBool::new(false);
-pub(crate) static PROGRESS: AtomicBool = AtomicBool::new(false);
 
 #[test]
 fn decision_grammar() {

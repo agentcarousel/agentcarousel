@@ -1,5 +1,6 @@
 //! Directory-based runtime commands. Existing projects retain their original parser.
 use super::{catalog::*, design::*, protocol::Loopback, review::*, terminal};
+use crate::cli::planning::{Options, Plan, Source};
 use crate::{
     providers::ollama::{chat::Chat, CheckedModel, Ollama, Settings},
     runtime::contracts::ModelRequest,
@@ -34,9 +35,8 @@ pub(super) struct Args {
     /// Propose a digest-pinned Docker image during setup.
     #[arg(long)]
     pub image: Option<String>,
-    /// Inspect without approval. Add --json to see private model and endpoint details.
-    #[arg(long)]
-    pub preview: bool,
+    #[command(flatten)]
+    pub selection: Options,
     /// Continue discovery using this saved register.
     #[arg(long)]
     pub resume: Option<String>,
@@ -58,9 +58,7 @@ pub(super) struct Args {
     /// Require a compatible approved baseline for each mode.
     #[arg(long)]
     pub require_baseline: bool,
-    /// Run without prompts and return the CI exit code.
-    #[arg(long)]
-    pub ci: bool,
+
     #[arg(long)]
     pub json: bool,
     #[arg(long)]
@@ -69,8 +67,8 @@ pub(super) struct Args {
     #[arg(long,value_parser=["instructions","simulated","real","all"])]
     pub mode: Option<String>,
     /// Set rotations per case and mode.
-    #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=1000))]
-    pub runs: u32,
+    #[arg(long,conflicts_with="repeat",value_parser=clap::value_parser!(u32).range(1..=1000))]
+    pub runs: Option<u32>,
     /// List recorded directory runs.
     #[arg(long)]
     pub history: bool,
@@ -84,6 +82,13 @@ pub(super) struct Args {
 
 pub(super) type ResultCode<T> = Result<T, (i32, String)>;
 pub(super) type Answer = ResultCode<(i32, Value)>;
+impl std::ops::Deref for Args {
+    type Target = Options;
+    fn deref(&self) -> &Options {
+        &self.selection
+    }
+}
+
 pub(super) fn error(code: i32) -> impl FnOnce(String) -> (i32, String) {
     move |s| (code, s)
 }
@@ -401,13 +406,43 @@ pub(super) struct Project {
     pub suite: Suite,
     pub review: Review,
     pub decisions: Decisions,
+    pub plan: Plan,
+    pub snapshot: String,
+}
+// Bind the full inventory even when a filter removes a test.
+fn snapshot(store: &Store) -> Result<String, String> {
+    let config: Config = load(&store.state.join("config.json"))?;
+    let policy: Policy = load(&store.state.join("permissions.json"))?;
+    let suite: Suite = load(&store.state.join("suite.json"))?;
+    Ok(fingerprint(&(
+        config,
+        policy,
+        suite,
+        inventory(&store.root)?,
+    )))
+}
+impl Project {
+    pub fn current(&self) -> bool {
+        self.store.decisions().is_ok_and(|d| d == self.decisions)
+            && snapshot(&self.store).is_ok_and(|v| v == self.snapshot)
+    }
+    pub fn request_key(&self) -> String {
+        fingerprint(&(
+            &self.review.requests,
+            &self.plan.source,
+            &self.plan.tests,
+            self.plan.repeat,
+            self.plan.fail_fast,
+        ))
+    }
 }
 fn review(a: &Args, p: &mut Project) -> Answer {
+    let key = p.request_key();
     let r = &p.review;
     let d = &mut p.decisions;
     let summary = json!({"suite":p.suite,"permissions":p.policy,"execution_manifest":r.manifest,
         "model":p.config.model,"settings":p.config.options,"destination":a.endpoint,"agent":a.agent_endpoint,
-        "expectations_sha256":r.expectations,"execution_sha256":r.execution,"requests_sha256":r.requests,
+        "expectations_sha256":r.expectations,"execution_sha256":r.execution,"requests_sha256":key,"plan":p.plan,
         "note":"Review each source and correct suite.json or permissions.json before approving. Requests include the selected instructions, prompts, permitted tool definitions and returned data."});
     if interactive(a) {
         terminal::review(
@@ -435,9 +470,9 @@ fn review(a: &Args, p: &mut Project) -> Answer {
                 "model and agent requests"
             },
             &a.approve_requests,
-            &r.requests,
+            &key,
         )? {
-            d.requests = Some(r.requests.clone())
+            d.requests = Some(key.clone())
         }
         if let Some(id) = r
             .execution
@@ -459,8 +494,8 @@ fn review(a: &Args, p: &mut Project) -> Answer {
         }
         p.store.save(d).map_err(error(3))?;
     }
-    let done = d.expectations.as_ref() == Some(&r.expectations)
-        && d.requests.as_ref() == Some(&r.requests);
+    let done =
+        d.expectations.as_ref() == Some(&r.expectations) && d.requests.as_ref() == Some(&key);
     Ok((
         if done || a.preview { 0 } else { 6 },
         json!({"review":summary,"reviewed":done,"execution_approved":r.approved(d)}),
@@ -468,6 +503,17 @@ fn review(a: &Args, p: &mut Project) -> Answer {
 }
 
 pub(super) async fn execute(a: &Args) -> Answer {
+    if !matches!(a.action.as_str(), "review" | "carousel")
+        && (a.filter.is_some()
+            || a.target.is_some()
+            || a.suite.is_some()
+            || a.tag.is_some()
+            || a.repeat.is_some()
+            || a.tools.is_some()
+            || a.fail_fast)
+    {
+        return Err(invalid("selection options require review or carousel"));
+    }
     if a.action != "carousel"
         && (a.history || a.evidence.is_some() || a.html.is_some() || a.require_baseline)
         || a.action != "review"
@@ -476,7 +522,7 @@ pub(super) async fn execute(a: &Args) -> Answer {
                 || a.approve_requests.is_some()
                 || a.approve_baseline.is_some())
         || a.history && (a.ci || a.mode.is_some() || a.require_baseline || a.evidence.is_some())
-        || a.ci && a.preview
+        || a.ci && a.preview && a.action != "carousel"
         || a.html.is_some() && a.html == a.evidence
     {
         return Err(invalid("incompatible runtime options"));
@@ -500,11 +546,11 @@ pub(super) async fn execute(a: &Args) -> Answer {
         return init(a, &store, &c).await;
     }
     let config_path = store.state.join("config.json");
-    if !config_path.exists() && a.action == "carousel" && a.ci {
-        let choice = init(a, &store, &c).await?;
-        if choice.0 != 0 || a.preview {
-            return Ok(choice);
-        }
+    if !config_path.exists() && a.action == "carousel" {
+        return Ok((
+            6,
+            json!({"status":"review_required","started":0,"next":"Run agc init explicitly."}),
+        ));
     }
     let config: Config =
         load(&config_path).map_err(|_| (3, "run agc init to choose an installed model".into()))?;
@@ -533,13 +579,11 @@ pub(super) async fn execute(a: &Args) -> Answer {
         return discover(a, &store, &c, &config).await;
     }
     let path = store.state.join("suite.json");
-    if !path.exists() && a.action == "carousel" && a.ci {
-        let response = discover(a, &store, &c, &config).await?;
-        if !a.preview {
-            let pending = json!({"stage":response.1["stage"],"status":response.1["status"],"register":response.1["register"],"sha256":response.1["sha256"],"next":response.1["next"]});
-            write(&store.state.join("pending.json"), &pending).map_err(error(3))?;
-        }
-        return Ok(response);
+    if !path.exists() && a.action == "carousel" {
+        return Ok((
+            6,
+            json!({"status":"review_required","started":0,"next":"Run agc discover or supply a reviewed suite."}),
+        ));
     }
     let suite: Suite = load(&path).map_err(error(2))?;
     let policy: Policy = load(&store.state.join("permissions.json")).map_err(error(3))?;
@@ -555,6 +599,87 @@ pub(super) async fn execute(a: &Args) -> Answer {
         (&a.endpoint, a.agent_endpoint.as_deref()),
     )
     .map_err(error(2))?;
+    let snapshot = fingerprint(&(&config, &policy, &suite, &c));
+    let mut opts = a.selection.clone();
+    opts.repeat = opts.repeat.or(a.runs);
+    if a.mode.is_some() && opts.tools.is_some() {
+        return Err(invalid("choose one tool policy"));
+    }
+    server(a, config.timeout_seconds)?;
+    let mut destinations = vec![a.endpoint.clone()];
+    destinations.extend(a.agent_endpoint.clone());
+    let source = Source {
+        project: store
+            .root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        target: super::attempt::identity(&config.runtime).into(),
+        suite: "suite.json".into(),
+        binding: fingerprint(&(&snapshot, &verified.requests, &verified.bindings)),
+        destinations,
+        permissions: policy
+            .tools
+            .iter()
+            .map(|r| format!("{} (max {})", r.spec.scope.tool, r.max_calls))
+            .chain([
+                format!("Timeout {} seconds", config.timeout_seconds),
+                format!("Model {}", config.model.id),
+            ])
+            .collect(),
+        modes: super::pipeline::modes(a.mode.as_deref().unwrap_or(&config.mode)),
+        allowed: super::pipeline::modes("all"),
+        repeat: None,
+    };
+    let mut plan = opts
+        .resolve(
+            source,
+            suite
+                .cases
+                .iter()
+                .map(|c| (c.id.as_str(), c.id.as_str(), std::slice::from_ref(&c.kind))),
+        )
+        .map_err(error(2))?;
+    if plan.source.modes == [crate::runtime::observations::Mode::Instructions] {
+        plan.source.permissions.drain(..policy.tools.len());
+    }
+    if a.agent_endpoint.is_some()
+        && plan
+            .source
+            .modes
+            .contains(&crate::runtime::observations::Mode::Real)
+    {
+        return Err(invalid("a host service cannot run in real mode"));
+    }
+    if plan.repeat > 1000 {
+        return Err(invalid("directory runs support up to 1000 repetitions"));
+    }
+    if a.action == "carousel" && a.preview {
+        if !a.json && io::stdout().is_terminal() {
+            println!("{}", plan.display())
+        }
+        return Ok((0, json!({"plan":plan,"started":0,"status":"preview"})));
+    }
+    let mut suite = suite;
+    suite.cases = plan
+        .indices
+        .iter()
+        .map(|&i| suite.cases[i].clone())
+        .collect();
+    let verified = if plan.tests.len() == plan.total {
+        verified
+    } else {
+        Review::inspect(
+            &store,
+            &config,
+            &c,
+            &suite,
+            &policy,
+            (&a.endpoint, a.agent_endpoint.as_deref()),
+        )
+        .map_err(error(2))?
+    };
     let decisions = store.decisions().map_err(error(3))?;
     let mut p = Project {
         store,
@@ -564,6 +689,8 @@ pub(super) async fn execute(a: &Args) -> Answer {
         suite,
         review: verified,
         decisions,
+        plan,
+        snapshot,
     };
     if let Some(id) = a.approve_baseline.as_deref() {
         if a.action != "review" {
@@ -575,7 +702,7 @@ pub(super) async fn execute(a: &Args) -> Answer {
         && !a.preview
         && !a.history
         && interactive(a)
-        && (p.decisions.requests.as_ref() != Some(&p.review.requests)
+        && (p.decisions.requests.as_ref() != Some(&p.request_key())
             || p.decisions.expectations.as_ref() != Some(&p.review.expectations))
     {
         let (code, summary) = review(a, &mut p)?;
@@ -610,11 +737,31 @@ pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
                 | "--image"
         )
     });
+    if action == "carousel"
+        && args
+            .iter()
+            .any(|arg| arg.split('=').next() == Some("--approve-plan"))
+        && !explicit
+    {
+        return None;
+    }
     if explicit {
         return Some(parsed);
     }
     if let Ok(a) = &parsed {
         let dir = &a.dir;
+        if action == "carousel" && !a.history {
+            let project = dir.join(".agc/project.toml").exists();
+            let runtime = dir.join(".agc/runtime/config.json").is_file();
+            if a.suite.as_deref().is_some_and(|s| s != "suite.json")
+                || matches!(a.target.as_deref(), Some("local" | "skill" | "fixture"))
+            {
+                return None;
+            }
+            if project && runtime && a.suite.is_none() && a.target.is_none() {
+                return Some(Err(clap::Error::raw(clap::error::ErrorKind::ArgumentConflict,"Multiple projects found. Please choose --suite fixtures or --suite suite.json.")));
+            }
+        }
         if dir.join(".agc/runtime/config.json").is_file()
             || (!dir.join(".agc/project.toml").exists()
                 && (action == "init" || a.ci)

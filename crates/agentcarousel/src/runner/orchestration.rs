@@ -680,27 +680,33 @@ struct EvaluationInput {
     prompt: Option<Arc<str>>,
 }
 
-async fn run_case_eval(
-    EvaluationInput { case, prompt }: EvaluationInput,
-    mock_engine: &MockEngine,
-    config: &EvalConfig,
-    run_id: &RunId,
+struct Worker<'a> {
+    mock_engine: &'a MockEngine,
+    config: &'a EvalConfig,
+    run_id: &'a RunId,
     judge_cache: Arc<Mutex<BoundedCache>>,
     judge_unavailable: Arc<AtomicBool>,
     generator_unavailable: Arc<AtomicBool>,
-) -> CaseResult {
-    let runs = std::cmp::max(1, config.runs);
-    let mut per_run_results = Vec::new();
-    let mut variants = crate::core::ResponseVariants::default();
-    let base_seed = case.seed.unwrap_or(config.seed);
+    prompt: Option<Arc<str>>,
+}
+impl Worker<'_> {
+    async fn once(
+        &self,
+        case: &Case,
+        run_index: u32,
+        variants: &mut crate::core::ResponseVariants,
+    ) -> CaseResult {
+        let Self {
+            mock_engine,
+            config,
+            run_id,
+            judge_cache,
+            judge_unavailable,
+            generator_unavailable,
+            prompt,
+        } = self;
+        let base_seed = case.seed.unwrap_or(config.seed);
 
-    if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
-        eprintln!(
-            "AGC_EVENT {}",
-            serde_json::json!({"case":case.id.0,"completed":0})
-        );
-    }
-    for run_index in 0..runs {
         let mut run_case = case.clone();
         // Only the generator needs the fallback. Keep it out of fixture input,
         // evaluator payloads and the persisted case results.
@@ -725,7 +731,7 @@ async fn run_case_eval(
             mock_engine,
             &config.runner,
             Some(generator_unavailable.clone()),
-            &mut variants,
+            variants,
         )
         .await;
 
@@ -733,8 +739,8 @@ async fn run_case_eval(
             result.input.clone_from(&case.input.messages);
         }
         if result.status == CaseStatus::Passed {
-            match evaluate_case_result(&case, &result, config, run_id, &judge_cache).await {
-                Ok(scores) => apply_eval_scores(&case, config, &mut result, scores),
+            match evaluate_case_result(case, &result, config, run_id, judge_cache).await {
+                Ok(scores) => apply_eval_scores(case, config, &mut result, scores),
                 Err(err) => {
                     if err.is_fatal_for_run() && !judge_unavailable.swap(true, Ordering::AcqRel) {
                         eprintln!(
@@ -749,12 +755,94 @@ async fn run_case_eval(
         }
 
         super::aggregation::apply_provider_error_metrics(&mut result);
-        if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
-            eprintln!(
-                "AGC_EVENT {}",
-                serde_json::json!({"completed":run_index+1,"case":case.id.0,"status":result.status})
-            );
-        }
+
+        result
+    }
+}
+
+pub(super) async fn run_track(
+    cases: Vec<Case>,
+    mock_engine: &MockEngine,
+    config: &EvalConfig,
+    run_id: &RunId,
+    judge_cache: Arc<Mutex<BoundedCache>>,
+    prompt: Option<Arc<str>>,
+    dispatch: &mut crate::cli::planning::Dispatch<'_>,
+) -> Vec<CaseResult> {
+    use crate::cli::planning::Step;
+    let worker = Worker {
+        mock_engine,
+        config,
+        run_id,
+        judge_cache,
+        judge_unavailable: Default::default(),
+        generator_unavailable: Default::default(),
+        prompt,
+    };
+    let mut rows: Vec<_> = cases
+        .iter()
+        .map(|_| (Vec::new(), crate::core::ResponseVariants::default()))
+        .collect();
+    let plan = dispatch.plan;
+    let history = plan
+        .execute(run_id.0.clone(), 1, dispatch.current, async |trial| {
+            let i = trial.position - 1;
+            let case = &cases[i];
+            let result = worker
+                .once(case, trial.repetition - 1, &mut rows[i].1)
+                .await;
+            let failed = result.status != CaseStatus::Passed;
+            (dispatch.progress)(&case.id.0, trial.repetition as usize, result.status.clone());
+            rows[i].0.push(result);
+            Step::Settle((), failed)
+        })
+        .await;
+    dispatch.stopped = history.stopped;
+    dispatch.started = history.started;
+    cases
+        .into_iter()
+        .zip(rows)
+        .filter(|(_, (rows, _))| !rows.is_empty())
+        .map(|(case, (rows, variants))| {
+            let threshold = case
+                .evaluator_config
+                .as_ref()
+                .and_then(|c| c.effectiveness_threshold)
+                .unwrap_or(config.effectiveness_threshold);
+            super::aggregation::aggregate_case_results(
+                &case,
+                &rows,
+                plan.repeat,
+                threshold,
+                variants,
+            )
+        })
+        .collect()
+}
+
+async fn run_case_eval(
+    EvaluationInput { case, prompt }: EvaluationInput,
+    mock_engine: &MockEngine,
+    config: &EvalConfig,
+    run_id: &RunId,
+    judge_cache: Arc<Mutex<BoundedCache>>,
+    judge_unavailable: Arc<AtomicBool>,
+    generator_unavailable: Arc<AtomicBool>,
+) -> CaseResult {
+    let runs = std::cmp::max(1, config.runs);
+    let mut per_run_results = Vec::new();
+    let mut variants = crate::core::ResponseVariants::default();
+    let worker = Worker {
+        mock_engine,
+        config,
+        run_id,
+        judge_cache,
+        judge_unavailable,
+        generator_unavailable,
+        prompt,
+    };
+    for run_index in 0..runs {
+        let result = worker.once(&case, run_index, &mut variants).await;
         per_run_results.push(result);
     }
 

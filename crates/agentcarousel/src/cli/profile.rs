@@ -84,7 +84,7 @@ pub(super) fn resolve(
     endpoint: Option<String>,
 ) -> Result<Model, String> {
     let mut result = Model {
-        runs: 5,
+        runs: super::planning::DEFAULT_REPEAT,
         runs_source: "default".into(),
         ..Default::default()
     };

@@ -5,6 +5,7 @@ use super::{
     review::*,
     run::{Record, Run},
 };
+use crate::cli::planning::Step;
 use crate::runtime::observations::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,7 +32,10 @@ impl Grants {
     fn current(a: &Args, p: &Project) -> Option<Self> {
         let d = &p.decisions;
         let r = &p.review;
-        if d.requests.as_ref() != Some(&r.requests) {
+        if d.requests.as_ref() != Some(&p.request_key())
+            || d.expectations.as_ref() != Some(&r.expectations)
+            || !p.current()
+        {
             return None;
         }
         Some(Self {
@@ -96,11 +100,15 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         )?;
         return Ok((
             6,
-            json!({"exit":6,"status":"review_required","review":progress}),
+            json!({"exit":6,"status":"review_required","planned":p.plan.planned,"started":0,"next":"agc review","review":progress}),
         ));
     };
-    let mut gates: Vec<_> = modes(a.mode.as_deref().unwrap_or(&p.config.mode))
-        .into_iter()
+    let mut gates: Vec<_> = p
+        .plan
+        .source
+        .modes
+        .iter()
+        .copied()
         .map(|mode| {
             grants.gate(
                 mode,
@@ -110,6 +118,12 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             )
         })
         .collect();
+    if gates.iter().any(|g| g.code != 0) {
+        return Ok((
+            6,
+            json!({"status":"review_required","planned":p.plan.planned,"started":0,"next":"agc review","modes":gates}),
+        ));
+    }
     for gate in &mut gates {
         if gate.code != 0
             || gate.mode != Mode::Real && (p.config.runtime == Kind::Builtin || grants.external)
@@ -131,10 +145,16 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
             }
         }
     }
+    if gates.iter().any(|g| g.code != 0) || !p.current() {
+        return Ok((
+            4,
+            json!({"status":"blocked","planned":p.plan.planned,"started":0,"modes":gates}),
+        ));
+    }
     let review = pending(p, &gates, grants.expectations.is_some(), true)?;
     let run_id = ulid::Ulid::new().to_string();
     let mut attempts = Vec::<Attempt>::new();
-    if gates.iter().any(|g| g.code == 0) {
+    {
         let api = server(a, p.config.timeout_seconds)?;
         let tools = gates
             .iter()
@@ -152,22 +172,65 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         if show_progress {
             crate::cli::view::heading("Carousel");
         }
-        for gate in gates.iter().filter(|g| g.code == 0) {
-            for case in &p.suite.cases {
-                if show_progress {
-                    super::terminal::case_heading(case, gate.mode);
-                }
-                for n in 1..=a.runs {
-                    let attempt = runner
-                        .attempt(case, gate.mode, NonZeroU32::new(n).unwrap())
-                        .await?;
+        let mut error = None;
+        let history = p
+            .plan
+            .execute(
+                run_id.clone(),
+                1,
+                || p.current(),
+                async |trial| {
+                    let case = &p.suite.cases[trial.position - 1];
                     if show_progress {
-                        super::terminal::attempt(&attempt, a.runs);
+                        super::terminal::case_heading(case, trial.mode);
                     }
-                    attempts.push(attempt);
-                }
-            }
+                    match runner
+                        .attempt(case, trial.mode, NonZeroU32::new(trial.repetition).unwrap())
+                        .await
+                    {
+                        Ok(attempt) => {
+                            if show_progress {
+                                super::terminal::attempt(&attempt, p.plan.repeat);
+                            }
+                            let failed = attempt.verdict.code != 0;
+                            Step::Settle(attempt, failed)
+                        }
+                        Err(e) => {
+                            error = Some(e);
+                            Step::Retry
+                        }
+                    }
+                },
+            )
+            .await;
+        if let Some(reason) = history.stopped {
+            let code = error.map_or(
+                match reason {
+                    "review_required" => 6,
+                    "fail_fast" => 1,
+                    _ => 4,
+                },
+                |e| e.0,
+            );
+            write(
+                &p.store.state.join(format!("history/{}.partial", run_id)),
+                &history,
+            )
+            .map_err(super::command::error(4))?;
+            return Ok((
+                code,
+                json!({"exit":code,"run_id":run_id,"status":reason,"started":history.started,"planned":history.planned,"completed":history.settled.len(),"next":"agc review"}),
+            ));
         }
+        attempts.extend(history.settled.into_iter().map(|(_, v)| v));
+        // The existing evidence verifier consumes mode/case/repetition order.
+        attempts.sort_by_key(|a| {
+            (
+                gates.iter().position(|g| g.mode == a.id.mode),
+                p.suite.cases.iter().position(|c| c.id == a.id.case_id.0),
+                a.id.attempt,
+            )
+        });
     }
     let mut run = Run {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -179,7 +242,7 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         suite: p.suite.clone(),
         grants,
         modes: gates,
-        runs: a.runs,
+        runs: p.plan.repeat,
         require_baseline: a.require_baseline,
         previous: vec![],
         attempts,
@@ -194,6 +257,8 @@ pub(super) async fn evaluate(a: &Args, p: &Project) -> Answer {
         write_bytes(path, &bytes).map_err(error(4))?;
     }
     let mut view = super::report::view(&record);
+    view["planned"] = json!(p.plan.planned);
+    view["started"] = json!(record.run.attempts.len());
     view["review"] = review;
     let html = p
         .store

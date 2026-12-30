@@ -50,12 +50,17 @@ fn proposed_options_are_not_legacy_aliases() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         &["run", "--filter", "greeting", "--repeat", "1", "--preview"][..],
-        &["carousel", "--repeat", "1"],
         &["carousel", "--offline"],
-        &["carousel", "--tools", "simulated"],
         &["carousel", "--replay", "--runs", "0"],
     ] {
         assert_eq!(invoke(dir.path(), args, 2)["error"]["code"], "invalid_args");
+    }
+    // Fresh planning flags now reach project resolution before the alias cutover.
+    for args in [
+        ["carousel", "--repeat", "1"],
+        ["carousel", "--tools", "simulated"],
+    ] {
+        assert_eq!(invoke(dir.path(), &args, 4)["code"], "project_error");
     }
 }
 

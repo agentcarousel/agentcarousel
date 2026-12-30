@@ -1,6 +1,9 @@
 //! A carousel is a repeated evaluation followed by comparison and evidence checks.
+use super::config::ResolvedConfig;
+use super::planning::{Dispatch, Options, Plan, Source};
 use super::view::{Layout, Mark};
 use super::{compare, export, framework, profile, project, verify};
+use crate::runtime::observations::Mode;
 use crate::{
     core::{CaseStatus, Run},
     reporters,
@@ -12,16 +15,20 @@ use std::{
     fs,
     io::IsTerminal,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
+    #[command(flatten)]
+    pub selection: Options,
+    /// Approve the exact fresh run digest shown by --preview.
+    #[arg(long, conflicts_with_all=["preview","replay"])]
+    approve_plan: Option<String>,
     /// Keep additional individual replies in local history. Review before exporting.
     #[arg(long)]
     capture_responses: bool,
     /// Attempts per case (default 5).
-    #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+    #[arg(long,conflicts_with="repeat",value_parser=clap::value_parser!(u32).range(1..))]
     runs: Option<u32>,
     /// Live model for an instruction project.
     #[arg(long, conflicts_with = "replay")]
@@ -121,7 +128,7 @@ pub(super) fn restored_run(id: &str) -> Result<Option<Run>, String> {
     Ok(Some(read_archive(&load_record(id)?)?.0))
 }
 
-const MODES: [&str; 3] = ["live", "agent", "replay"];
+const MODES: [&str; 4] = ["live", "agent", "replay", "fixture"];
 
 fn check_stable(mode: &str) -> Result<(), String> {
     let pending = Path::new(ROOT).join(format!("{mode}-stable.pending"));
@@ -177,11 +184,11 @@ pub(super) fn annotations(id: &str) -> Option<Value> {
     let data: Value = serde_json::from_slice(&fs::read(p).ok()?).ok()?;
     (data["run_id"] == id).then(|| data["findings"].clone())
 }
-fn suite(mode: &str) -> Result<(Record, BTreeMap<String, Value>), String> {
+fn suite(mode: &str, file: Option<&str>) -> Result<(Record, BTreeMap<String, Value>), String> {
     let mut contracts = BTreeMap::new();
     let mut hash = Sha256::new();
     let mut cases = BTreeMap::new();
-    for root in [".agc/fixtures", ".agc/mocks"] {
+    for root in [file.unwrap_or(".agc/fixtures"), ".agc/mocks"] {
         checked(Path::new(root))?;
         if !Path::new(root).try_exists().map_err(io)? {
             continue;
@@ -206,7 +213,7 @@ fn suite(mode: &str) -> Result<(Record, BTreeMap<String, Value>), String> {
                 None
             };
             hash.update(Sha256::digest(inputs.as_deref().unwrap_or(&bytes)));
-            if root.ends_with("fixtures")
+            if (root.ends_with("fixtures") || file == Some(root))
                 && matches!(
                     p.extension().and_then(|e| e.to_str()),
                     Some("yaml" | "yml" | "toml")
@@ -245,7 +252,6 @@ fn suite(mode: &str) -> Result<(Record, BTreeMap<String, Value>), String> {
         contracts,
     ))
 }
-#[derive(serde::Deserialize)]
 struct Event {
     case: String,
     completed: usize,
@@ -256,7 +262,6 @@ struct Event {
 /// zero. Each known case advances once per one-based rotation. Ignore
 /// duplicates and gaps. Skips advance the position without earning credit.
 struct Progress {
-    // The runner executes rotations serially within each case, but cases can interleave.
     cases: BTreeMap<String, usize>,
     passed: usize,
     runs: usize,
@@ -264,9 +269,9 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(record: &Record, runs: u32) -> Self {
+    fn new(tests: &[String], runs: u32) -> Self {
         Self {
-            cases: record.cases.keys().map(|id| (id.clone(), 0)).collect(),
+            cases: tests.iter().map(|id| (id.clone(), 0)).collect(),
             runs: runs as usize,
             done: 0,
             passed: 0,
@@ -289,61 +294,44 @@ impl Progress {
     }
 }
 
-fn child(args: &[String], progress: Option<Progress>) -> Result<i32, String> {
-    use std::io::{BufRead, BufReader};
-    use std::process::Stdio;
-    let mut cmd = Command::new(std::env::current_exe().map_err(io)?);
-    cmd.arg("--json").stdin(Stdio::inherit()).args(args);
-    let output = if let Some(mut progress) = progress {
-        let mut child = cmd
-            .arg("--progress-events")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(io)?;
-        let stderr = child.stderr.take().unwrap();
-        let reader = std::thread::spawn(move || {
-            let mut log = String::new();
-            let mut last = None;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(event) = line
-                    .strip_prefix("AGC_EVENT ")
-                    .and_then(|s| serde_json::from_str::<Event>(s).ok())
-                {
-                    let ui = Layout::stderr();
-                    if let Some(line) = progress.update(event, ui) {
-                        if last.as_ref() != Some(&line) {
-                            eprintln!("{line}");
-                            last = Some(line);
-                        }
-                    }
-                } else {
-                    log.push_str(&line);
-                    log.push('\n')
-                }
-            }
-            log
-        });
-        let mut output = child.wait_with_output().map_err(io)?;
-        output.stderr = reader
-            .join()
-            .map_err(|_| "progress stream failed")?
-            .into_bytes();
-        output
-    } else {
-        cmd.output().map_err(io)?
+fn snapshot(file: Option<&str>, mode: &str, config: &ResolvedConfig) -> Result<String, String> {
+    let target = match mode {
+        "agent" => json!(framework::trust::resolve()?.identity),
+        "fixture" => Value::Null,
+        _ => match project::load()? {
+            project::Project::Skill(p) => json!(p.digest),
+            _ => return Err("Target changed".into()),
+        },
     };
-    let code = output.status.code().unwrap_or(4);
-    if code != 0 && !(args[0] == "eval" && code == 1) {
-        return Err(format!(
-            "{} failed. {} {}",
-            args[0],
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        ));
-    }
-    Ok(code)
+    let manifest = if mode == "fixture" {
+        None
+    } else {
+        Some(digest(fs::read(".agc/project.toml").map_err(io)?))
+    };
+    Ok(digest(
+        json!([
+            std::env::current_dir().map_err(io)?,
+            manifest,
+            target,
+            suite(mode, file)?.0.suite,
+            super::config::config_hash(config)
+        ])
+        .to_string(),
+    ))
 }
+
+fn current(file: Option<&str>, mode: &str, plan: &Plan) -> bool {
+    let Ok(mut cfg) = super::config::load_config(None) else {
+        return false;
+    };
+    let Ok(local) = super::local_config::LocalProfile::try_load() else {
+        return false;
+    };
+    local.apply_to(&mut cfg);
+    (mode != "agent" || framework::trust::authorize().is_ok())
+        && snapshot(file, mode, &cfg).is_ok_and(|hash| hash == plan.source.binding)
+}
+
 fn counts(run: &Run) -> Value {
     let mut result = json!({});
     for c in &run.cases {
@@ -368,57 +356,214 @@ fn counts(run: &Run) -> Value {
     }
     result
 }
-fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Value, String> {
-    let agent = match project::load()? {
-        project::Project::Skill(_) => false,
-        project::Project::Framework => true,
-        _ => return Err("Use agc eval --agent-cmd for a custom stdio project".into()),
+fn execute(
+    a: Args,
+    json_mode: bool,
+    quiet: bool,
+    config: &ResolvedConfig,
+) -> Result<Value, String> {
+    let threshold = config.report.regression_threshold;
+    let mut opts = a.selection;
+    if a.replay && (opts.repeat.is_some() || opts.tools.is_some()) {
+        return Err("Fresh repetition and tool options conflict with --replay.".into());
+    }
+    opts.repeat = opts.repeat.or(a.runs);
+    let file = opts.suite.as_deref().filter(|s| *s != "fixtures");
+    if let Some(f) = file {
+        checked(Path::new(f))?;
+        if !Path::new(f).is_file() {
+            return Err("Choose an existing project-relative suite file.".into());
+        }
+    }
+    let standalone = file.is_some() && !Path::new(".agc/project.toml").exists();
+    let (agent, prompt) = if standalone {
+        (false, None)
+    } else {
+        match project::load()? {
+            project::Project::Skill(prompt) => (false, Some(prompt)),
+            project::Project::Framework => (true, None),
+            _ => return Err("Choose a supported skill or trusted agent.".into()),
+        }
     };
-    if agent && (a.replay || a.model.is_some() || a.endpoint.is_some()) {
-        return Err(
-            "Configure the model in your agent. Run agc carousel without skill options.".into(),
-        );
+    if agent && (a.replay || a.model.is_some() || a.endpoint.is_some()) || standalone && a.replay {
+        return Err("Choose a supported source and matching generator.".into());
     }
     let mode = if agent {
         "agent"
     } else if a.replay {
         "replay"
+    } else if standalone {
+        "fixture"
     } else {
         "live"
     };
-    let (mut rec, contracts) = suite(mode)?;
-    let resolved = profile::resolve("generator", a.model, a.endpoint)?;
-    let runs = a.runs.unwrap_or(resolved.runs);
-    let mut args = vec![
-        "eval".to_string(),
-        "--runs".into(),
-        runs.to_string(),
-        "--run-id".into(),
-        rec.id.clone(),
-    ];
-    if agent {
-        args.extend(["--target".into(), "local".into()]);
-    } else if !a.replay {
+    let (mut rec, contracts) = suite(mode, file)?;
+    let paths = vec![PathBuf::from(file.unwrap_or(".agc/fixtures"))];
+    let mut files = super::fixture_utils::collect_fixture_paths(&paths);
+    files.sort();
+    let loaded = files
+        .iter()
+        .map(|p| crate::fixtures::load_fixture(p).map_err(|_| "Check the suite with agc validate."))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cases = crate::runner::flatten_cases(loaded);
+    let (target, destinations, mut permissions, tools, model, endpoint, repeat) = if agent {
+        let adapter = framework::trust::resolve()?;
+        let dest = match adapter.adapter {
+            crate::runner::AgentAdapterConfig::Http(http) => http.endpoint().to_string(),
+            _ => "Local application".into(),
+        };
+        (
+            "local",
+            vec![dest],
+            vec!["Application access, simulated protocol tools only".into()],
+            Mode::Simulated,
+            None,
+            None,
+            None,
+        )
+    } else if a.replay {
+        (
+            "skill",
+            vec!["Local recordings".into()],
+            vec![],
+            Mode::Instructions,
+            None,
+            None,
+            None,
+        )
+    } else {
+        if standalone && a.model.is_none() {
+            return Err("Specify --model for a standalone fixture.".into());
+        }
+        let resolved = profile::resolve("generator", a.model, a.endpoint)?;
         let model = resolved
             .model
-            .as_ref()
             .ok_or("Choose a model with agc config or supply --model")?;
-        if model.starts_with("ollama/") {
-            let url = resolved.endpoint.ok_or("Missing Ollama URL")?;
-            if profile::remote(&url) && url.starts_with("http:") {
-                eprintln!("Warning: live inputs sent over unencrypted HTTP to {url}")
-            }
-            args.extend(["--generator-endpoint".into(), url]);
-        } else if resolved.endpoint.is_some() {
+        if model.is_empty()
+            || model.chars().any(char::is_whitespace)
+            || model.ends_with('/')
+            || model.chars().any(char::is_control)
+        {
+            return Err("Specify a valid generator model.".into());
+        }
+        if !model.starts_with("ollama/") && resolved.endpoint.is_some() {
             return Err("An endpoint override requires Ollama".into());
         }
-        args.extend([
-            "--execution-mode".into(),
-            "live".into(),
-            "--model".into(),
-            model.clone(),
-        ]);
+        let mut dest = vec![model.clone()];
+        dest.extend(resolved.endpoint.clone());
+        (
+            if standalone { "fixture" } else { "skill" },
+            dest,
+            vec!["Send instructions and selected messages".into()],
+            Mode::Instructions,
+            Some(model),
+            resolved.endpoint,
+            Some(resolved.runs),
+        )
+    };
+    if a.capture_responses {
+        permissions.push("Save additional responses in local history".into());
     }
+    permissions.push(format!(
+        "Default timeout {} seconds",
+        config.runner.timeout_secs
+    ));
+    let source = Source {
+        project: std::env::current_dir()
+            .map_err(io)?
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        target: target.into(),
+        suite: file.unwrap_or("fixtures").into(),
+        binding: snapshot(file, mode, config)?,
+        destinations,
+        permissions,
+        modes: vec![tools],
+        allowed: vec![tools],
+        repeat,
+    };
+    let plan = opts.resolve(
+        source,
+        cases.iter().map(|c| {
+            (
+                c.id.0.as_str(),
+                c.description.as_deref().unwrap_or(""),
+                c.tags.as_slice(),
+            )
+        }),
+    )?;
+    if config.eval.default_evaluator != "rules"
+        || cases
+            .iter()
+            .filter(|c| plan.tests.contains(&c.id.0))
+            .any(|c| {
+                c.input.env_overrides.is_some()
+                    || c.evaluator_config.as_ref().is_some_and(|e| {
+                        e.evaluator != "rules" || e.process_cmd.is_some() || e.golden_path.is_some()
+                    })
+            })
+    {
+        return Err("Use rules without environment overrides or executable evaluators.".into());
+    }
+    let runs = plan.repeat;
+    let consent = digest(
+        json!([
+            plan.source,
+            plan.tests,
+            runs,
+            plan.fail_fast,
+            a.capture_responses
+        ])
+        .to_string(),
+    );
+    if opts.preview {
+        if a.replay {
+            return Err("Preview a fresh run without --replay.".into());
+        }
+        if !json_mode {
+            let l = Layout::stdout();
+            println!(
+                "{}\n{}",
+                plan.display(),
+                l.field("Plan SHA-256", &consent, None)
+            )
+        }
+        return Ok(json!({"status":"preview","plan":plan,"sha256":consent,"started":0}));
+    }
+    if !a.replay
+        && (a.approve_plan.as_ref() != Some(&consent)
+            || agent
+                && framework::trust::ensure_approved(
+                    !json_mode
+                        && !opts.ci
+                        && std::env::var_os("CI").is_none()
+                        && std::io::stdin().is_terminal(),
+                )
+                .is_err())
+    {
+        return Ok(
+            json!({"status":"review_required","started":0,"planned":plan.planned,"next":"Review agc carousel --preview and pass --approve-plan with the reviewed digest. Check agc trust --target local for an agent."}),
+        );
+    }
+    // Preserve the complete archive index, including excluded rows.
+
+    if plan.tests.len() != plan.total {
+        rec.suite = digest(json!([rec.suite, plan.tests]).to_string())
+    }
+    let mut args = super::eval::EvalArgs::carousel(
+        rec.id.clone(),
+        runs,
+        model,
+        endpoint,
+        agent,
+        a.replay,
+        a.capture_responses,
+    );
+    args.paths = paths.clone();
+    args.mock_dir = Some(".agc/mocks".into());
+    args.prompt = prompt;
     let dir = directory(&rec.id)?;
     let marker = Path::new(ROOT).join(format!("{mode}-baseline"));
     checked(&marker)?;
@@ -476,9 +621,18 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
     } else if a.require_baseline {
         return Err("No compatible baseline. Restore trusted project evidence.".into());
     }
-    child(&["validate".into()], None)?;
-    if agent {
-        framework::trust::ensure_approved(!json_mode && std::io::stdin().is_terminal())?;
+    let internal = super::GlobalOptions {
+        json: false,
+        quiet: true,
+        verbose: 0,
+    };
+    let mut validation = super::validate::ValidateArgs::for_paths(paths);
+    if file.is_none() && Path::new("tests").exists() {
+        checked(Path::new("tests"))?;
+        validation.paths.push("tests".into())
+    }
+    if super::validate::validate(validation, config, &internal, true) != 0 {
+        return Err("Run agc validate to correct the suite.".into());
     }
     let progress = !json_mode
         && !quiet
@@ -493,27 +647,41 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
             super::view::wrap(
                 &format!(
                     "Carousel  {mode} {sep} Cases {} {sep} Rotations {runs} {sep} Attempts {}",
-                    rec.cases.len(),
-                    rec.cases.len() * runs as usize
+                    plan.tests.len(),
+                    plan.planned
                 ),
                 console::Term::stderr().size().1 as usize
             )
         );
-    }
-    if a.capture_responses {
-        // The evaluation subprocess buffers stderr, so disclose before spawning it.
-        super::eval::warn_capture();
-        args.push("--capture-responses".into());
-    }
-    if progress {
-        if let Some(model) = resolved.model.filter(|_| mode == "live") {
-            eprintln!("Model  {}", Layout::stderr().identifier(&model));
+        if let Some(initial) = Layout::stderr().progress(0, 0, plan.planned) {
+            eprintln!("{initial}")
         }
-        eprintln!("Cases pending  {}", rec.cases.len());
     }
-    let code = child(&args, progress.then(|| Progress::new(&rec, runs)))?;
-    let run = reporters::fetch_run(&rec.id)
-        .map_err(|e| format!("Could not read evaluation {}: {e}", rec.id))?;
+    let mut progress = progress.then(|| Progress::new(&plan.tests, runs));
+    let mut dispatch = Dispatch {
+        plan: &plan,
+        current: &|| current(file, mode, &plan),
+        progress: &mut |id, completed, status| {
+            if let Some(line) = progress.as_mut().and_then(|p| {
+                p.update(
+                    Event {
+                        case: id.into(),
+                        completed,
+                        status: Some(status),
+                    },
+                    Layout::stderr(),
+                )
+            }) {
+                eprintln!("{line}")
+            }
+        },
+        stopped: None,
+        started: 0,
+    };
+    let code = super::eval::evaluate(args, config, &internal, Some(&mut dispatch));
+    if code > 1 {
+        return Err("Evaluation failed. Check the reviewed inputs and target trust.".into());
+    }
     fs::create_dir_all(&dir).map_err(io)?;
     let ignore = Path::new(ROOT).join(".gitignore");
     checked(&ignore)?;
@@ -523,6 +691,18 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
             .and_then(|mut f| f.write_all(b"*\n"))
             .map_err(io)?;
     }
+    if let Some(reason) = dispatch.stopped {
+        if dispatch.started > 0 {
+            let path = dir.join("partial.json");
+            checked(&path)?;
+            serde_json::to_writer(fs::File::create_new(path).map_err(io)?,&json!({"run_id":rec.id,"tests":plan.tests,"repeat":runs,"planned":plan.planned,"started":dispatch.started,"reason":reason})).map_err(|e|e.to_string())?;
+        }
+        return Ok(
+            json!({"status":reason,"run_id":rec.id,"planned":plan.planned,"started":dispatch.started,"next":"Review the incomplete run before retrying."}),
+        );
+    }
+    let run = reporters::fetch_run(&rec.id)
+        .map_err(|e| format!("Could not read evaluation {}: {e}", rec.id))?;
     let archive = dir.join("run.tar.gz");
     export::export_run_artifact_with(&rec.id, Some(&archive), &Default::default())?;
     let integrity = verify::check_archive(&archive)?;
@@ -567,15 +747,19 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
         comparison = json!({"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
     }
     let passed = code == 0
-        && run.cases.len() == rec.cases.len()
-        && run.cases.iter().all(|c| {
-            c.status == CaseStatus::Passed
-                && c.metrics.rotations_v1.as_ref().is_some_and(|r| {
-                    r.attempts.len() == runs as usize
-                        && r.attempts.iter().all(|a| a.status == CaseStatus::Passed)
-                })
-        });
-    if suite(mode)?.0.suite != rec.suite {
+        && run.cases.len() == plan.total
+        && run
+            .cases
+            .iter()
+            .filter(|c| plan.tests.contains(&c.case_id.0))
+            .all(|c| {
+                c.status == CaseStatus::Passed
+                    && c.metrics.rotations_v1.as_ref().is_some_and(|r| {
+                        r.attempts.len() == runs as usize
+                            && r.attempts.iter().all(|a| a.status == CaseStatus::Passed)
+                    })
+            });
+    if !current(file, mode, &plan) {
         return Err("The suite changed during execution. Run agc carousel again.".into());
     }
     fs::write(
@@ -583,7 +767,8 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
         serde_json::to_vec(&rec).map_err(|e| e.to_string())?,
     )
     .map_err(io)?;
-    let established = passed && comparison.is_null() && changes.is_null();
+    let established =
+        plan.total == plan.tests.len() && passed && comparison.is_null() && changes.is_null();
     if established {
         use std::io::Write;
         fs::File::create_new(marker)
@@ -600,13 +785,51 @@ fn execute(a: Args, json_mode: bool, quiet: bool, threshold: f64) -> Result<Valu
     .map_err(|e| e.to_string())?;
     let cases = counts(&run);
     Ok(
-        json!({"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
+        json!({"planned":plan.planned,"started":dispatch.started,"findings":findings,"ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,"model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),"cases":cases,"summary":run.summary,"regression":regression,"baseline_created":established,"suite_changes":changes,"archive":archive,"verification":integrity,"comparison":comparison}),
     )
 }
-pub fn run(a: Args, globals: &super::GlobalOptions, threshold: f64) -> i32 {
+pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> i32 {
     let json_mode = globals.json;
-    match execute(a, json_mode, globals.quiet, threshold) {
+    match execute(a, json_mode, globals.quiet, config) {
+        Err(e) if !json_mode && e.starts_with("No tests match") => {
+            let ui = Layout::stderr();
+            let (title, hint) = e
+                .split_once('\n')
+                .unwrap_or((&e, "Review the suite selection."));
+            eprintln!("{}\n  {}", ui.status(Mark::Fail, title), ui.metadata(hint));
+            4
+        }
         Err(e) => framework::finish(Err(e), json_mode),
+        Ok(v) if v["status"].is_string() => {
+            if json_mode {
+                println!("{v}")
+            }
+            if v["status"] == "preview" {
+                return 0;
+            }
+            if !json_mode {
+                let l = Layout::stdout();
+                println!(
+                    "{}\n{}\n{}\n{}",
+                    l.status(
+                        Mark::Warn,
+                        if v["status"] == "review_required" {
+                            "Review required"
+                        } else {
+                            "Run incomplete"
+                        }
+                    ),
+                    l.field("Planned executions", &v["planned"].to_string(), None),
+                    l.field("Started", &v["started"].to_string(), None),
+                    l.command(v["next"].as_str().unwrap_or("agc review"))
+                )
+            }
+            match v["status"].as_str() {
+                Some("review_required") => 6,
+                Some("fail_fast") => 1,
+                _ => 4,
+            }
+        }
         Ok(v) => {
             if json_mode {
                 println!("{v}")

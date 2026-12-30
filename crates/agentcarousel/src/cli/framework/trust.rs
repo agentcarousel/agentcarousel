@@ -97,7 +97,7 @@ pub struct Plan {
     local: String,
     info: serde_json::Value,
 }
-fn resolve() -> Result<Plan, String> {
+pub(in crate::cli) fn resolve() -> Result<Plan, String> {
     let p = load()?;
     let t = &p.targets.local;
     let a = &p.agents[&t.agent];

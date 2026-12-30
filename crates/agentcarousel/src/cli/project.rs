@@ -78,6 +78,10 @@ fn find(paths: &[PathBuf], cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
+    if matches!(command, Command::Carousel(a) if a.selection.suite.as_deref().is_some_and(|s|s!="fixtures"))
+    {
+        return Ok(());
+    }
     if matches!(
         command,
         Command::Config(_)

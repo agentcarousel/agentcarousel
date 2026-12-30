@@ -95,6 +95,9 @@ pub(super) fn hide_local_details(v: &mut Value) {
         }
     }
     if let Some(review) = v.get_mut("review") {
+        if let Some(obj) = review.as_object_mut() {
+            obj.remove("plan");
+        }
         hide_local_details(review);
     }
     if let Some(installed) = v.get_mut("installed").and_then(Value::as_array_mut) {

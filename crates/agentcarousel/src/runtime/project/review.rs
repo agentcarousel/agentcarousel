@@ -57,7 +57,7 @@ pub(super) struct Policy {
     pub agent: Option<ExecutionSpec>,
     pub tools: Vec<Rule>,
 }
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Decisions {
     pub expectations: Option<String>,

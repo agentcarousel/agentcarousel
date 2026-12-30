@@ -702,7 +702,7 @@ def directory_workflow(tmp):
             assert len(json.loads(next(state.glob("suite-*.json")).read_text())["cases"]) == 2
             assert [c["id"] for c in json.loads((state / "suite.json").read_text())["cases"]] == ["hello"]
             step(["review", "--no-color"], "yes\nno\n", 6, "Review pending")
-            step(["review"], "yes\nyes\n", 0, "Review complete")
+            step(["review", "--repeat", "3"], "yes\nyes\n", 0, "Review complete")
             out = step(["carousel", "--runs", "3"], "", 0, "3/3 [100%]")
             assert out.count("Hello, world!") == 3 and "1/3" in out and "3/3" in out, out
         finally:

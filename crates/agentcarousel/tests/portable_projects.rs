@@ -1002,18 +1002,18 @@ fn capture_scrubs_before_storage_and_requires_verbose_inspection() {
             .expect(1)
             .create()
     });
-    let out = agc(&dir)
-        .args([
-            "carousel",
-            "--runs",
-            "2",
-            "--model",
-            "ollama/test",
-            "--endpoint",
-            &format!("{}/api/chat", server.url()),
-            "--capture-responses",
-        ])
-        .assert();
+    let url = format!("{}/api/chat", server.url());
+    let args = [
+        "carousel",
+        "--repeat",
+        "2",
+        "--model",
+        "ollama/test",
+        "--endpoint",
+        &url,
+        "--capture-responses",
+    ];
+    let out = reviewed(&dir, &args).assert();
     for reply in replies {
         reply.assert();
     }
@@ -1283,7 +1283,10 @@ fn five_different_explanations_pass_the_same_field_checks() {
         &endpoint,
     ];
     fs::write(dir.join("SKILL.md"), "The policy has changed.").unwrap();
-    let run = ok(&dir, &[&args[..], &["--runs", "5"]].concat());
+    let output = reviewed(&dir, &[&args[..], &["--repeat", "5"]].concat())
+        .assert()
+        .success();
+    let run: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     assert_eq!(run["findings"]["exercised"], 1);
     assert_eq!(run["findings"]["source_drift"], json!(["SKILL.md"]));
     let key = format!(
@@ -1314,7 +1317,9 @@ fn five_different_explanations_pass_the_same_field_checks() {
             .with_body(json!({"message":{"content":content}}).to_string())
             .expect(1)
             .create();
-        let out = agc(&dir).args(args).args(["--runs", "1"]).assert().code(1);
+        let out = reviewed(&dir, &[&args[..], &["--repeat", "1"]].concat())
+            .assert()
+            .code(1);
         request.assert();
         let failed: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
         assert_eq!(failed["diagnostics"]["failures"]["output_mismatch"], 1);
@@ -2222,4 +2227,18 @@ fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
         .args(["compare", "tag", a, "--name", "stable"])
         .assert()
         .code(4);
+}
+
+// Only for these isolated synthetic fixtures with a loopback stand-in.
+fn reviewed(dir: &Path, args: &[&str]) -> Command {
+    let preview = ok(dir, &[args, &["--preview"]].concat());
+    assert_eq!(preview["started"], 0);
+    assert!(preview["plan"]["source"]["destinations"][1]
+        .as_str()
+        .unwrap()
+        .starts_with("http://127.0.0.1:"));
+    let mut cmd = agc(dir);
+    cmd.args(args)
+        .args(["--approve-plan", preview["sha256"].as_str().unwrap()]);
+    cmd
 }

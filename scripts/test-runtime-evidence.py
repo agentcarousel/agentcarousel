@@ -91,12 +91,13 @@ def exercise(server, tmp):
     command = call(0, "robots", "commands", "robots", "runtime", "--brief")
     assert "file*" in command["arguments"] and "--sha256=VALUE" in command["arguments"]
     initial = project(6, "carousel", "--ci", "--mode", "all", "--model", f"ollama/{MODEL}")
-    assert initial["stage"] == "reader"
+    assert initial["status"] == "review_required" and initial["started"] == 0
+    project(0, "init", "--mode", "all", "--model", f"ollama/{MODEL}")
     assert endpoint not in json.dumps(initial) and MODEL not in json.dumps(initial)
     exact = project(0, "discover", "--preview")
     assert exact["destination"] == endpoint and exact["body"]["model"] == MODEL
-    assert exact["sha256"] == initial["sha256"]
-    register = project(6, "discover", "--approve-sha256", initial["sha256"])["register"]
+    assert project(0, "discover", "--preview")["sha256"] == exact["sha256"]
+    register = project(6, "discover", "--approve-sha256", exact["sha256"])["register"]
     prompt = project(0, "discover", "--resume", register, "--preview")
     assert prompt["stage"] == "designer" and prompt["register"] == register
     project(6, "discover", "--resume", register, "--approve-sha256", prompt["sha256"])
@@ -105,15 +106,17 @@ def exercise(server, tmp):
     pending = project(6, "review", "--approve-requests", review["requests_sha256"])
     assert endpoint not in json.dumps(pending) and MODEL not in json.dumps(pending)
     provisional = project(6, "carousel", "--ci", "--mode", "all")
-    assert provisional["provisional"] and provisional["attempts"] == 10
-    project(2, "review", "--approve-baseline", provisional["run"])
-    project(0, "review", "--approve-expectations", review["expectations_sha256"])
+    assert provisional["started"] == 0 and provisional["planned"] == 15
+    assert project(0, "carousel", "--history")["history"] == []
+    review = project(0, "review", "--mode", "simulated", "--preview")["review"]
+    project(0, "review", "--mode", "simulated", "--approve-requests", review["requests_sha256"],
+            "--approve-expectations", review["expectations_sha256"])
     run = ["carousel", "--ci", "--mode", "simulated", "--evidence", output]
     project(5, *run, "--require-baseline")
     passed = project(0, *run)
     assert MODEL not in json.dumps(passed)
     assert MODEL not in json.dumps(project(0, "carousel", "--history"))
-    project(0, "review", "--approve-baseline", passed["run"])
+    project(0, "review", "--mode", "simulated", "--approve-baseline", passed["run"])
     stable = project(0, *run, "--require-baseline")
     assert stable["modes"][0]["comparison"] == "stable"
     original = json.loads(output.read_text())
@@ -160,7 +163,7 @@ def exercise(server, tmp):
     assert call(0, "verify", "--runtime", output)["evaluation_exit"] == 1
     assert call(1, "robots", "runtime", output)["rotations"] == failed["rotations"]
     assert project(0, "carousel", "--history")["history"][0]["digest"] == failed["digest"]
-    project(2, "review", "--approve-baseline", failed["run"])
+    project(2, "review", "--mode", "simulated", "--approve-baseline", failed["run"])
     server.omit = False
     project(0, *run, "--require-baseline")
     print("Passed review, baseline, nine evidence mutations, verified failure and correction")

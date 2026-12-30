@@ -24,6 +24,7 @@ mod local_config;
 mod metrics;
 mod minisign;
 mod output;
+pub(crate) mod planning;
 mod profile;
 mod project;
 mod promote;
@@ -288,7 +289,7 @@ pub fn run() -> i32 {
             framework::inventory(a, json_mode, globals.verbose > 0),
             json_mode,
         ),
-        Command::Carousel(a) => workflow::run(a, &globals, config.report.regression_threshold),
+        Command::Carousel(a) => workflow::run(a, &globals, &config),
         Command::Init(a) => framework::finish(
             framework::init(a, json_mode, globals.verbose > 0),
             json_mode,

@@ -267,7 +267,7 @@ fn bounds(lines: &[&str], name: &str) -> Result<(usize, usize), String> {
         "discover.approval" => ("let stage = if reading", "let key = if provider =="),
         "execute.baseline" => (
             "let marker = Path::new(ROOT)",
-            r#"child(&["validate".into()]"#,
+            "let internal = super::GlobalOptions",
         ),
         _ if name.contains('.') => return Err(format!("Unknown section {name}")),
         _ => return Ok((start, end)),
