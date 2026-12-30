@@ -1,6 +1,7 @@
 //! Built-in integrations. Project data selects a catalog entry, never a shell command.
 pub mod discover;
 mod init;
+pub(super) use init::next_step;
 mod init_view;
 mod inputs;
 mod requirements;

@@ -115,7 +115,7 @@ impl<'a> Chat<'a> {
         }
         Ok(body)
     }
-    async fn send(&mut self, body: Value) -> Result<AssistantTurn, Error> {
+    pub(crate) async fn send(&mut self, body: Value) -> Result<AssistantTurn, Error> {
         let pin = &self.checked.pin;
         self.server.verify_pin(pin).await?;
         if std::env::var_os("AGC_OLLAMA_EXCLUSIVE").is_some() {

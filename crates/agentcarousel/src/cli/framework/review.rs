@@ -98,7 +98,7 @@ pub(super) struct Candidate {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
     pub id: String,
-    description: String,
+    pub(super) description: String,
     messages: Vec<Message>,
     #[serde(default)]
     required: Vec<String>,
@@ -1683,6 +1683,9 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 return Err("review record already exists".into());
             }
             if action == "accepted" {
+                if let Some(reg) = draft.register() {
+                    super::discover::check_assignment(reg, skill.is_some())?;
+                }
                 if negative_input {
                     draft.ensure_resolved(true)?;
                     if draft.rule_conflicts()?.is_empty() {
@@ -1739,9 +1742,22 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             );
         }
         if accepted > 0 {
-            let runs = super::super::profile::resolve("generator", None, None)?.runs;
-            let attempts = accepted * runs as usize;
-            eprintln!("Review saved. New scenarios × rotations  {accepted} × {runs} = {attempts} attempts. Next  {}",prompt("agc carousel").cyan());
+            let ui = crate::cli::view::Layout::stderr();
+            eprintln!(
+                "{}\n  {}",
+                ui.status(
+                    crate::cli::view::Mark::Pass,
+                    &format!(
+                        "{accepted} test{} accepted.",
+                        if accepted == 1 { "" } else { "s" }
+                    )
+                ),
+                ui.command(if total > changes.len() {
+                    "agc review"
+                } else {
+                    "agc run"
+                })
+            );
         } else if total == changes.len() {
             eprintln!("No new tests accepted. Run agc discover to propose more or agc carousel to run existing tests.");
         }

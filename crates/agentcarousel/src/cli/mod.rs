@@ -20,6 +20,7 @@ mod findings;
 mod fixture_utils;
 mod framework;
 mod help;
+pub(crate) mod inventory;
 mod local_config;
 mod metrics;
 mod minisign;
@@ -67,6 +68,7 @@ fn styles() -> Styles {
 #[derive(Debug, Parser)]
 #[command(
     name = "agc",
+    disable_help_subcommand = true,
     version = env!("CARGO_PKG_VERSION"),
     about = "Test AI agents, compare runs, and export verifiable evidence.",
     styles = styles(),
@@ -106,6 +108,11 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Show help for a command or list advanced commands
+    Help {
+        #[arg(add=clap_complete::ArgValueCandidates::new(help::topics))]
+        path: Vec<String>,
+    },
     /// Inspect commands and saved results for coding agents
     Robots(robots::Args),
     /// Choose your model and server
@@ -159,7 +166,7 @@ enum Command {
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
-    CompleteEnv::with_factory(Cli::command).complete();
+    CompleteEnv::with_factory(help::navigation).complete();
     if let Some(code) = crate::runtime::project::run_project() {
         return code;
     }
@@ -189,6 +196,9 @@ pub fn run() -> i32 {
         Err(error) => return parse_error(error, stdout_is_tty),
     };
 
+    if let Command::Help { path } = cli.command {
+        return help::topic(path, cli.json, stdout_is_tty);
+    }
     // Repository inspection needs neither a configured project nor a model.
     if let Command::Robots(args) = cli.command {
         return robots::run(args);
@@ -287,7 +297,7 @@ pub fn run() -> i32 {
         .as_deref()
         .map(config::expand_tilde);
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
-        Command::Config(_) | Command::Robots(_) => unreachable!(),
+        Command::Help { .. } | Command::Config(_) | Command::Robots(_) => unreachable!(),
         Command::Scan(a) => framework::finish(
             framework::inventory(a, json_mode, globals.verbose > 0),
             json_mode,
@@ -449,13 +459,14 @@ fn parse_error(error: clap::Error, stdout_is_tty: bool) -> i32 {
 
 fn print_compact_help(json: bool) {
     let about = "Test AI agents and verify evidence.";
-    let steps = ["agc init", "agc discover", "agc review", "agc carousel"];
+    let steps = ["agc init", "agc validate", "agc review", "agc carousel"];
+    let next = framework::next_step(std::path::Path::new("."));
     if json {
         println!(
             "{}",
             serde_json::json!({
                 "about": about,
-                "workflow": steps,
+                "workflow": steps, "next":next,
                 "inspect": "agc robots commands [PATH...] --brief",
                 "help": "agc --help",
                 "json": "--json or pipe stdout",
@@ -463,8 +474,7 @@ fn print_compact_help(json: bool) {
         );
     } else {
         println!(
-            "agc · {about}\n\n{}\n\nRun agc --help for commands or agc robots for JSON options.",
-            steps.join("\n")
+            "agc · {about}\n\nNext  {next}\nTry  agc run --offline --example\n\nRun agc --help for commands or agc robots for JSON options."
         );
     }
 }

@@ -57,7 +57,7 @@ pub(crate) fn execute(args: DirectoryArgs) -> i32 {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
-    if args.history || !args.preview || !args.json {
+    if args.history || !args.preview {
         report::hide_local_details(&mut body);
     }
     if args.json || !std::io::stdout().is_terminal() {
@@ -87,6 +87,15 @@ pub(crate) fn execute(args: DirectoryArgs) -> i32 {
         );
     } else if !args.preview && body["reviewed"] == true {
         terminal::next("Review complete", "agc carousel");
+    } else if body["status"] == "review_required" && body["planned"].is_number() {
+        let ui = crate::cli::view::Layout::stdout();
+        println!(
+            "{}\n{}\n{}\n  {}",
+            ui.status(crate::cli::view::Mark::Warn, "Review required"),
+            ui.field("Planned executions", &body["planned"].to_string(), None),
+            ui.field("Started", "0", None),
+            ui.command("agc review")
+        );
     } else if !args.preview && (body["reviewed"] == false || body["status"] == "review_required") {
         println!("Review pending. Run agc review.");
     } else if !args.preview && body["stage"].is_string() {

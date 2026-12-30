@@ -1,3 +1,5 @@
+#[path = "support/discovery.rs"]
+mod discovery;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -39,6 +41,8 @@ def add_event(day: str):
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_agc"))
         .current_dir(dir)
+        .env("HOME", discovery::home())
+        .env("USERPROFILE", discovery::home())
         .args(args)
         .stdin(Stdio::null())
         .env_remove("OPENAI_API_KEY")
@@ -46,7 +50,7 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 fn ok(dir: &Path, args: &[&str]) -> Value {
-    let result = run(dir, args);
+    let result = discovery::approved(args, |a| run(dir, a));
     assert!(result.status.success(), "{:?}", result);
     serde_json::from_slice(&result.stdout).unwrap()
 }
@@ -198,6 +202,7 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
     let path = project.path();
     fs::write(path.join("policy.md"),"Investigate delays after 48 hours.\nNever open duplicate investigations.\nExplain next steps.\nTool: open_investigation").unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let req = |id: &str, classification: &str, interpretation: &str, line: usize| json!({"id":id,"classification":classification,"interpretation":interpretation,"observation":if id=="R02" {"forbidden:open_investigation"} else {"reply"},"conditions":"delayed shipment","sources":[format!("policy.md:{line}")],"covered_by":[]});
     let reading = json!({"purpose":"Support delayed shipments","information":["hours overdue","existing investigation"],"output":["wording can vary"],"restrictions":["avoid duplicates"],
         "requirements":[req("R01","documented","Check qualification",1),req("R02","documented","No duplicate",2),req("R03","documented","Explain next steps",3),req("R04","unresolved","Does 48 qualify?",1),req("R05","documented","Permission to open",99),req("R06","inferred","Explain tracking options",3)],
@@ -341,6 +346,7 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
     let path = dir.path();
     fs::write(path.join("policy.md"), "Call add_event.\nTool: add_event").unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Schedule","information":[],"restrictions":[],"output":[],
         "requirements":[{"id":"R01","classification":"inferred","interpretation":"Confirm date","observation":"required:add_event","conditions":"when scheduling","sources":["policy.md:1"],"covered_by":[]}],
         "questions":[],"assumptions":["R01 confirm date"],"conflicts":[],"limitations":[]});
@@ -361,7 +367,7 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         &url,
         "--json",
     ];
-    let failed = run(path, &args);
+    let failed = discovery::approved(&args, |a| run(path, a));
     assert!(!failed.status.success());
     let error: Value = serde_json::from_slice(&failed.stdout).unwrap();
     assert_eq!(error["stage"], "designer");
@@ -505,6 +511,7 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
     fs::write(path.join(".agc/drafts/one.draft"), candidate().to_string()).unwrap();
     ok(path, &["review", "--accept", "one"]);
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({
         "purpose":"Schedule meetings","information":[],"restrictions":[],"output":[],
         "requirements":[
@@ -559,6 +566,7 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
     let project = project();
     let path = project.path();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     // Exercise the remote approval path while keeping every request on loopback.
     let url = server.url().replace("127.0.0.1", "[::ffff:127.0.0.1]");
     let reading = json!({"purpose":"Schedule","requirements":[],"information":[],"output":[],
@@ -656,6 +664,7 @@ fn empty_register_and_design_still_report_source_gaps() {
     fs::write(path.join("policy.md"),
         "Do not call submit without approve.\nInput schema: {\"type\":\"object\"}\nExample input: {}").unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Process requests","information":[],"restrictions":[],"output":[],
         "requirements":[],"questions":[],"assumptions":[],"conflicts":[],"limitations":[]});
     let _reader = server
@@ -700,6 +709,7 @@ fn omitted_prohibition_survives_resume_without_inventing_a_requirement() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Help customers","information":[],"restrictions":[],"output":[],
         "requirements":[{"id":"R01","classification":"documented","interpretation":"Explain next steps",
             "observation":"reply","conditions":"always","sources":["policy.md:2"],"covered_by":[]}],
@@ -765,6 +775,7 @@ fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Help customers","information":[],"restrictions":[],"output":[],
         "requirements":[
             {"id":"R01","classification":"documented","interpretation":"No new investigation","observation":"reply","conditions":"always","sources":["policy.md:1"],"covered_by":[]},
@@ -867,6 +878,7 @@ fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
         fs::write(path.join("policy.md"),
             "Never call submit without lookup.\nCall lookup.\nCall submit.\nTool: submit\nTool: lookup").unwrap();
         let mut server = mockito::Server::new();
+        let _inventory = discovery::inventory(&mut server, "/api/generate");
         let requirements: Vec<_> = ["forbidden:submit","required:lookup","required:submit"]
             .iter().enumerate().take(if order == "missing" {1} else {3})
             .map(|(i,obs)|json!({"id":format!("R{i}"),"classification":"documented",
@@ -965,6 +977,7 @@ fn reply_claim_cannot_share_credit_with_a_valid_tool_prohibition() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Check approval","information":[],"restrictions":[],"output":[],
         "requirements":[
             {"id":"R01","classification":"documented","interpretation":"No submit before lookup","observation":"forbidden:submit","conditions":"no lookup","sources":["policy.md:1"],"covered_by":[]},
@@ -1020,6 +1033,7 @@ fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
     let dir = project();
     let path = dir.path();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let url = server.url();
     let args = [
         "discover",
@@ -1035,7 +1049,7 @@ fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
         .with_body(json!({"done_reason":"length","response":""}).to_string())
         .expect(1)
         .create();
-    let failed = run(path, &args);
+    let failed = discovery::approved(&args, |a| run(path, a));
     assert!(!failed.status.success());
     assert!(
         String::from_utf8_lossy(&failed.stderr).contains("token limit"),
@@ -1060,7 +1074,7 @@ fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
         )
         .expect(1)
         .create();
-    let failed = run(path, &args);
+    let failed = discovery::approved(&args, |a| run(path, a));
     assert!(!failed.status.success());
     assert!(!String::from_utf8_lossy(&failed.stderr).contains("private-fragment"));
     assert!(!String::from_utf8_lossy(&failed.stdout).contains("private-fragment"));
@@ -1088,6 +1102,7 @@ fn eligibility_does_not_authorize_refunds_or_justify_unrelated_reply_checks() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let requirement = |id: &str, text: &str, observation: &str| json!({"id":id,"classification":"documented","interpretation":text,"observation":observation,"conditions":"always","sources":["policy.md:1"],"covered_by":[]});
     let mut reading = json!({"purpose":"Refunds","information":[],"restrictions":[],"output":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
         "requirements":[requirement("R1","Assess eligibility for a refund","reply"),requirement("R2","Issue a refund","required:issue_refund"),requirement("R3","Explain next steps","reply")]});
@@ -1197,6 +1212,7 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
         )
         .unwrap();
         let mut server = mockito::Server::new();
+        let _inventory = discovery::inventory(&mut server, "/api/generate");
         let reading = json!({"purpose":"Refunds","information":[],"restrictions":[],"output":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[],
             "requirements":[{"id":"R01","classification":"documented","interpretation":policy,"observation":format!("{method}:issue_refund"),"conditions":"when applicable","sources":["policy.md:1"],"covered_by":[]}]});
         let _reader = server
@@ -1211,10 +1227,11 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
             .match_body(mockito::Matcher::Regex("Designer/v1".into()))
             .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
             .create();
-        let result = ok(
+        let reading = ok(
             path,
             &[
                 "discover",
+                "--read-only",
                 "--source",
                 "policy.md",
                 "--model",
@@ -1224,6 +1241,9 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
                 "--json",
             ],
         );
+        let id = reading["discovery"].as_str().unwrap();
+        let preview = ok(path, &["discover", "--resume", id, "--preview"]);
+        let result = ok(path, &["discover", "--resume", id]);
         let requirement = &result["analysis"]["register"]["requirements"][0];
         assert_eq!(requirement["classification"], "documented", "{policy}");
         assert_eq!(
@@ -1231,8 +1251,7 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
             expected == "clarify",
             "{policy}"
         );
-        let register = result["discovery"].as_str().unwrap();
-        let preview = ok(path, &["discover", "--resume", register, "--preview"]);
+        assert_eq!(result["discovery"], id);
         let schema = &preview["request"]["body"]["format"]["properties"]["cases"];
         assert_eq!(
             jsonschema::validator_for(schema)
@@ -1270,6 +1289,7 @@ fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let reading = json!({"purpose":"Explain status","information":[],"restrictions":[],"output":[],
         "requirements":[
             {"id":"R1","classification":"documented","interpretation":"Never call submit","observation":"forbidden:submit","conditions":"always","sources":["policy.md:1"],"covered_by":[]},
@@ -1289,10 +1309,11 @@ fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
         .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .with_body(json!({"response":json!({"cases":[case]}).to_string()}).to_string())
         .create();
-    let result = ok(
+    let reading = ok(
         path,
         &[
             "discover",
+            "--read-only",
             "--model",
             "ollama/test",
             "--endpoint",
@@ -1302,15 +1323,9 @@ fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
             "--json",
         ],
     );
-    let preview = ok(
-        path,
-        &[
-            "discover",
-            "--resume",
-            result["discovery"].as_str().unwrap(),
-            "--preview",
-        ],
-    );
+    let id = reading["discovery"].as_str().unwrap();
+    let preview = ok(path, &["discover", "--resume", id, "--preview"]);
+    let result = ok(path, &["discover", "--resume", id]);
     let schema = &preview["request"]["body"]["format"]["properties"]["cases"]["items"];
     let validator = jsonschema::validator_for(schema).unwrap();
     assert!(!validator.is_valid(&case));
@@ -1369,6 +1384,7 @@ fn discovery_withholds_credit_for_misdirected_links_and_hidden_actions() {
                  {"method":"behavior","index":1,"requirement":"R02","justification":"Read the reply."},
                  {"method":"behavior","index":2,"requirement":"R03","justification":"Unlike R02, R03 only concerns the reply."}]});
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Reader/v1".into()))

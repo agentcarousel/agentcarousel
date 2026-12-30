@@ -73,6 +73,8 @@ def reading(project):
                           requirements=[], questions=[], conflicts=[], assumptions=[], limitations=[])
             if body["system"].startswith("Designer/v1"):
                 result = {"cases": []}
+            if body["system"].startswith("Inventory/v1"):
+                result = {"coverage": [{"revision": row["revision"], "behavior": "Track a parcel"} for row in json.loads(body["prompt"])]}
             if responses:
                 result = responses.pop(0)
             self.send_response(200)
@@ -83,11 +85,12 @@ def reading(project):
         Thread(target=server.serve_forever, daemon=True).start()
         args = ["discover", "--model", "ollama/demo", "--endpoint",
                 f"http://127.0.0.1:{server.server_port}"]
-        code, screen = terminal(project, args + ["--no-color"], "v\ns\n", width=44)
+        code, screen = terminal(project, args + ["--no-color"], "y\nv\ns\n", width=44)
         assert code == 0 and "Understanding your agent" in screen and len(calls) == 1, screen
         register = re.search(r"--resume (\w+)", screen).group(1)
         resume = ["discover", "--resume", register, "--json"]
-        code, result = terminal(project, resume + ["--quiet"])
+        code, preview = terminal(project, resume + ["--preview"])
+        code, result = terminal(project, resume + ["--quiet", "--approve-sha256", json.loads(preview)["sha256"]])
         assert code == 0 and json.loads(result)["stage"] == "designer", result
         assert len(calls) == 2 and "Designer/v1" in calls[-1]["system"]
         # A DNS spelling outside the loopback allowlist exercises remote approval on a stub.
@@ -152,7 +155,7 @@ def reading(project):
                                assumptions=[], limitations=[]), dict(cases=[case, case, {}])])
         code, screen = terminal(trial, args + ["--no-color"], "y\nc\ny\n")
         assert code == 0 and screen.count("Send source excerpts?") == 2, screen
-        stages = ["Read source excerpts", "Checked existing coverage", "Identify requirements",
+        stages = ["Read source excerpts", "Existing tests", "Identify requirements",
                   "Identifying requirements…", "Saved reading", "Up to 3 new scenarios",
                   "Generating proposed scenarios…", "1 scenario proposed · 1 skipped · 1 rejected",
                   "Proposed tags", "1  boundary", "1  normal", "Requirements needing clarification  1",
@@ -163,7 +166,8 @@ def reading(project):
             position = screen.index(stage, position) + len(stage)
         assert len(list((trial / ".agc/drafts").rglob("*.draft"))) == 1
         assert "Input structure inferred" not in screen and '"sha256"' not in screen
-        code, screen = terminal(trial, args + ["--verbose"], "y\nc\ny\n")
+        args[-1] = f"http://127.0.0.1:{server.server_port}"
+        code, screen = terminal(trial, args + ["--verbose", "--include-tests"], "y\nc\ny\n")
         assert code == 0 and "Existing coverage" in screen and "1 previously pending" in screen, screen
         draft_path = next((trial / ".agc/drafts").rglob("*.draft"))
         before = draft_path.read_bytes()
@@ -179,7 +183,7 @@ def reading(project):
         assert revised["candidate"]["behavior"] == revised["original"]["behavior"]
         source.write_bytes(b"Never call open_investigation.\nExplain next steps.")
         args[-1] = f"http://127.0.0.1:{server.server_port}"
-        code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
+        code, screen = terminal(project, args + ["--read-only", "--no-color"], "y\n", width=44)
         assert code == 0 and "Coverage gap" in screen and "prompt.md:1" in screen, screen
         source.write_bytes(original)
         # A standalone skill has no observable tools. Use a framework project.
@@ -193,7 +197,7 @@ def reading(project):
             (agent / "agent.py").touch()
             (agent / "policy.md").write_text(
                 "Never call submit without lookup.\nTool: lookup\nTool: submit")
-            code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "c\n")
+            code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "y\nc\ny\n")
             assert code == 0 and "No draft forbids submit" in screen, screen
             assert "No draft checks lookup before submit" in screen, screen
             check_agent_review(agent)
@@ -348,8 +352,8 @@ def check_setup(root):
     code, screen = terminal(skill, ["init", "--no-color"], "\n")
     assert code and "Create these files? [y/N]" in screen and not (skill / ".agc").exists(), screen
     code, screen = terminal(skill, ["init", "--no-color"], "y\n")
-    for label in ("Skill detected", "parcel-review", "SKILL.md", "Reviewed tests",
-                  "Proposed tests", "Simulated responses", "Project initialized", "agc discover"):
+    for label in ("Found a skill", "parcel-review", "SKILL.md", "Reviewed tests",
+                  "Proposed tests", "Simulated responses", "Project ready.", "agc discover"):
         assert code == 0 and label in screen, screen
     settings = skill / ".agc/project.toml"
     settings.write_text(settings.read_text() + "\n# keep me\n")
@@ -546,8 +550,8 @@ def check(root):
     code, screen = terminal(project, ["review", "--no-color"], "a\n\ne\n9\nExplain the next step\na\n")
     assert code == 0 and "Why must the wording match literally?" in screen, screen
     assert "Behavior criteria allow paraphrases" in screen and "human review" in screen, screen
-    assert "1 accepted · 0 rejected · 0 pending" in screen and "Next  agc carousel" in screen, screen
-    assert "1 × 5 = 5 attempts" in screen, screen
+    assert "1 accepted · 0 rejected · 0 pending" in screen and "agc run" in screen, screen
+    assert "1 test accepted." in screen, screen
     reviewed = project / ".agc/fixtures/trial-0.yaml"
     expected = json.loads(reviewed.read_text())["cases"][0]["expected"]
     assert "output" not in expected and expected["rubric"][0]["description"] == "Explain the next step"
@@ -723,5 +727,6 @@ def directory_workflow(tmp):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         directory_workflow(Path(directory))
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as home:
+        os.environ["HOME"] = home
         check(Path(directory))

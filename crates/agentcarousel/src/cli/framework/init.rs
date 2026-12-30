@@ -145,6 +145,48 @@ fn select(args: &InitArgs, json: bool, verbose: bool) -> Result<Option<Selection
     Err(format!("{report}\n{hint}"))
 }
 
+// Inspect only project-local inputs. Never execute the application to
+// recommend a next step, even for a scripted skill.
+pub(in crate::cli) fn next_step(root: &Path) -> &'static str {
+    if root.join("offline.json").is_file() && root.join("offline.sha256").is_file() {
+        return "agc run --offline";
+    }
+    if root.join(".agc/runtime/config.json").is_file() {
+        return if root.join(".agc/runtime/suite.json").is_file() {
+            "agc review --preview"
+        } else {
+            "agc discover --preview"
+        };
+    }
+    if !root.join(".agc/project.toml").is_file() {
+        return tests_next(root).unwrap_or("agc init");
+    }
+    if walkdir::WalkDir::new(root.join(".agc/drafts"))
+        .follow_root_links(false)
+        .max_depth(2)
+        .into_iter()
+        .flatten()
+        .any(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "draft"))
+    {
+        return "agc review";
+    }
+    tests_next(root).unwrap_or("agc discover")
+}
+fn tests_next(root: &Path) -> Option<&'static str> {
+    if !super::super::authoring::files(&root.join("tests")).is_ok_and(|v| v.is_empty()) {
+        return Some("agc validate tests");
+    }
+    if walkdir::WalkDir::new(root.join(".agc/fixtures"))
+        .follow_root_links(false)
+        .into_iter()
+        .flatten()
+        .any(|e| e.file_type().is_file())
+    {
+        return Some("agc run --preview");
+    }
+    None
+}
+
 pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String> {
     if let Some(path) = args.path.take() {
         if path.is_file() {
@@ -181,7 +223,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
             .next()
             .is_none()
         {
-            return Err("Empty project. Add SKILL.md, use agc init prompt.md or try agc init --starter --framework langgraph".into());
+            return Err("Empty project. Try agc run --offline --example without setup. Add SKILL.md, use agc init prompt.md or try agc init --starter --framework langgraph".into());
         }
         checked_under(root, Path::new(".agc/project.toml"))?;
         if root.join(".agc/project.toml").exists() && !args.dry_run {
@@ -190,7 +232,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({"directory":root,"create":[],"conflicts":[],"next":"agc discover","initialized":true})
+                    serde_json::json!({"directory":root,"create":[],"conflicts":[],"next":next_step(Path::new(".")),"initialized":true})
                 )
             } else {
                 let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -203,7 +245,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
                 if root != Path::new(".") {
                     eprintln!("  cd -- {}", command_path(root)?);
                 }
-                eprintln!("Next  agc discover")
+                eprintln!("Next  {}", next_step(Path::new(".")))
             }
             return Ok(());
         }
@@ -243,6 +285,16 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
     if let Some(path) = instructions {
         checked_under(root, path)?;
     }
+    let tests = super::super::authoring::files(&root.join("tests"))
+        .map_err(|_| "Check agc validate tests")?;
+    let existing = tests
+        .iter()
+        .map(|p| {
+            super::super::authoring::read(p)
+                .map(|s| s.definition()["tests"].as_array().unwrap().len())
+        })
+        .sum::<Result<usize, _>>()
+        .map_err(|_| "Check agc validate tests")?;
     let (label, next, mut summary, framework) = if let Some(path) =
         instructions.filter(|p| root.join(p).is_file())
     {
@@ -252,6 +304,12 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
             return Err("Empty skill instructions".into());
         }
         dirs.push(".agc/drafts");
+        let scripts = walkdir::WalkDir::new(root.join("scripts"))
+            .follow_root_links(false)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .count();
         let project = super::super::project::Skill {
             version: 1,
             instructions: path.to_owned(),
@@ -264,15 +322,18 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
             {
                 let base = root.canonicalize().map_err(|e| e.to_string())?;
                 let name = scan::Skill::read(path, &source, &base).name;
+                let ui = crate::cli::view::Layout::stderr();
                 format!(
-                    "{} Skill detected\n  Name            {}\n  Instructions    {}",
-                    style("✓").green(),
-                    style(name).bold().magenta(),
-                    style(command_path(path)?).dim()
+                    "{}\n{}\n{}\n{}\n{}",
+                    ui.heading("Found a skill"),
+                    ui.identifier_field("Name", &name),
+                    ui.field("Instructions", &command_path(path)?, None),
+                    ui.field("Scripts", &scripts.to_string(), None),
+                    ui.field("Existing tests", &existing.to_string(), None)
                 )
             },
             "agc discover",
-            serde_json::json!({"instructions":path}),
+            serde_json::json!({"instructions":path,"scripts":scripts}),
             None,
         )
     } else {
@@ -326,9 +387,9 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
         }
         let next = match (id.as_str(), args.starter) {
             ("http", true) => "Start python agent.py in another terminal, then run agc trust --target local --show.",
-            ("http", false) => "Run agc discover --source description.md.",
+            ("http", false) => "agc discover --source description.md",
             (_, true) => "Run python -m venv .venv and .venv/bin/python -m pip install -r requirements.txt. Then run agc trust --target local --show.",
-            _ => "Check the tested dependencies and run agc discover.",
+            _ => "agc discover",
         };
         (
             format!(
@@ -379,6 +440,8 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
     {
         return Err("--starter requires an empty directory".into());
     }
+    let next = tests_next(root).unwrap_or(next);
+    summary["existing_tests"] = existing.into();
     summary["directory"] = serde_json::json!(root);
     summary["create"] = serde_json::json!(new);
     summary["conflicts"] = serde_json::json!(conflicts);
@@ -481,7 +544,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
     }
     if !json && !args.dry_run {
         let status = if changed {
-            "✓ Project initialized"
+            "✓ Project ready."
         } else {
             "Already initialized"
         };
@@ -494,7 +557,7 @@ pub fn init(mut args: InitArgs, json: bool, verbose: bool) -> Result<(), String>
         if root != Path::new(".") {
             eprintln!("  cd -- {}", command_path(root)?);
         }
-        let Some(id) = framework else {
+        let Some(id) = framework.filter(|_| existing == 0) else {
             eprintln!("  {}", style(next).cyan());
             return Ok(());
         };

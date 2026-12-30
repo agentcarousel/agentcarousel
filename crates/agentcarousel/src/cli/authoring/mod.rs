@@ -6,8 +6,8 @@ mod decode;
 pub(super) mod offline;
 mod review;
 use super::view::{Layout, Mark};
-pub(super) use review::review;
 pub use review::selection;
+pub(super) use review::{registered, review};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -173,8 +173,13 @@ impl Preview {
         let n = tests.len();
         let count = tests
             .iter()
-            .filter(|t| t["expect"].get("response").is_some())
-            .count();
+            .map(|t| {
+                ["expect", "forbid"]
+                    .iter()
+                    .filter(|k| t[**k].get("response").is_some())
+                    .count()
+            })
+            .sum::<usize>();
         let title = self.definition["name"].as_str().unwrap_or("Suite");
         println!(
             "{}",
@@ -197,7 +202,7 @@ impl Preview {
 }
 
 // Check both decoded strings and source comments before preserving bytes.
-fn clean(s: &str) -> bool {
+pub(super) fn clean(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     !lower
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')

@@ -275,6 +275,8 @@ impl Args {
                 return Err(conflict.into());
             }
             return Ok(Some(execute(DirectoryArgs {
+                include_tests: false,
+                reject_additions: None,
                 action: "carousel".into(),
                 dir,
                 runtime: self.runtime.take(),

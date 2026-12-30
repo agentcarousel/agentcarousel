@@ -12,8 +12,67 @@ const DIM: &str = "\x1b[2m";
 const GREEN: &str = "\x1b[32m";
 const RESET: &str = "\x1b[0m";
 
+// Directory projects have a separate parser. Reuse its actual argument
+// definitions for help, shell completion and the machine command index.
+pub(super) fn navigation() -> Command {
+    let runtime = crate::runtime::project::DirectoryArgs::command();
+    super::Cli::command().mut_subcommands(|mut cmd| {
+        let flags: &[&str] = match cmd.get_name() {
+            "init" => &[
+                "runtime",
+                "mode",
+                "model",
+                "endpoint",
+                "preview",
+                "image",
+                "agent-endpoint",
+            ],
+            "discover" => &["runtime"],
+            "review" => &[
+                "preview",
+                "runtime",
+                "endpoint",
+                "agent-endpoint",
+                "mode",
+                "repeat",
+                "tools",
+                "filter",
+                "tag",
+                "approve-expectations",
+                "approve-execution",
+                "approve-requests",
+                "approve-baseline",
+                "reject-additions",
+            ],
+            _ => return cmd,
+        };
+        for arg in runtime
+            .get_arguments()
+            .filter(|a| a.get_long().is_some_and(|n| flags.contains(&n)))
+        {
+            cmd = cmd.arg(arg.clone().help_heading("Directory projects"));
+        }
+        cmd
+    })
+}
+pub(super) fn topics() -> Vec<clap_complete::CompletionCandidate> {
+    use clap_complete::CompletionCandidate;
+    let mut topics = vec![CompletionCandidate::new("advanced")];
+    for cmd in super::Cli::command()
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+    {
+        topics.push(CompletionCandidate::new(cmd.get_name().to_owned()));
+        topics.extend(
+            cmd.get_visible_aliases()
+                .map(|s| CompletionCandidate::new(s.to_owned())),
+        );
+    }
+    topics
+}
+
 pub(super) fn command() -> Command {
-    let mut cmd = super::Cli::command();
+    let mut cmd = navigation();
     if std::env::var_os("NO_COLOR").is_some() || std::env::args_os().any(|arg| arg == "--no-color")
     {
         cmd = cmd.color(clap::ColorChoice::Never);
@@ -145,16 +204,135 @@ fn argument(arg: &Arg) -> (String, String, Vec<String>) {
     (label, description, hints)
 }
 
+// Keep navigation tied to real command paths. Replace report subcommands
+// when their top-level counterparts become available.
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Getting started",
+        &[
+            ("init", "Set up a project"),
+            ("discover", "Find and propose tests"),
+            ("review", "Review tests and permissions"),
+            ("carousel", "Run your tests (alias: run)"),
+        ],
+    ),
+    (
+        "Working with tests",
+        &[
+            ("validate", "Check test definitions"),
+            ("config", "Configure your project"),
+            ("doctor", "Diagnose problems"),
+        ],
+    ),
+    (
+        "Results",
+        &[
+            ("report list", "Browse previous runs"),
+            ("report show", "Inspect a result"),
+            ("compare", "Find regressions"),
+        ],
+    ),
+    (
+        "Evidence",
+        &[
+            ("export", "Export results and evidence"),
+            ("verify", "Verify saved evidence"),
+        ],
+    ),
+];
+
+fn start() -> String {
+    let narrow = super::view::Layout::stdout().width < 60;
+    let tagline = if narrow {
+        "Test how reliably your AI agents\nand skills behave."
+    } else {
+        "Test how reliably your AI agents and skills behave."
+    };
+    let mut out = format!("{NAME}AgentCarousel{RESET}\n\n{tagline}\n\n{NAME}Usage{RESET}\n  agc <command> [options]\n");
+    for (title, rows) in GROUPS {
+        writeln!(out, "\n{NAME}{title}{RESET}").unwrap();
+        for (cmd, about) in *rows {
+            if narrow {
+                writeln!(out, "  {NAME}{cmd}{RESET}\n    {about}").unwrap();
+            } else {
+                writeln!(out, "  {NAME}{cmd:<14}{RESET}{about}").unwrap();
+            }
+        }
+    }
+    for (title, rows) in [
+        (
+            "Examples",
+            &[
+                "agc run",
+                "agc run --offline",
+                "agc run --repeat 10",
+                "agc run --filter greeting",
+            ][..],
+        ),
+        (
+            "Learn more",
+            &["agc help <command>", "agc help advanced"][..],
+        ),
+    ] {
+        writeln!(out, "\n{NAME}{title}{RESET}").unwrap();
+        for row in rows {
+            writeln!(out, "  {NAME}{row}{RESET}").unwrap();
+        }
+    }
+    out
+}
+
+pub(super) fn topic(path: Vec<String>, json: bool, tty: bool) -> i32 {
+    let mut root = command();
+    if path == ["advanced"] {
+        let mut out = String::new();
+        table(
+            &mut out,
+            "Advanced commands",
+            root.get_subcommands()
+                .filter(|c| {
+                    !c.is_hide_set()
+                        && c.get_name() != "help"
+                        && !GROUPS
+                            .iter()
+                            .flat_map(|g| g.1)
+                            .any(|row| row.0 == c.get_name())
+                })
+                .map(|c| {
+                    (
+                        format!("{NAME}{}{RESET}", c.get_name()),
+                        c.get_about().unwrap().to_string(),
+                        vec![],
+                    )
+                })
+                .collect(),
+        );
+        root = root.override_help(out);
+    }
+    let mut args = vec!["agc".to_owned()];
+    if path != ["advanced"] {
+        args.extend(path);
+    }
+    args.push("--help".into());
+    match root.try_get_matches_from(args) {
+        Err(e) => super::parse_error(e, tty),
+        Ok(_) => super::workflow::invalid(json || !tty, "Use agc help <command>"),
+    }
+}
+
 fn render(cmd: &mut Command) -> String {
     let usage = cmd.render_usage().to_string();
     let path = cmd.get_bin_name().unwrap_or(cmd.get_name());
     let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
     let mut out = format!("{BOLD}agc{RESET} — {}\n", wrap(&about, 6));
     if path == "agc" {
-        out.push_str("\n  Test how reliably your skill or agent behaves.\n  agc init → agc discover → agc review → agc carousel\n");
+        return start();
     }
-    if matches!(path, "agc init" | "agc discover" | "agc review") {
-        out.push_str("\n  For directory workflow options, run agc carousel --mode all --help.\n");
+    match path {
+        "agc init"=>out.push_str("\n  Try agc run --offline --example without setup.\n"),
+        "agc discover"=>out.push_str("\n  Preview the reader and designer separately. For existing tests, use\n  --include-tests --preview in a private terminal.\n"),
+        "agc review"=>out.push_str("\n  For authored tests use agc review --suite tests/greetings.yaml.\n  For a directory project inspect agc review --preview.\n"),
+        _=>()
     }
     section(&mut out, "Usage");
     if path != "agc carousel" {
@@ -184,47 +362,23 @@ fn render(cmd: &mut Command) -> String {
             writeln!(out, "\n  {}", wrap(paragraph, 2)).unwrap();
         }
     }
-    let groups: &[&str] = if path == "agc" {
-        &[
-            "Getting started",
-            "Results and evidence",
-            "Advanced commands",
-        ]
-    } else {
-        &["Commands"]
-    };
-    for title in groups {
-        table(
-            &mut out,
-            title,
-            cmd.get_subcommands()
-                .filter(|s| !s.is_hide_set())
-                .filter(|s| {
-                    path != "agc"
-                        || *title
-                            == match s.get_name() {
-                                "init" | "config" | "discover" | "review" | "carousel" => {
-                                    "Getting started"
-                                }
-                                "report" | "compare" | "export" | "verify" => {
-                                    "Results and evidence"
-                                }
-                                _ => "Advanced commands",
-                            }
-                })
-                .map(|s| {
-                    let desc = if s.get_name() == "help" {
-                        "Show help for a command".to_string()
-                    } else if s.get_name() == "carousel" {
-                        "Run your tests (alias: run)".to_string()
-                    } else {
-                        s.get_about().map(ToString::to_string).unwrap_or_default()
-                    };
-                    (format!("{NAME}{}{RESET}", s.get_name()), desc, vec![])
-                })
-                .collect(),
-        );
-    }
+    table(
+        &mut out,
+        "Commands",
+        cmd.get_subcommands()
+            .filter(|s| !s.is_hide_set())
+            .map(|s| {
+                let desc = if s.get_name() == "help" {
+                    "Show help for a command".to_string()
+                } else if s.get_name() == "carousel" {
+                    "Run your tests (alias: run)".to_string()
+                } else {
+                    s.get_about().map(ToString::to_string).unwrap_or_default()
+                };
+                (format!("{NAME}{}{RESET}", s.get_name()), desc, vec![])
+            })
+            .collect(),
+    );
     table(
         &mut out,
         "Arguments",
@@ -322,15 +476,40 @@ mod tests {
             let ansi = styled.ansi().to_string();
             let plain = styled.to_string();
             assert_eq!(console::strip_ansi_codes(&ansi), plain);
+            if cmd.get_name() == "agc" {
+                for (_, rows) in GROUPS {
+                    for (route, _) in *rows {
+                        let mut current = &*cmd;
+                        for word in route.split_whitespace() {
+                            current = current.find_subcommand(word).unwrap();
+                        }
+                    }
+                }
+                for example in plain
+                    .split_once("Examples\n")
+                    .unwrap()
+                    .1
+                    .split("\n\n")
+                    .next()
+                    .unwrap()
+                    .lines()
+                {
+                    super::super::Cli::command()
+                        .try_get_matches_from(example.split_whitespace())
+                        .unwrap();
+                }
+                for child in cmd.get_subcommands_mut().filter(|c| c.get_name() != "help") {
+                    check(child);
+                }
+                return;
+            }
             assert!(ansi.starts_with("\x1b[1magc\x1b[0m — "));
             assert!(ansi.contains("\x1b[1;36m--help\x1b[0m"));
             for line in plain.lines() {
                 assert!(width(line) < 80, "{}: {line}", cmd.get_name());
             }
             let (body, examples) = plain.split_once("\nExamples\n").unwrap();
-            if cmd.get_name() == "agc" {
-                assert!(examples.contains("agc carousel"));
-            }
+
             if cmd.get_name() == "carousel" {
                 assert!(examples.contains("agc carousel --target local --repeat 5"));
                 assert!(body.contains("--agent-cmd"));

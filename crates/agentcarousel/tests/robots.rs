@@ -23,7 +23,14 @@ fn ordinary_help_points_to_robots_without_listing_machine_flags() {
             .assert()
             .success();
         let text = String::from_utf8_lossy(&help.get_output().stdout);
-        let (_, advanced) = text.split_once("Advanced commands").unwrap();
+        assert!(text.contains("agc help advanced"));
+        let output = Command::cargo_bin("agc")
+            .unwrap()
+            .args(["help", "advanced"])
+            .assert()
+            .success();
+        let advanced = String::from_utf8_lossy(&output.get_output().stdout);
+        assert!(advanced.contains("Advanced commands"));
         assert!(advanced.lines().any(|line| {
             line.split_whitespace().next() == Some("robots")
                 && line.contains("Inspect commands and saved results for coding agents")

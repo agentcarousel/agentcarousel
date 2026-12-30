@@ -39,6 +39,46 @@ fn record() -> Result<PathBuf, String> {
     }
     Ok(dir.join(digest(root.as_os_str().as_encoded_bytes())))
 }
+fn save_record(path: PathBuf, value: &str) -> Result<(), String> {
+    let dir = path.parent().unwrap();
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if !dir.exists() {
+        builder
+            .recursive(true)
+            .create(dir)
+            .map_err(|e| e.to_string())?
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.write_all(value.as_bytes())
+        .map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// A register in the project can be replaced along with its checksum.
+// Keep proof of the approved reading under the local user's control.
+// This digest does not authorize a designer, a tool or target execution.
+pub(super) fn reading(id: &str, receipt: &str, save: bool) -> Result<(), String> {
+    let path = record()?.with_extension(format!("reader-{}", digest(id)));
+    if save {
+        return save_record(path, receipt);
+    }
+    if path.is_symlink()
+        || !path.is_file()
+        || fs::read_to_string(path).as_deref().ok() != Some(receipt)
+    {
+        return Err(
+            "Missing or changed local reader approval. Run agc discover --preview again.".into(),
+        );
+    }
+    Ok(())
+}
+
 fn file_hash(p: &Path) -> Result<String, String> {
     if !p.is_file() {
         return Err(format!("Missing regular file {}", p.display()));
@@ -252,21 +292,7 @@ pub fn run(args: TrustArgs, json: bool) -> Result<(), String> {
     if resolve()?.local != plan.local {
         return Err("Integration changed during review".into());
     }
-    let path = record()?;
-    let dir = path.parent().unwrap();
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    if !dir.exists() {
-        builder.create(dir).map_err(|e| e.to_string())?
-    }
-    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    temp.write_all(plan.local.as_bytes())
-        .map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
+    save_record(record()?, &plan.local)?;
     eprintln!("Authorized. Run agc carousel");
     Ok(())
 }

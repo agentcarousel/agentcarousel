@@ -69,10 +69,10 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc discover" => [
             ("Inspect the request", "--preview"),
-            ("Propose three tests", "--limit 3"),
+            ("Check existing tests", "--include-tests --preview"),
             (
-                "Preview a hosted request",
-                "--model openai/gpt-4o-mini --preview",
+                "Inspect a saved reading before design",
+                "--resume ID --preview",
             ),
         ],
         "agc review" => [

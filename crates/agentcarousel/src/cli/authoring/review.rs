@@ -35,6 +35,38 @@ struct Record {
     digest: String,
 }
 
+fn records(data: &[u8]) -> Result<Vec<Record>, Issue> {
+    let history: Vec<Record> = serde_json::from_slice(data).map_err(|_| storage())?;
+    for entry in &history {
+        if entry.digest != hash(entry.suite.to_string().as_bytes())
+            || entry.source != hash(entry.raw.as_bytes())
+        {
+            return Err(storage());
+        }
+    }
+    Ok(history)
+}
+
+// A sealed file outside tests/ is also in scope. A replaced revision of
+// the same file is historical and never becomes another current test.
+pub(in crate::cli) fn registered(root: &Path) -> Result<Vec<std::path::PathBuf>, Issue> {
+    checked_under(root, Path::new(STORE)).map_err(|_| storage())?;
+    let path = root.join(STORE);
+    if !path.try_exists().map_err(|_| storage())? {
+        return Ok(vec![]);
+    }
+    if !path.is_file() {
+        return Err(storage());
+    }
+    let mut paths = BTreeSet::new();
+    for record in records(&fs::read(path).map_err(|_| storage())?)? {
+        let relative = Path::new(&record.path);
+        checked_under(root, relative).map_err(|_| storage())?;
+        paths.insert(root.join(relative));
+    }
+    Ok(paths.into_iter().collect())
+}
+
 pub(in crate::cli) fn review(
     path: &Path,
     bind: Option<&str>,
@@ -116,14 +148,7 @@ fn process(path: &Path, bind: Option<&str>, seal: Option<&str>) -> Result<Value,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => b"[]".to_vec(),
         Err(_) => return Err(storage()),
     };
-    let mut history: Vec<Record> = serde_json::from_slice(&data).map_err(|_| storage())?;
-    for entry in &history {
-        if entry.digest != hash(entry.suite.to_string().as_bytes())
-            || entry.source != hash(entry.raw.as_bytes())
-        {
-            return Err(storage());
-        }
-    }
+    let mut history = records(&data)?;
     let token = hash(
         json!([file, preview.source, preview.digest, bind, hash(&data)])
             .to_string()

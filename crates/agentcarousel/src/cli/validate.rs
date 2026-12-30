@@ -259,6 +259,24 @@ pub(super) fn validate(
         for suite in suites.values() {
             suite.show()
         }
+        if !has_errors && suites.len() == 1 && Path::new(".agc/project.toml").is_file() {
+            let file = Path::new(suites.keys().next().unwrap());
+            if file.components().all(|c| {
+                matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            }) {
+                if let Ok(name) = shlex::try_quote(&file.to_string_lossy()) {
+                    let ui = super::view::Layout::stdout();
+                    println!(
+                        "\n{}\n  {}",
+                        ui.heading("Next"),
+                        ui.command(&format!("agc review --suite {name}"))
+                    );
+                }
+            }
+        }
         for (path, e) in &issues {
             e.show(path)
         }

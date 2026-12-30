@@ -1,6 +1,6 @@
 //! Inspection is offline. Only probe-ack executes an explicitly supplied agent.
 use super::framework::checked_under;
-use clap::{CommandFactory, Subcommand};
+use clap::Subcommand;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -157,25 +157,18 @@ pub(super) fn run(args: Args) -> i32 {
 }
 
 fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
-    let mut tree = super::Cli::command();
+    let mut tree = super::help::navigation();
     tree.build();
     let mut cmd = &tree;
     for part in path {
-        cmd = cmd
-            .find_subcommand(part)
-            .filter(|c| c.get_name() != "help")
-            .ok_or_else(|| Failure {
-                status: 1,
-                code: "not_found",
-                message: format!("Unknown command path: {}", path.join(" ")),
-                hint: "agc robots commands",
-            })?;
+        cmd = cmd.find_subcommand(part).ok_or_else(|| Failure {
+            status: 1,
+            code: "not_found",
+            message: format!("Unknown command path: {}", path.join(" ")),
+            hint: "agc robots commands",
+        })?;
     }
-    let commands: Vec<_> = cmd
-        .get_subcommands()
-        .filter(|c| c.get_name() != "help")
-        .map(|c| c.get_name())
-        .collect();
+    let commands: Vec<_> = cmd.get_subcommands().map(|c| c.get_name()).collect();
     let args: Vec<_> = cmd
         .get_arguments()
         .filter(|a| !a.is_hide_set())
@@ -226,7 +219,9 @@ fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
             info
         })
         .collect();
-    Ok(json!({"path":path,"commands":commands,"arguments":args}))
+    Ok(
+        json!({"path":path,"commands":commands,"aliases":cmd.get_visible_aliases().collect::<Vec<_>>(),"arguments":args}),
+    )
 }
 
 fn unique(mut candidates: impl Iterator<Item = usize>, key: &str) -> Result<usize, String> {

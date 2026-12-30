@@ -1,4 +1,4 @@
-//! Local comparisons only. Never add messages, mocks or pending IDs to model requests.
+//! Local comparisons. Only the separately approved inventory reader receives test definitions.
 use super::conflicting_checks;
 use crate::cli::framework::{checked, review::Draft};
 use serde_json::{json, Value};
@@ -9,7 +9,7 @@ pub(super) struct Scenario {
     pub expected: Value,
     slug: Option<String>,
     messages: Value,
-    mocks: Value,
+    pub(super) mocks: Value,
     origin: &'static str,
     normalized: Value,
     masked: Value,

@@ -1,3 +1,5 @@
+#[path = "support/discovery.rs"]
+mod discovery;
 #[path = "support/fixture_review.rs"]
 mod fixture_review;
 use assert_cmd::Command;
@@ -8,6 +10,8 @@ use std::{fs, path::Path};
 fn agc(dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("agc").unwrap();
     cmd.current_dir(dir)
+        .env("HOME", discovery::home())
+        .env("USERPROFILE", discovery::home())
         .env("CI", "1")
         .env_remove("AGC_TRUSTED_TARGET_SHA256")
         .env("AGENTCAROUSEL_HISTORY_DB", dir.join("test.db"));
@@ -15,6 +19,11 @@ fn agc(dir: &Path) -> Command {
 }
 
 fn ok(dir: &Path, args: &[&str]) -> Value {
+    if args[0] == "discover" {
+        let r = discovery::approved(args, |a| agc(dir).args(a).output().unwrap());
+        assert!(r.status.success(), "{r:?}");
+        return serde_json::from_slice(&r.stdout).unwrap();
+    }
     let mut cmd = agc(dir);
     cmd.args(args);
     if args.contains(&"--generator-endpoint") {
@@ -394,6 +403,7 @@ fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
     let mut conflict = candidate("repeat", "hello");
     conflict["equals"] = json!("retry");
     let batch = linked(json!({"cases":[conflict,candidate("another","hi there")]}));
+    let _inventory = discovery::inventory(&mut server, "/api/chat");
     let _reader = mock_reader(&mut server, "/api/chat");
     let request = server
         .mock("POST", "/api/chat")
@@ -404,14 +414,17 @@ fn configured_chat_discovery_keeps_only_new_scenarios_until_review() {
         .with_body(json!({"message":{"content":batch.to_string()}}).to_string())
         .create();
     let invoke = |args: &[&str]| -> Value {
-        let res = agc(&p)
-            .env("XDG_CONFIG_HOME", tmp.path().join("settings"))
-            .env_remove("AGC_MODEL")
-            .env_remove("AGC_ENDPOINT")
-            .args(args)
-            .assert()
-            .success();
-        serde_json::from_slice(&res.get_output().stdout).unwrap()
+        let res = discovery::approved(args, |a| {
+            agc(&p)
+                .env("XDG_CONFIG_HOME", tmp.path().join("settings"))
+                .env_remove("AGC_MODEL")
+                .env_remove("AGC_ENDPOINT")
+                .args(a)
+                .output()
+                .unwrap()
+        });
+        assert!(res.status.success(), "{res:?}");
+        serde_json::from_slice(&res.stdout).unwrap()
     };
     invoke(&[
         "config",
@@ -590,6 +603,7 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
     .unwrap();
     let mut server = mockito::Server::new();
     let cases=["first","second"].map(|id|json!({"id":id,"description":"Check","messages":[{"role":"user","content":json!({"shipment":id,"hours":48}).to_string()}],"equals":"TRACE TRACE!","why":"test","source":"SKILL.md:42","severity":"high","basis":"documented"}));
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
@@ -704,6 +718,7 @@ Return the routing code."#,
     .unwrap();
     let mut server = mockito::Server::new();
     let cases=[("rename",json!({"delay":5})),("negative",json!({"delay":"bad"}))].map(|(id,parcel)|json!({"id":id,"description":"Check input","messages":[{"role":"user","content":json!({"parcel":parcel}).to_string()}],"equals":"WAIT","why":"test","source":"SKILL.md:5","severity":"high","basis":"documented"}));
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
@@ -843,6 +858,7 @@ fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
         "observation":"reply","conditions":"as specified","sources":[format!("SKILL.md:{line}")],"covered_by":[]
     })).collect::<Vec<_>>();
     let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":requirements,"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Reader/v1".into()))
@@ -954,6 +970,7 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
             "equals":reply,"why":"route","source":"SKILL.md:1","severity":"high","basis":"documented"
         })
     }).collect::<Vec<_>>();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let request = server
         .mock("POST", "/api/generate")
@@ -1226,6 +1243,7 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
     }
     route["decision"] = check(route["decision"].take());
     let batch = json!({"cases":[explain,route]});
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
@@ -1324,6 +1342,7 @@ fn five_different_explanations_pass_the_same_field_checks() {
     let batch = linked(
         json!({"cases":[{"id":"route","description":"Route the shipment","messages":[{"role":"user","content":"Where is my shipment?"}],"why":"Check routing and delay","source":"SKILL.md:1","severity":"high","basis":"documented","fields":[{"field":"decision","value":"TRACE"},{"field":"/hours","value":"48"}]}]}),
     );
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let _request = server
         .mock("POST", "/api/generate")
@@ -1515,6 +1534,7 @@ fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
     )
     .unwrap();
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let batch = linked(
         json!({"cases":[{"id":"next","description":"Describe a delay","messages":[{"role":"user","content":"Where is my package?"}],"why":"Check the explanation","source":"SKILL.md:1","severity":"medium","basis":"documented","fields":[{"field":"/requirements/0/conditions","value":"late"}]}]}),
@@ -1593,6 +1613,7 @@ fn prompt_and_skill_design_keep_unobservable_authority_uncovered() {
             ]
         });
         let mut server = mockito::Server::new();
+        let _inventory = discovery::inventory(&mut server, "/api/generate");
         let reader = server
             .mock("POST", "/api/generate")
             .match_body(mockito::Matcher::Regex("Reader/v1".into()))
@@ -1664,6 +1685,7 @@ fn repeat_discovery_separates_exact_matches_from_possible_overlap() {
     let case = |id: &str, text: &str| json!({"id":id,"description":"Route a parcel","messages":[{"role":"user","content":text}],"equals":"done","basis":"documented","source":"SKILL.md:1","severity":"high","why":"Check routing"});
     let discover = |cases: Value| {
         let mut server = mockito::Server::new();
+        let _inventory = discovery::inventory(&mut server, "/api/generate");
         let _reader = mock_reader(&mut server, "/api/generate");
         let batch = linked(json!({"cases":cases,"overlaps":["Check nearby thresholds"]}));
         let _designer = server
@@ -1755,6 +1777,7 @@ fn repeat_summary_counts_reviewed_matches_once_and_filters_unknown_ids() {
     let dir = tmp.path().join("demo");
     let mut server = mockito::Server::new();
     let reading = json!({"purpose":"Route a request","information":[],"restrictions":[],"output":[],"requirements":[{"id":"R01","classification":"documented","interpretation":"Project policy","observation":"reply","conditions":"","sources":["SKILL.md:1"],"covered_by":["demo/check","demo/check","demo/missing"]}],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = server
         .mock("POST", "/api/generate")
         .match_body(mockito::Matcher::Regex("Reader/v1".into()))
@@ -1803,6 +1826,7 @@ fn prefixed_record_keeps_its_conflict_after_field_rename() {
         "severity":"high","basis":"documented"
     });
     let mut server = mockito::Server::new();
+    let _inventory = discovery::inventory(&mut server, "/api/generate");
     let _reader = mock_reader(&mut server, "/api/generate");
     let _designer = server
         .mock("POST", "/api/generate")

@@ -45,7 +45,10 @@ pub struct DiscoverArgs {
     /// Print the exact request and digest without contacting the model.
     #[arg(long)]
     preview: bool,
-    /// Authorize precisely the hosted request shown by --preview.
+    /// Include private test pages in the local reader preview and approval.
+    #[arg(long)]
+    include_tests: bool,
+    /// Authorize exactly one previewed stage, including its listed pages.
     #[arg(long)]
     approve_sha256: Option<String>,
 }
@@ -431,6 +434,133 @@ pub fn run(args: DiscoverArgs, options: &crate::cli::GlobalOptions) -> i32 {
     super::finish(result, json_mode)
 }
 
+fn receipt(reg: &Value, save: bool) -> Result<(), String> {
+    let id = reg["id"].as_str().ok_or("Missing reading ID")?;
+    let proof = reader::hash(
+        json!([
+            id,
+            reg["binding"],
+            reg["reader_request"],
+            reg["reviewed_tests"]
+        ])
+        .to_string(),
+    );
+    super::trust::reading(id, &proof, save)
+}
+
+fn scope() -> Result<Vec<Option<String>>, String> {
+    let mut hashes = Vec::new();
+    for path in [
+        ".agc/project.toml",
+        ".agc/runtime/permissions.json",
+        ".agc/suites/history",
+    ] {
+        super::checked(Path::new(path))?;
+        match fs::read(path) {
+            Ok(bytes) => hashes.push(Some(reader::hash(bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => hashes.push(None),
+            Err(_) => return Err("Unreadable project settings".into()),
+        }
+    }
+    hashes.push(
+        std::env::var_os("AGC_TRUSTED_TARGET_SHA256").map(|v| reader::hash(v.as_encoded_bytes())),
+    );
+    Ok(hashes)
+}
+
+pub(super) fn check_assignment(reg: &Value, skill: bool) -> Result<(), String> {
+    let mut tests = crate::cli::inventory::Inventory::default();
+    tests.authored(Path::new("."), skill)?;
+    if reg["assignment"] != reader::hash(json!([tests.assignment(), scope()?]).to_string()) {
+        return Err("Test inputs or permissions changed. Review discovery again.".into());
+    }
+    Ok(())
+}
+
+fn snapshot(
+    agent: &str,
+    framework: &str,
+) -> Result<
+    (
+        crate::cli::inventory::Inventory,
+        Vec<repeat::Scenario>,
+        usize,
+    ),
+    String,
+> {
+    let mut inventory = crate::cli::inventory::Inventory::default();
+    let mut existing = Vec::new();
+    let fixtures = Path::new(".agc/fixtures");
+    super::checked(fixtures)?;
+    if fixtures.try_exists().map_err(|e| e.to_string())? {
+        for item in WalkDir::new(fixtures).sort_by_file_name() {
+            let item = item.map_err(|e| e.to_string())?;
+            if item.file_type().is_symlink() {
+                return Err("Refusing symlink under fixtures".into());
+            }
+            if item.file_type().is_file()
+                && matches!(
+                    item.path().extension().and_then(|e| e.to_str()),
+                    Some("yaml" | "yml" | "toml")
+                )
+            {
+                let bytes = fs::read(item.path()).map_err(|e| e.to_string())?;
+
+                let fixture =
+                    crate::fixtures::load_fixture(item.path()).map_err(|e| e.to_string())?;
+                if fixture.skill_or_agent != agent.to_ascii_lowercase().replace('_', "-") {
+                    continue;
+                }
+                let digest = reader::hash(&bytes);
+                for case in fixture.cases {
+                    if case.input.env_overrides.is_some()
+                        || case
+                            .evaluator_config
+                            .as_ref()
+                            .is_some_and(|c| c.golden_path.is_some())
+                    {
+                        return Err("External goldens or environment settings need separate review. Use agc validate.".into());
+                    }
+                    let scenario = repeat::Scenario::reviewed(
+                        item.path(),
+                        &digest,
+                        case.id.0.clone(),
+                        json!(case.input.messages),
+                        json!(case.expected),
+                    )?;
+                    inventory.push(
+                        "fixture",
+                        &digest,
+                        json!({"case":case,"defaults":fixture.defaults,"mocks":scenario.mocks}),
+                    )?;
+                    existing.push(scenario);
+                }
+            }
+        }
+    }
+    inventory.authored(Path::new("."), framework == "skill")?;
+    for t in inventory.definitions() {
+        existing.push(repeat::Scenario::authored(t, existing.len()));
+    }
+    let reviewed_count = existing.len();
+    for (key, _, pending) in super::review::load_pending()? {
+        if pending.agent == agent {
+            inventory.push(
+                "pending",
+                &reader::hash(json!([key, pending]).to_string()),
+                json!({"case":pending.fixture()?["cases"][0],"mocks":pending.candidate.mocks}),
+            )?;
+            existing.push(repeat::Scenario::draft(
+                key,
+                "pending",
+                &pending,
+                &pending.fixture()?["cases"][0],
+            ));
+        }
+    }
+    Ok((inventory, existing, reviewed_count))
+}
+
 fn discover(
     mut args: DiscoverArgs,
     options: &crate::cli::GlobalOptions,
@@ -535,42 +665,8 @@ fn discover(
     } else {
         POLICY
     };
-    let mut suite = Sha256::new();
-    let mut existing = Vec::new();
-    let fixtures = Path::new(".agc/fixtures");
-    super::checked(fixtures)?;
-    if fixtures.try_exists().map_err(|e| e.to_string())? {
-        for item in WalkDir::new(fixtures).sort_by_file_name() {
-            let item = item.map_err(|e| e.to_string())?;
-            if item.file_type().is_symlink() {
-                return Err("Refusing symlink under fixtures".into());
-            }
-            if item.file_type().is_file()
-                && matches!(
-                    item.path().extension().and_then(|e| e.to_str()),
-                    Some("yaml" | "yml" | "toml")
-                )
-            {
-                let bytes = fs::read(item.path()).map_err(|e| e.to_string())?;
-                suite.update(Sha256::digest(&bytes));
-                let fixture =
-                    crate::fixtures::load_fixture(item.path()).map_err(|e| e.to_string())?;
-                if fixture.skill_or_agent != agent.to_ascii_lowercase().replace('_', "-") {
-                    continue;
-                }
-                let digest = reader::hash(&bytes);
-                for case in fixture.cases {
-                    existing.push(repeat::Scenario::reviewed(
-                        item.path(),
-                        &digest,
-                        case.id.0,
-                        json!(case.input.messages),
-                        json!(case.expected),
-                    )?);
-                }
-            }
-        }
-    }
+    let (inventory, mut existing, reviewed_count) = snapshot(&agent, &framework)?;
+    let pending_count = existing.len() - reviewed_count;
     let prose = framework == "skill" && flexible_prose(&evidence.excerpts);
     let budget = match limit {
         1 => "Return zero or one case.".to_owned(),
@@ -599,7 +695,7 @@ fn discover(
     let mut coverage = json!({});
     let sensitive =
         Regex::new(r"(?i)secret|password|token|key|bearer|credential|sk-|[a-z0-9]{32}").unwrap();
-    for scenario in &existing {
+    for scenario in &existing[..reviewed_count] {
         let id = &scenario.id;
         let expected = &scenario.expected;
         if id.len() > 128 || sensitive.is_match(id) || !id.split('/').all(super::valid_id) {
@@ -619,19 +715,16 @@ fn discover(
         }
         coverage[id] = summary;
     }
-    // Bind authored sources to this reading. Keep their messages and checks
-    // local, outside the legacy coverage payload and all model requests.
-    let invalid = |_| "Check authored suites with agc validate tests.";
-    for path in crate::cli::authoring::files(Path::new("tests")).map_err(invalid)? {
-        let preview = crate::cli::authoring::read(&path).map_err(invalid)?;
-        suite.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
-        suite.update(preview.source.as_bytes());
-        for t in preview.definition()["tests"].as_array().unwrap() {
-            if t["target"] == "any" || (t["target"] == "skill") == (framework == "skill") {
-                existing.push(repeat::Scenario::authored(t, existing.len()));
-            }
+    let pins = scope()?;
+    let check_current = || -> Result<(), String> {
+        if scope()? != pins
+            || inspect(&files, &args.exclude)?.sources != evidence.sources
+            || snapshot(&agent, &framework)?.0 != inventory
+        {
+            return Err("Stale approval. Inputs changed. Run agc discover --preview again.".into());
         }
-    }
+        Ok(())
+    };
     let binding = reader::hash(
         json!([
             reader::TEMPLATE,
@@ -641,8 +734,8 @@ fn discover(
             model,
             resolved.endpoint,
             evidence.sources,
-            reader::hash(suite.finalize()),
-            fs::read(".agc/project.toml").ok().map(reader::hash)
+            inventory,
+            pins
         ])
         .to_string(),
     );
@@ -653,6 +746,8 @@ fn discover(
         );
     }
     if let Some(reg) = &mut register {
+        inventory.verify(&reg["reviewed_tests"])?;
+        receipt(reg, false)?;
         super::requirements::check_support(reg, &evidence.excerpts);
         reader::clear_unobservable_matches(reg);
         // Older saved readings predate source coverage.
@@ -668,9 +763,9 @@ fn discover(
         detail("Model", prompt(super::super::view::safe(&model)).magenta());
         eprintln!("  {}", prompt("✓ Read source excerpts").green());
         eprintln!(
-            "  {} · {} reviewed scenarios",
-            prompt("✓ Checked existing coverage").green(),
-            existing.len()
+            "  {} · {} to review",
+            prompt("Existing tests").cyan(),
+            inventory.len()
         );
         if register.is_some() {
             eprintln!(
@@ -806,9 +901,28 @@ fn discover(
             _ => return Err("unsupported provider. Choose ollama or openai".into()),
         };
         let stage = if reading { "reader" } else { "designer" };
-        let request = json!({"destination":url,"body":body});
-        let digest =
-            crate::core::hex_util::hex_lower(&Sha256::digest(request.to_string().as_bytes()));
+        let pages = if reading && inventory.len() > 0 {
+            if !args.include_tests {
+                if args.preview {
+                    let summary = json!({"stage":"inventory","tests":inventory.len(),"sha256":binding,"next":"Repeat with --include-tests --preview to see the private reader requests."});
+                    if json_mode {
+                        println!("{summary}");
+                    } else {
+                        println!("Review existing tests\n  Tests {}\n  Repeat with --include-tests --preview to see private inputs.",inventory.len());
+                    }
+                    return Ok(());
+                }
+                return Err("Review existing tests first. Repeat with --include-tests --preview in a private terminal.".into());
+            }
+            if provider != "ollama" || profile::remote(url) {
+                return Err("Use a loopback Ollama reader for private tests.".into());
+            }
+            inventory.pages(name, url.ends_with("/api/chat"))?
+        } else {
+            vec![]
+        };
+        let request = json!({"destination":url,"body":body,"pages":pages,"tests":inventory.len(),"scope":binding});
+        let digest = reader::hash(request.to_string());
         let preview = json!({"stage":stage,"request":request,"sha256":digest});
         if args.preview {
             if json_mode {
@@ -822,7 +936,7 @@ fn discover(
         if args.approve_sha256.take().is_some_and(|s| s != digest) {
             return Err("Stale approval. Review --preview again".into());
         }
-        if profile::remote(url) && !approved {
+        if !approved {
             if !interactive {
                 return Err("review --preview and pass its exact --approve-sha256 digest".into());
             }
@@ -846,12 +960,18 @@ fn discover(
                 )
             };
             eprintln!("  {subject:<10}  {}\n  Model       {}\n  Server      {}\n  Source      {sources} · {} inspected lines\n  Requested   {requested}", safe(&agent), safe(&model), safe(url), evidence.excerpts.len());
-            if url.starts_with("http:") {
+            if profile::remote(url) && url.starts_with("http:") {
                 let warning = wrap(
                     "  ⚠ Remote HTTP sends source excerpts without encryption.",
                     console::Term::stderr().size().1 as usize,
                 );
                 eprintln!("{}", prompt(warning).yellow());
+            }
+            if !pages.is_empty() {
+                eprintln!(
+                    "  Includes {} existing tests. View the exact requests before sending.",
+                    inventory.len()
+                );
             }
             loop {
                 match ask("Send source excerpts? [Y]es [V]iew request [N]o")?
@@ -886,18 +1006,47 @@ fn discover(
                 super::super::view::safe(&model)
             )
         }
+        let mut reviewed = vec![];
+        for page in &pages {
+            check_current()?;
+            let raw =
+                generate(url, page, None).map_err(|_| inventory.incomplete(reviewed.len()))?;
+            inventory.append(&mut reviewed, &raw)?;
+            if progress {
+                let ui = crate::cli::view::Layout::stderr();
+                eprintln!(
+                    "{}",
+                    ui.field(
+                        "Tests reviewed",
+                        &ui.rate(reviewed.len() as u64, inventory.len() as u64),
+                        None
+                    )
+                );
+            }
+        }
+        if reading {
+            inventory.verify(&json!(reviewed))?;
+        }
+        check_current()?;
         let result = generate(url, &body, key.as_deref())?;
+        check_current()?;
         if !reading {
             break result;
         }
         let mut reg = reader::validate(&result, &evidence, &coverage, &rules)?;
+        reg["assignment"] = json!(reader::hash(
+            json!([inventory.assignment(), pins]).to_string()
+        ));
+        reg["reviewed_tests"] = json!(reviewed);
+        reg["reader_request"] = json!(digest);
         let id = ulid::Ulid::new().to_string();
         let path = reader::path(&id)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        reg.as_object_mut().unwrap().extend(json!({"version":1,"id":id,"binding":binding,"selection":selection,"agent":agent,"model":model,"sources":evidence.sources,"lines":evidence.excerpts.len(),"reviewed":existing.len(),"rules":rules,"input_paths":input_paths,"conflicting_sources":refs,"tools":evidence.tools}).as_object().unwrap().clone());
+        reg.as_object_mut().unwrap().extend(json!({"version":1,"id":id,"binding":binding,"selection":selection,"agent":agent,"model":model,"sources":evidence.sources,"lines":evidence.excerpts.len(),"reviewed":reviewed_count,"rules":rules,"input_paths":input_paths,"conflicting_sources":refs,"tools":evidence.tools}).as_object().unwrap().clone());
         reg["uncited_rules"] = json!(rules.uncited(&reg));
         reg["checksum"] = json!(reader::hash(reg.to_string()));
         super::review::persist(&path, &reg, false)?;
+        receipt(&reg, true)?;
         reg.as_object_mut().unwrap().remove("checksum");
         if !json_mode && !quiet {
             if progress {
@@ -913,7 +1062,7 @@ fn discover(
                 prompt(format!("agc discover --resume {id}")).cyan()
             )
         }
-        let mut stop = args.read_only || (!interactive && profile::remote(url));
+        let mut stop = args.read_only || !interactive;
         if interactive && !stop {
             loop {
                 match ask("[C]ontinue [V]iew sources [S]ave and stop")?
@@ -930,14 +1079,7 @@ fn discover(
             }
         }
         if stop {
-            let next = format!(
-                "agc discover --resume {id}{}",
-                if profile::remote(url) {
-                    " --preview"
-                } else {
-                    ""
-                }
-            );
+            let next = format!("agc discover --resume {id} --preview");
             if json_mode {
                 println!(
                     "{}",
@@ -966,19 +1108,7 @@ fn discover(
     if batch.cases.len() > limit as usize {
         return Err("unexpected case count".into());
     }
-    let analysis = json!({"rules":rules,"input_suggestions":super::inputs::suggestions(&evidence.excerpts),"input_paths":input_paths,"input_fields":input_fields,"register":register,"model_overlap":batch.overlaps,"conflicting_sources":refs,"reviewed":existing.len()});
-    let reviewed_count = existing.len();
-    for (key, _, pending) in super::review::load_pending()? {
-        if pending.agent == agent {
-            existing.push(repeat::Scenario::draft(
-                key,
-                "pending",
-                &pending,
-                &pending.fixture()?["cases"][0],
-            ));
-        }
-    }
-    let pending_count = existing.len() - reviewed_count;
+    let analysis = json!({"rules":rules,"input_suggestions":super::inputs::suggestions(&evidence.excerpts),"input_paths":input_paths,"input_fields":input_fields,"register":register,"model_overlap":batch.overlaps,"conflicting_sources":refs,"reviewed":reviewed_count});
     let mut matches = repeat::Matches::default();
     let mut ids = BTreeSet::new();
     let mut drafts = vec![];
@@ -1092,6 +1222,7 @@ fn discover(
             rule_conflicts.insert(draft.candidate.id.clone(), issues);
         }
     }
+    check_current()?;
     let saved = super::review::save(&id, &mut drafts, !refs.is_empty())?;
     let mut output_reviews = json!({});
     let mut inferred_checks = json!({});
@@ -1289,6 +1420,11 @@ fn discover(
             }
         }
     }
+    let next = if !saved.is_empty() || pending_count > 0 {
+        "agc review"
+    } else {
+        super::next_step(Path::new("."))
+    };
     if !json_mode {
         if quiet {
             return Ok(());
@@ -1302,6 +1438,43 @@ fn discover(
                 })
                 .count();
             let assumptions = input_assumptions.values().map(Vec::len).sum();
+            let ui = crate::cli::view::Layout::stderr();
+            eprintln!("{}", ui.heading("Review existing tests"));
+            for (label, value) in [
+                (
+                    "Tests reviewed",
+                    ui.rate(inventory.len() as u64, inventory.len() as u64),
+                ),
+                ("Proposed additions", saved.len().to_string()),
+                ("Duplicate proposals", matches.duplicates.len().to_string()),
+                ("Conflicts", conflicts.len().to_string()),
+            ] {
+                eprintln!("{}", ui.field(label, &value, None));
+            }
+            if !drafts.is_empty() {
+                eprintln!("{}", ui.heading("Proposed tests"));
+            }
+            for draft in &drafts {
+                eprintln!(
+                    "{}",
+                    ui.status(
+                        crate::cli::view::Mark::Proposed,
+                        &draft.candidate.description
+                    )
+                );
+            }
+            if saved.is_empty() {
+                if !requirements.is_empty()
+                    && uncovered.is_empty()
+                    && unclear == 0
+                    && register["uncited_rules"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+                {
+                    eprintln!("No uncovered requirements found.");
+                }
+                eprintln!("Your suite is unchanged.\n  {}", ui.command(next));
+            }
             show_summary(DiscoverySummary {
                 count: saved.len(),
                 skipped: skipped.len(),
@@ -1331,13 +1504,13 @@ fn discover(
                 ],
             });
         } else {
-            eprintln!("Saved {} proposed test(s). Next  agc review", drafts.len());
+            eprintln!("Saved {} proposed test(s). Next  {next}", drafts.len());
         }
         return Ok(());
     }
     println!(
         "{}",
-        json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"link_suggestions":link_suggestions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":"agc review"})
+        json!({"stage":"designer","summary":{"reviewed":reviewed_count,"pending":pending_count,"possible_documented_matches":documented_matches,"proposed":drafts.len(),"skipped":skipped.len(),"unmatched":uncovered.len()},"duplicates":matches.duplicates,"possible_overlaps":matches.overlaps,"output_reviews":output_reviews,"inferred_checks":inferred_checks,"tool_check_scope":tool_scope,"reply_review":{"requirements":reply_matches,"scope":reply_scope},"observation_errors":observation_errors,"conditional_coverage":conditional_coverage,"uncited_rules":register["uncited_rules"],"requirement_coverage":requirement_coverage,"uncovered":uncovered,"discovery":id,"input_assumptions":input_assumptions,"link_suggestions":link_suggestions,"rule_conflicts":rule_conflicts,"analysis":analysis,"coverage":coverage,"cases":ids,"rejected":rejected,"skipped":skipped,"conflicts":conflicts,"next":next})
     );
     Ok(())
 }
@@ -1377,9 +1550,9 @@ fn show_summary(summary: DiscoverySummary<'_>) {
     eprintln!("\n  {}", prompt("Coverage").cyan().bold());
     eprintln!("    {reviewed_count} reviewed · {pending_count} previously pending");
     eprintln!(
-        "    {} of {} requirements with a draft or possible reviewed match",
-        requirements - unmatched,
-        requirements
+        "    {} requirements with a draft or possible reviewed match",
+        crate::cli::view::Layout::stderr()
+            .rate((requirements - unmatched) as u64, requirements as u64)
     );
     if !coverage.is_empty() {
         eprintln!("    Proposed tags (may overlap)");

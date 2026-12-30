@@ -24,8 +24,7 @@ pub(super) fn confirm(question: &str, value: &Value) -> bool {
         match ask(question, "[yes/no/details]").as_str() {
             "yes" => return true,
             "details" => {
-                let mut details = value.clone();
-                report::hide_local_details(&mut details);
+                let details = value;
                 eprintln!(
                     "{}",
                     serde_json::to_string_pretty(&details).unwrap_or_default()
@@ -100,7 +99,15 @@ pub(super) fn discover(
             );
         }
         eprintln!();
-        confirm("Send the listed files to the model?", request)
+        if request["tests"].as_u64().unwrap_or_default() > 0 {
+            view::detail("Existing tests", &request["tests"]);
+            confirm(
+                "Send the listed files and private test pages to the reader?",
+                request,
+            )
+        } else {
+            confirm("Send the listed files to the model?", request)
+        }
     }
 }
 
@@ -211,7 +218,13 @@ pub(super) fn review(suite: &Suite, summary: &Value, instructions_only: bool) {
         view::detail("Source", sources.join(", "));
     }
     eprintln!();
+    view::heading("Review permissions");
     view::detail("Model requests", "Test prompts and skill instructions");
+    view::detail("Repetitions", &summary["plan"]["repeat"]);
+    view::detail(
+        "Tool access",
+        report::safe(&summary["plan"]["source"]["modes"]),
+    );
     // Retain the full permission plan before approval when code or tools are involved.
     if summary["permissions"]["agent"].is_object()
         || summary["permissions"]["tools"]
