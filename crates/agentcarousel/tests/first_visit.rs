@@ -3,8 +3,8 @@
 mod grant;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
+thread_local! {static HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
 fn call(root: &Path, args: &[&str], code: i32) -> Value {
-    thread_local! {static HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
     let home = HOME.with(|d| d.path().to_owned());
     let out = Command::new(env!("CARGO_BIN_EXE_agc"))
         .current_dir(root)
@@ -336,6 +336,19 @@ fn additive_review() {
     assert_eq!(show["data"]["detail"]["attempts"][0]["reply"], "Hello!");
     assert!(!show.to_string().contains("example:7"));
     check_stages(root, true, true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let decisions = HOME.with(|home| home.path().join(".agc-history-policy"));
+        fs::create_dir(&decisions).unwrap();
+        fs::set_permissions(&decisions, fs::Permissions::from_mode(0o700)).unwrap();
+        let policy = decisions.join("current.json");
+        fs::write(&policy,json!({"version":1,"excluded":[{"target":{"kind":"run","id":id},"reason":"revoked"}],"links":[],"recovery":[]}).to_string()).unwrap();
+        fs::set_permissions(&policy, fs::Permissions::from_mode(0o600)).unwrap();
+        let withheld = call(root, &["show", "--project", "desk", id], 4);
+        assert!(!withheld.to_string().contains("reliability"));
+        fs::remove_dir_all(decisions).unwrap();
+    }
     fs::write(
         dir.join(format!(".agc/runtime/history/{id}.json")),
         b"broken",

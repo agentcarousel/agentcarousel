@@ -66,7 +66,17 @@ pub(crate) async fn serve_with_threshold(
         .with_state(state)
         .layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                crate::reporters::HISTORY_DB.scope(Some(db.clone()), next.run(request))
+                let path = db.clone();
+                async move {
+                    let mut response = crate::reporters::HISTORY_DB
+                        .scope(Some(path), next.run(request))
+                        .await;
+                    response.headers_mut().insert(
+                        axum::http::header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("no-store"),
+                    );
+                    response
+                }
             },
         ));
 

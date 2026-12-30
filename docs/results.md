@@ -51,7 +51,7 @@ agc compare AFTER --baseline BEFORE --json
 
 Check `data.scope.full` and individual regressions. Here the suite matches, but the target version is unknown. Replaying synthetic answers only demonstrates scoring.
 
-For recurring comparisons, set `agc compare tag BEFORE --name stable` after reviewing the baseline. Run `agc compare` after a full rerun. It skips filtered and incomplete plans. Project pins require verified archives in the same mode. Directory snapshots lack paired run IDs.
+For recurring comparisons, set `agc compare tag BEFORE --name stable` after reviewing the baseline. Run `agc compare` after a full rerun. It skips filtered and incomplete plans. Project pins require verified archives in the same mode. A missing SQLite row requires [independent recovery permission](inference-history.md#recover-history-after-authorized-loss). New directory baselines retain the source run ID.
 
 The [synthetic agent test](../crates/agentcarousel/tests/agent_adapter.rs) changes actual request order. On repetition 3 the agent opened a trace too early. Checking shipment status first improved executions from 59/60 [98.3%] to 60/60 [100%] and perfect tests from 11/12 [91.7%] to 12/12 [100%]. Tool results were simulated.
 

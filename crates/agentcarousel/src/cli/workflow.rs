@@ -403,6 +403,7 @@ fn directory(id: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 fn load_record(id: &str) -> Result<Record, String> {
+    reporters::policy::check_run(id).map_err(|e| e.to_string())?;
     let path = directory(id)?.join("index.json");
     checked(&path)?;
     let rec: Record = serde_json::from_slice(
@@ -424,6 +425,7 @@ pub(super) fn has_archive(id: &str) -> Result<bool, String> {
 }
 
 fn read_archive(previous: &Record) -> Result<(Run, PathBuf), String> {
+    reporters::policy::archive(&previous.id, &previous.archive).map_err(|e| e.to_string())?;
     let archive = directory(&previous.id)?.join("run.tar.gz");
     checked(&archive)?;
     if digest(fs::read(&archive).map_err(io)?) != previous.archive {

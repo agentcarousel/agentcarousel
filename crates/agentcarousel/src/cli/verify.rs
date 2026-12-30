@@ -256,6 +256,9 @@ fn verify<T>(
     let search_root = if args.evidence.is_dir() {
         args.evidence.clone()
     } else if args.evidence.is_file() {
+        let hash = sha256_file_hex(&args.evidence).map_err(VerifyError::Runtime)?;
+        crate::reporters::policy::check_artifact(hash.trim_start_matches("sha256:"))
+            .map_err(|e| VerifyError::Runtime(e.to_string()))?;
         let tmp = tempfile::tempdir().map_err(|e| VerifyError::Runtime(e.to_string()))?;
         extract_tar_gz(&args.evidence, tmp.path())?;
         let p = tmp.path().to_path_buf();
@@ -488,6 +491,10 @@ fn check_conformance(
         .then(|| read("run.json"))
         .transpose()?;
     if let Some(run) = &run {
+        if let Some(id) = run["id"].as_str() {
+            crate::reporters::policy::check_run(id)
+                .map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        }
         report["evaluation"] = run["summary"]["overall_status"].clone();
     }
     if !has_evidence && !has_statement {
@@ -504,6 +511,9 @@ fn check_conformance(
         )]));
     }
     let evidence = read(assurance::EVIDENCE_FILE)?;
+    if let Some(id) = evidence["execution"]["run_id"].as_str() {
+        crate::reporters::policy::check_run(id).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+    }
     let statement = read(assurance::STATEMENT_FILE)?;
     if let Some(run) = run {
         if run["id"] != evidence["execution"]["run_id"] {

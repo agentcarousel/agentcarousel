@@ -111,12 +111,14 @@ fn fixture_detail(c: &crate::core::CaseResult) -> Value {
 #[derive(Clone, Copy)]
 enum Problem {
     Missing,
+    Withheld,
     Ambiguous,
     Access,
     Unreadable,
 }
 fn db_error(e: reporters::HistoryError) -> Problem {
     match e {
+        reporters::HistoryError::Withheld => Problem::Withheld,
         reporters::HistoryError::OpenError { .. }
         | reporters::HistoryError::ConnectError { .. } => Problem::Access,
         _ => Problem::Unreadable,
@@ -213,6 +215,11 @@ pub(super) fn open(
         Ok(rows) => rows,
         Err(e) => {
             let (exit, code, message) = match e {
+                Problem::Withheld => (
+                    4,
+                    "withheld",
+                    "History unavailable. Check current exclusions and recovery permission.",
+                ),
                 Problem::Missing => (
                     5,
                     "not_found",

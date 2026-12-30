@@ -24,7 +24,57 @@ After approval, SQLite reserves the ID before fixture evaluation. Preview and re
 | owner TEXT | Required opaque execution identifier. Only matching writes can attach measurements to that reservation. This value provides no collection permission. |
 | archive_sha256 TEXT | Lowercase SHA-256 of the project archive bytes when bound in history. Null until bound or when no such archive applies. |
 
-A repeated tag operation must agree with the verified archive and the stored result after the export's disclosure rules. Conflicts leave the prior tag in place. Keep conflicting stores isolated. Preserve the original and its reservation, including during rollback. Older writers can ignore reservations, so use read-only access with older versions. Directory runtime records have their own generated IDs and acquire SQLite ownership only on their first linked measurement.
+A repeated tag operation must agree with the verified archive and the stored result after the export's disclosure rules. Conflicts leave the prior tag in place. Keep conflicting stores isolated. Preserve the original and its reservation, including during rollback. Older writers can ignore reservations and exclusions. Keep incompatible readers and writers offline. Directory runtime records have their own generated IDs and acquire SQLite ownership only on their first linked measurement.
+
+## Recover history after authorized loss
+
+A verified archive proves that its contents agree with its manifest. You still need current permission to use it. When a SQLite row is missing, both project comparisons and `agc compare tag` require an explicit recovery decision. A missing decision blocks recovery. A tag can restore only the projection saved in the archive. It cannot recreate withheld replies or missing measurements.
+
+Use a trusted local account for one history scope. Keep its decisions outside all project, history and backup directories. Denials apply across every store under that account, including a restored copy with a different filename. Identical run IDs in unrelated stores are conservatively treated as the same identity.
+
+1. Stop readers and writers. Establish the current inventory of affected jobs, calls, runs, approvals, archives, cached results and exports. When the inventory or authority is uncertain, keep those stores offline.
+2. Set `AGENTCAROUSEL_REQUIRE_HISTORY_POLICY=1` in the trusted launcher for **every** managed command, including rollback and rebuild. Use a stable home directory. Keep the independent, current decisions in `~/.agc-history-policy/current.json`. Use a private Unix directory (0700) and a regular file (0600) without links. The custodian publishes the whole file by atomic replacement and preserves earlier decisions separately. Never restore this file from the data snapshot.
+3. Apply all current exclusions and their links before bringing a copy into an isolated private directory. Check the original bytes against an independently approved digest. Confirm the run, workload, destination and deadline. Preserve the source archive.
+4. With the authorized absolute database path configured, use `agc compare tag ID --name recovered` from the isolated project. Inspect the exact ID and workload. The recovered row, label, receipt and tag commit together. Keep the original snapshot isolated until coverage, exclusions and downstream copies have been checked.
+5. Recheck the current policy for each read. Invalidate affected downloads, static HTML, caches and exports under the applicable retention rules. Rebuild only from permitted inputs. If an older reader cannot enforce these decisions, keep it offline.
+
+The synthetic example below excludes a withdrawn job and its descendants. A separate recovery entry shows the required fields for a different run. The example deadline has already passed, so it cannot authorize recovery.
+
+```json
+{
+  "version": 1,
+  "excluded": [
+    {"target": {"kind": "job", "id": "job-a"}, "reason": "revoked"}
+  ],
+  "links": [
+    {"source": {"kind": "job", "id": "job-a"}, "derived": {"kind": "call", "id": "call-a"}},
+    {"source": {"kind": "call", "id": "call-a"}, "derived": {"kind": "run", "id": "spin-a"}},
+    {"source": {"kind": "run", "id": "spin-a"}, "derived": {"kind": "cache", "id": "summary-a"}}
+  ],
+  "recovery": [
+    {
+      "run_id": "spin-b",
+      "database": "/example/private/history.db",
+      "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expires_unix": 1,
+      "workload": "synthetic"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| version | Integer 1. All three arrays are required, even when empty. Unknown fields or malformed records block access. |
+| target, source, derived | Object with a typed `kind` and a nonblank string `id`. Use exact opaque IDs for `run`, `job`, `call` and `cache`, lowercase SHA-256 hex of the file for `evidence` or `export`, and the stored fingerprint for `baseline`. |
+| reason | `deleted`, `revoked`, `expired` or `relabeled`. All withhold the original and listed descendants. Preserve corrections as separate reviewed records. |
+| links | Directed dependencies from source to derived record. Include split databases and external copies. Exclusion propagates transitively, including through cycles. The CLI also checks linked calls and jobs in the same SQLite database, run IDs inside evidence packs and source IDs on new runtime baselines. |
+| recovery | At most one entry per exact run ID. Use the absolute private database path, 64 lowercase hex characters for the archive digest, an exclusive Unix second deadline and the independently confirmed label `synthetic` or `unknown`. An expired entry excludes the run. An active entry cannot override a denial. |
+| history_recoveries_v1 | Required TEXT fields `run_id`, `archive_sha256` and `workload`. This local receipt binds the restored row to the original archive and label. A read must still match the external decision. |
+
+For a synthetic positive example, a matching grant expiring at Unix second 42 is valid at second 41. At second 42 the run and its linked summary are unavailable. A blocked history window returns an error without a partial denominator. No permission is inferred from a missing label.
+
+Without the directory or required-policy setting, existing ordinary local history remains readable. Recovery still requires a decision. An existing directory with missing or invalid decisions fails closed. Managed recovery requires Unix ownership checks. The operator controls the account, clock, decision file and inventory. The CLI cannot detect rollback of that independent authority, enforce permissions on arbitrary SQL clients, recall already distributed files or physically purge records. Do not use an unmanaged account for protected copies.
 
 ## Collect local measurements
 
@@ -66,7 +116,7 @@ Project history settings normally take precedence over environment and home defa
 
 ## Inspect a spin
 
-Use a read-only SQLite client on the measurement database after a call. Bind `:spin` to the full run ID from `agc history`. The view counts indexed calls for each planned trial, including zero for a trial with no rows. An empty count cannot establish whether a request ran.
+For independently authorized, isolated measurements only, use a read-only SQLite client after a call. Direct SQL bypasses CLI exclusions and must be restricted to a reviewed, permitted snapshot. Bind `:spin` to the full run ID from `agc history`. The view counts indexed calls for each planned trial, including zero for a trial with no rows. An empty count cannot establish whether a request ran.
 
 ```sql
 SELECT spin_id, rotation, position, mode, attempts_with_calls,

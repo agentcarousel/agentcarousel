@@ -45,6 +45,7 @@ pub(super) fn fixtures(run: &Run, plan: &Plan, stop: Option<&str>) -> Result<Rep
 /// Recompute counts and safe details before showing a saved fixture report.
 /// Older records lack a plan. Do not infer one from a representative reply.
 pub(super) fn check_saved(run: &Run) -> Result<(), String> {
+    crate::reporters::policy::check_run(&run.id.0).map_err(|e| e.to_string())?;
     let Some(r) = &run.summary.reliability else {
         return Ok(());
     };

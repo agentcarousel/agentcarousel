@@ -1064,9 +1064,16 @@ fn fixture_schema_sha256() -> String {
 }
 
 pub(super) fn sha256_file_hex(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|err| err.to_string())?;
+    let mut file = fs::File::open(path).map_err(|err| err.to_string())?;
     let mut hasher = Sha256::new();
-    hasher.update(&bytes);
+    let mut buf = [0u8; 16384];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
     Ok(format!("sha256:{}", hex_lower(hasher.finalize().as_ref())))
 }
 

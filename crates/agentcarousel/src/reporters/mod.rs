@@ -5,6 +5,7 @@
 pub mod dashboard;
 mod grant;
 mod history;
+pub(crate) use history::policy;
 pub(crate) use history::reservation::{bind_archive, Reservation};
 pub(crate) mod inference;
 pub(crate) mod terminal;

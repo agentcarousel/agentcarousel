@@ -293,6 +293,9 @@ pub(crate) fn history_keys(root: &Path) -> Result<Vec<String>, ()> {
             );
         }
     }
+    for key in &keys {
+        crate::reporters::policy::check_run(key).map_err(|_| ())?;
+    }
     keys.sort_by(|a, b| b.cmp(a));
     Ok(keys)
 }

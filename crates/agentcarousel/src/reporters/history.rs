@@ -1,3 +1,4 @@
+pub(crate) mod policy;
 pub(super) mod reservation;
 use crate::core::Run;
 use chrono::{DateTime, Utc};
@@ -14,6 +15,8 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("History unavailable. Check current exclusions and recovery permission.")]
+    Withheld,
     #[error("History destination conflicts with private storage. Check settings and permissions.")]
     PrivateDestination,
     #[error("Run ID already used or unavailable. Choose a new run ID.")]
@@ -123,20 +126,44 @@ fn listings(conn: &Connection, limit: usize) -> Result<Vec<RunListing>, HistoryE
         })
         .map_err(|source| HistoryError::QueryError { source })?;
 
-    rows.collect::<Result<_, _>>()
-        .map_err(|source| HistoryError::QueryError { source })
+    let policy = policy::Policy::load()?;
+    rows.map(|row| {
+        let row = row?;
+        policy.stored(conn, &row.id)?;
+        Ok(row)
+    })
+    .collect()
 }
 
 pub fn list_full_runs(limit: usize) -> Result<Vec<Run>, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
     let mut stmt = conn
-        .prepare("SELECT run_json FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
+        .prepare("SELECT id,run_json FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
         .map_err(|source| HistoryError::QueryError { source })?;
     let rows = stmt
-        .query_map([limit as i64], |row| row.get::<_, String>(0))
+        .query_map([limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|source| HistoryError::QueryError { source })?;
-    rows.flatten().map(|json| parse_stored_run(&json)).collect()
+    checked_rows(&conn, rows)
+}
+
+fn checked_rows(
+    conn: &Connection,
+    rows: impl Iterator<Item = rusqlite::Result<(String, String)>>,
+) -> Result<Vec<Run>, HistoryError> {
+    let policy = policy::Policy::load()?;
+    rows.map(|row| {
+        let (id, json) = row?;
+        policy.stored(conn, &id)?;
+        let run = parse_stored_run(&json)?;
+        if run.id.0 != id {
+            return Err(HistoryError::MismatchedId(id));
+        }
+        Ok(run)
+    })
+    .collect()
 }
 
 /// Like `list_full_runs` but filters to a specific skill before applying the limit,
@@ -146,15 +173,17 @@ pub fn list_full_runs_by_skill(skill: &str, limit: usize) -> Result<Vec<Run>, Hi
     ensure_runs_table(&conn)?;
     let mut stmt = conn
         .prepare(
-            "SELECT run_json FROM runs \
+            "SELECT id,run_json FROM runs \
              WHERE json_extract(run_json, '$.skill_or_agent') = ?1 \
              ORDER BY started_at DESC, rowid DESC LIMIT ?2",
         )
         .map_err(|source| HistoryError::QueryError { source })?;
     let rows = stmt
-        .query_map(params![skill, limit as i64], |row| row.get::<_, String>(0))
+        .query_map(params![skill, limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|source| HistoryError::QueryError { source })?;
-    rows.flatten().map(|json| parse_stored_run(&json)).collect()
+    checked_rows(&conn, rows)
 }
 
 /// Returns the most recent run for `skill_or_agent` that is older than `before_run_id`.
@@ -193,6 +222,11 @@ pub(crate) fn tag_with_pin(
     restored: Option<&(Run, String)>,
     pin: impl FnOnce(&str) -> Result<Option<PathBuf>, String>,
 ) -> Result<String, HistoryError> {
+    if let Some((run, digest)) = restored {
+        if policy::archive(&run.id.0, digest)? && !super::grant::prepare(&history_path()) {
+            return Err(HistoryError::Withheld);
+        }
+    }
     let mut conn = open_connection()?;
     ensure_runs_table(&conn)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -210,7 +244,9 @@ pub(crate) fn tag_with_pin(
         "INSERT OR REPLACE INTO run_tags (name, run_id) VALUES (?1, ?2)",
         params![name, id],
     )?;
-    if let Some(path) = pin(&id).map_err(HistoryError::Pin)? {
+    let marker = pin(&id).map_err(HistoryError::Pin)?;
+    policy::Policy::load()?.stored(&tx, &id)?;
+    if let Some(path) = marker {
         commit_pin(tx, path, &id)?;
     } else {
         tx.commit()?;
@@ -298,13 +334,17 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
 
 fn tagged_id(conn: &Connection, name: &str) -> Result<Option<String>, HistoryError> {
     ensure_tags_table(conn)?;
-    Ok(conn
+    let found: Option<String> = conn
         .query_row(
             "SELECT run_id FROM run_tags WHERE name = ?1",
             [name],
             |row| row.get(0),
         )
-        .optional()?)
+        .optional()?;
+    if let Some(id) = &found {
+        policy::check_run(id)?;
+    }
+    Ok(found)
 }
 
 /// Inspect one exact ID without creating a database, migrating tables or
@@ -326,6 +366,7 @@ pub(crate) fn inspect_run(
     }
     let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|source| HistoryError::ConnectError { path, source })?;
+    policy::Policy::load()?.stored(&conn, id)?;
     let raw: Option<String> = conn
         .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -333,7 +374,13 @@ pub(crate) fn inspect_run(
         .optional()
         .map_err(|source| HistoryError::QueryError { source })?;
     raw.as_deref()
-        .map(|json| parse_with_capture(json, include))
+        .map(|json| {
+            let run = parse_with_capture(json, include)?;
+            if run.id.0 != id {
+                return Err(HistoryError::MismatchedId(id.into()));
+            }
+            Ok(run)
+        })
         .transpose()
 }
 
@@ -416,6 +463,7 @@ fn resolve_id(conn: &Connection, spec: &str) -> Result<String, HistoryError> {
 }
 
 fn read_exact(conn: &Connection, id: &str, include: bool) -> Result<Run, HistoryError> {
+    policy::Policy::load()?.stored(conn, id)?;
     let json: String = conn
         .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -504,6 +552,9 @@ pub(super) fn measurement_connection(path: &std::path::Path) -> Result<Connectio
 }
 
 fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
+    if policy::Policy::load()?.recovery_destination(path) && !super::grant::prepare(path) {
+        return Err(HistoryError::Withheld);
+    }
     if let Some(root) = env::var_os("AGENTCAROUSEL_PRIVATE_ROOT") {
         if path.parent() != Some(std::path::Path::new(&root)) || !super::grant::prepare(path) {
             return Err(HistoryError::PrivateDestination);

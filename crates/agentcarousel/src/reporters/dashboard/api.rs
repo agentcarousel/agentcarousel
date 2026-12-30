@@ -207,6 +207,9 @@ pub async fn api_save_review(
     State(st): State<Arc<AppState>>,
     Json(body): Json<SaveReviewBody>,
 ) -> impl IntoResponse {
+    if crate::reporters::policy::check_run(&body.run_id).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let annotation = ReviewAnnotation {
         run_id: body.run_id,
         case_id: body.case_id,
@@ -240,6 +243,9 @@ pub async fn api_get_reviews(
     State(st): State<Arc<AppState>>,
     Query(q): Query<GetReviewsQuery>,
 ) -> impl IntoResponse {
+    if crate::reporters::policy::check_run(&q.run).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let reviews_path = st.reviews_path.clone();
     let text = tokio::task::spawn_blocking(move || {
         std::fs::read_to_string(&reviews_path).unwrap_or_default()

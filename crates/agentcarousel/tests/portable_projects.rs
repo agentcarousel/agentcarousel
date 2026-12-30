@@ -318,7 +318,11 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
     );
     assert_eq!(first["cases"]["demo/check"]["passed"], 5);
     // A fresh CI job only restores project evidence, with a clean history DB.
-    fs::rename(p.join("test.db"), p.join("first.db")).unwrap();
+    #[cfg(unix)]
+    {
+        fs::rename(p.join("test.db"), p.join("first.db")).unwrap();
+        authorize_loss(&p, first["run_id"].as_str().unwrap());
+    }
     let second = ok(
         &p,
         &[
@@ -347,7 +351,11 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
             "stable",
         ],
     );
-    fs::rename(p.join("test.db"), p.join("second.db")).unwrap();
+    #[cfg(unix)]
+    {
+        fs::rename(p.join("test.db"), p.join("second.db")).unwrap();
+        authorize_loss(&p, second["run_id"].as_str().unwrap());
+    }
     let third = ok(
         &p,
         &[
@@ -2373,6 +2381,16 @@ fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
     assert_eq!(result["data"]["baseline_run_id"], b);
 
     fs::rename(dir.join("test.db"), dir.join("saved.db")).unwrap();
+    agc(&dir)
+        .args(["compare", "tag", a, "--name", "stable"])
+        .assert()
+        .code(4);
+    assert!(!dir.join("test.db").exists());
+    #[cfg(unix)]
+    authorize_loss(&dir, a);
+    if !cfg!(unix) {
+        return;
+    }
     ok(&dir, &["compare", "tag", a, "--name", "stable"]);
     ok(&dir, &["compare", "tag", a, "--name", "prod"]);
     ok(&dir, &["compare", a, "--baseline-tag", "stable"]);
@@ -2637,4 +2655,118 @@ fn spin_identity_archive_conflict() {
             .unwrap(),
         0
     );
+}
+
+#[cfg(unix)]
+fn decide(value: &Value) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = discovery::home().join(".agc-history-policy");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.join("current.json");
+    fs::write(&path, value.to_string()).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+fn authorize_loss(dir: &Path, id: &str) -> Value {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let index: Value = serde_json::from_slice(
+        &fs::read(dir.join(format!(".agc/evidence/{id}/index.json"))).unwrap(),
+    )
+    .unwrap();
+    let policy = json!({"version":1,"excluded":[],"links":[],"recovery":[{
+        "run_id":id,"archive_sha256":index["archive"],"database":dir.join("test.db"),
+        "expires_unix":chrono::Utc::now().timestamp()+300,"workload":"synthetic"
+    }]});
+    decide(&policy);
+    policy
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_history_stays_excluded() {
+    let tmp = tempfile::tempdir().unwrap();
+    setup(tmp.path());
+    let dir = tmp.path().join("demo");
+    let result = ok(&dir, &["carousel", "--offline", "--suite", "fixtures"]);
+    let id = result["run_id"].as_str().unwrap();
+    let path = dir.join("test.db");
+    let original = fs::read(&path).unwrap();
+    let archive = result["archive"].as_str().unwrap();
+    let bytes = fs::read(dir.join(archive)).unwrap();
+    let tag = ["compare", "tag", id, "--name", "stable"];
+    fs::rename(&path, dir.join("before.db")).unwrap();
+    let grant = authorize_loss(&dir, id);
+    for field in ["archive_sha256", "database", "expires_unix"] {
+        let mut changed = grant.clone();
+        changed["recovery"][0][field] = match field {
+            "archive_sha256" => json!("0".repeat(64)),
+            "database" => json!(dir.join("elsewhere.db")),
+            _ => json!(1),
+        };
+        decide(&changed);
+        agc(&dir).args(tag).assert().code(4);
+        assert!(!path.exists());
+    }
+    decide(&grant);
+    ok(&dir, &tag);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let label: String = db
+        .query_row(
+            "SELECT workload FROM history_origins_v1 WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(label, "synthetic");
+    drop(db);
+    ok(&dir, &["show", id]);
+    let policy = discovery::home().join(".agc-history-policy/current.json");
+    fs::remove_file(&policy).unwrap();
+    agc(&dir).args(["show", id]).assert().failure();
+    for reason in ["deleted", "expired", "relabeled", "revoked"] {
+        let mut current = grant.clone();
+        current["excluded"] = json!([{"reason":reason,"target":{"kind":"job","id":"job1"}}]);
+        current["links"] = json!([
+            {"source":{"kind":"call","id":"request1"},"derived":{"kind":"run","id":id}},
+            {"source":{"kind":"job","id":"job1"},"derived":{"kind":"call","id":"request1"}},
+            {"source":{"kind":"run","id":id},"derived":{"kind":"cache","id":"summary"}},
+            {"source":{"kind":"cache","id":"summary"},"derived":{"kind":"job","id":"job1"}}
+        ]);
+        decide(&current);
+        let marker = dir.join(".agc/evidence/replay-stable");
+        let before = fs::read(&marker).unwrap();
+        fs::write(&path, &original).unwrap();
+        for args in [
+            &tag[..],
+            &["show", id],
+            &["history"],
+            &["report", "show", id],
+            &["verify", archive],
+            &["export", id, "--out", "leak.tar.gz"],
+            &[
+                "carousel",
+                "--offline",
+                "--suite",
+                "fixtures",
+                "--require-baseline",
+            ],
+        ] {
+            let output = agc(&dir).args(args).arg("--json").output().unwrap();
+            assert!(!output.status.success(), "{args:?} {output:?}");
+            let text = String::from_utf8_lossy(&output.stdout);
+            for marker in ["\"reliability\"", "\"planned\"", "\"passed\""] {
+                assert!(!text.contains(marker), "{text}");
+            }
+        }
+        assert!(!dir.join("leak.tar.gz").exists());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_file(&path).unwrap();
+        agc(&dir).args(tag).assert().code(4);
+        assert!(!path.exists());
+        assert_eq!(fs::read(marker).unwrap(), before);
+        assert_eq!(fs::read(dir.join(archive)).unwrap(), bytes);
+    }
 }

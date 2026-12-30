@@ -147,7 +147,9 @@ impl Run {
         ))
     }
     pub fn current(&self, mode: Mode) -> Baseline {
-        Baseline::collect(&self.binding(), mode, &self.attempts)
+        let mut baseline = Baseline::collect(&self.binding(), mode, &self.attempts);
+        baseline.source_run = Some(self.id.clone());
+        baseline
     }
     pub fn compare(&mut self, p: &Project) -> ResultCode<()> {
         for g in &self.modes {
@@ -266,6 +268,13 @@ impl Record {
         })
     }
     pub fn check(&self) -> Result<(), String> {
+        crate::reporters::policy::check_run(&self.run.id).map_err(|e| e.to_string())?;
+        for reference in &self.run.previous {
+            crate::reporters::policy::check_baseline(
+                reference.source_run.as_deref(),
+                &fingerprint(reference),
+            )?;
+        }
         if self.schema != "agc-runtime/1"
             || self.digest != fingerprint(&(&self.schema, &self.run, &self.summary))
             || self.summary != self.run.summary()?
@@ -275,6 +284,7 @@ impl Record {
         super::evidence::verify_run(&self.run)
     }
     pub fn save(&self, p: &Project) -> ResultCode<()> {
+        crate::reporters::policy::check_run(&self.run.id).map_err(|e| (4, e.to_string()))?;
         let name = format!("{}.json", self.run.id);
         let bytes =
             serde_json::to_vec(self).map_err(|_| (4, "cannot encode evidence".to_string()))?;

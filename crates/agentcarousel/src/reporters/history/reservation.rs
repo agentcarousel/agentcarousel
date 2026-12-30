@@ -91,6 +91,7 @@ impl Reservation {
     /// Reserve after approval. Offline execution checks existing metrics stores
     /// but never creates a new one. A lost metrics store cannot grant ownership.
     pub(crate) fn start(id: &str, offline: bool) -> Result<Self, HistoryError> {
+        policy::check_run(id)?;
         let path = history_path();
         let owner = ulid::Ulid::new().to_string();
         if id.trim().is_empty() || id.chars().any(char::is_control) {
@@ -135,6 +136,7 @@ impl Reservation {
         let mut db = open_path(&self.path)?;
         let tx = db.transaction_with_behavior(Immediate)?;
         check_owner(&tx, &self.id, &self.owner)?;
+        policy::check_run(&self.id)?;
         insert_run(&tx, run)?;
         tx.commit()?;
         Ok(())
@@ -171,6 +173,8 @@ pub(in crate::reporters) fn grid_owner(
 /// Bind the exact project archive before publication. Recovery accepts the
 /// same archive again, including when local history has been restored.
 pub(crate) fn bind_archive(id: &str, digest: &str) -> Result<(), HistoryError> {
+    policy::check_run(id)?;
+    policy::check_artifact(digest)?;
     let db = open_connection()?;
     if db.execute(
         "UPDATE spin_reservations_v1 SET archive_sha256=?2 WHERE run_id=?1
@@ -222,10 +226,23 @@ pub(super) fn restore(tx: &Connection, run: &Run, digest: &str) -> Result<(), Hi
             return Err(HistoryError::ArchiveConflict);
         }
     } else {
+        let workload = policy::Policy::load()?.restore(id, digest, &history_path())?;
+        tx.execute_batch(include_str!("../origins.sql"))?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS history_recoveries_v1(
+            run_id TEXT PRIMARY KEY NOT NULL, archive_sha256 TEXT NOT NULL, workload TEXT NOT NULL)")?;
         tx.execute(
             "INSERT INTO runs(id,started_at,run_json) VALUES(?1,?2,?3)",
             params![id, run.started_at.to_rfc3339(), json.to_string()],
         )?;
+        tx.execute(
+            "INSERT INTO run_labels_v1 VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
+            params![id, run.started_at.to_rfc3339(), workload],
+        )?;
+        tx.execute(
+            "INSERT INTO history_recoveries_v1 VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
+            params![id, digest, workload],
+        )?;
+        policy::Policy::load()?.stored(tx, id)?;
     }
     Ok(())
 }
