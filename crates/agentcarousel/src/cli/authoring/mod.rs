@@ -1,5 +1,6 @@
 //! One local authoring boundary for inventory, review and later planning.
 //! No execution, grants, inferred approvals or target access. See docs/authoring.md.
+pub mod assertions;
 mod checks;
 mod decode;
 mod review;
@@ -496,6 +497,19 @@ impl Authored {
                 }
                 def[field] = json!(s)
             }
+        }
+        if setup == "direct-load" && caps.contains("selection") {
+            let field = if def["expect"].get("selection").is_some() {
+                "expect.selection"
+            } else if def["forbid"].get("selection").is_some() {
+                "forbid.selection"
+            } else {
+                "capabilities"
+            };
+            return Err(Issue::new(
+                field,
+                "Direct loading cannot demonstrate independent selection. Use an agent session.",
+            ));
         }
         def["capabilities"] = json!(caps);
         Ok(def)

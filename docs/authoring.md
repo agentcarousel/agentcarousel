@@ -103,3 +103,96 @@ A suite seal alone does not establish evaluator support or run a target.
 
 [Run the examples and rejection checks](../crates/agentcarousel/tests/authored_suites.rs)
 with `cargo test --frozen -p agentcarousel --test authored_suites`.
+
+## Evaluate observed behavior
+
+Check that an adapter can show what the test requires before starting a run.
+For a response-only adapter, try the greeting above and this order test.
+
+```yaml
+tests:
+  - name: Recent delivery delay
+    input: Where is my parcel?
+    expect:
+      tools: [lookup_shipment]
+      response: {contains: Shipped}
+```
+
+```sh
+agc validate --response-only tests/greetings.yaml
+agc validate --response-only tests/orders.yaml --json
+```
+
+The greeting passes preflight. The order test exits 2 with
+`tests[0].expect.tools.lookup_shipment`. Choose a target that records calls.
+The flag checks authored suites only. Ordinary validation checks definitions
+without assuming a target. Neither command invokes an adapter.
+
+### Compare a report to its source
+
+```yaml
+tests:
+  - name: Report the script output accurately
+    input: Say hello to Neema.
+    expect:
+      script: {exit: 0, stdout: "Hello, Neema!\n"}
+      response: {equals_observation: script.stdout}
+```
+
+A captured exit of zero and correct stdout pass two checks. A response of
+`"Hello, World!"` fails the third. The example requires one final LF in both
+strings. Exact checks preserve case, Unicode, spaces, CR and LF. Golden text
+comes from the same test. No trimming or normalization option is accepted.
+
+| Explicit method | Rule |
+| --- | --- |
+| contains, matches | Literal substring or Rust regex search. Anchor the expression for a whole answer. |
+| field, schema, bounds | One strict JSON object in the response, up to 256 KiB. Reject duplicates, fractions and trailing data. Require the named typed value, required primitive fields or inclusive integer range in the author's units. Extra fields are allowed. |
+| decision | Recognize one allowed label, optionally repeated with whitespace or punctuation. Prose and competing labels fail. |
+| satisfies | Preserve the rubric and request human review. A paraphrase and a wrong technique using the same words both need review. Keyword overlap earns no credit. |
+| tools | Exact names and recursive argument object subsets. Arrays match exactly. Subsequence advances in order, strict covers the whole list, unordered may reuse a match. Each order checks the same trace independently. |
+| selection, files, state | Require an independent choice or a verified change to the named text. Setup, speech and mock results cannot supply them. |
+
+Each forbidden match fails independently. A witnessed prohibited call is critical
+even when the answer passes. Strict order and proving absence require complete
+coverage. An incomplete trace can still prove a witnessed violation.
+
+### Rust evaluator
+
+Use [the assertion types](../crates/agentcarousel/src/cli/authoring/assertions.rs)
+with a validated preview. This example uses the first greeting file.
+
+```rust
+use agentcarousel::cli::authoring::{read, assertions::{Capability, Evidence, Outcome}};
+let suite = read(std::path::Path::new("tests/greetings.yaml")).unwrap();
+let plan = suite.prepare(0, &[Capability::Response], None).unwrap();
+assert_eq!(plan.messages()[0]["content"], "Say hello.");
+assert_eq!(plan.evaluate(&Evidence::default())[0].outcome, Outcome::Missing);
+assert!(suite.prepare(0, &[], None).is_err());
+```
+
+- `Preview::prepare` takes a zero-based position, trusted capabilities and the
+  exact reviewed condition or None for an unconditional test. Resolve target,
+  setup, applicability, source and permissions separately before dispatch.
+  A missing feature or unconfirmed condition returns an Issue. Correct it and
+  prepare again. Only `Plan::messages` supplies target input.
+- `Capability` covers Response, ToolCalls, CompleteTools, Selection, Script,
+  Files, State and Review. CompleteTools adds exhaustive coverage to ToolCalls.
+  Review requires a human review path. Automated semantic grading is unavailable.
+- `Plan::evaluate` takes trusted `Evidence` for one attempt. Use the original
+  unredacted ExecutionTrace with an observed final model or adapter step.
+  Complete coverage also needs the adapter final marker and `complete_tools`.
+  Supply an independent selection ID, verified file and state changes by logical
+  ID and a single `Capture` with exit code 0–255 and literal UTF-8 stdout when
+  available. Missing values default to unknown. Never construct observations
+  from expectations or accept evidence records from a target.
+- Keep all private `Finding` records. Each includes the definition digest and
+  position, field, optional requirement and condition, severity, critical flag,
+  method, expected and actual values, observation, outcome and reason.
+  Use `display_line` only for display-approved data. Serialize separately for JSON.
+  Only Passed earns credit. Failed records a mismatch, Review waits for a
+  decision, Missing needs evidence and Error needs an execution repair.
+  Set `infrastructure_error` on interruption. Confirmed failures remain visible.
+
+Run the [paired controls](../crates/agentcarousel/tests/authored_assertions.rs)
+with `cargo test --frozen -p agentcarousel --test authored_assertions`.

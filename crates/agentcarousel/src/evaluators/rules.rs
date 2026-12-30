@@ -249,14 +249,14 @@ pub fn forbidden_tools_score(case: &Case, trace: &ExecutionTrace) -> Option<Rubr
     })
 }
 
-pub(super) struct SequenceCheck {
+pub(crate) struct SequenceCheck {
     pub failures: Vec<String>,
     pub evidence: Option<super::diagnostics::ToolMatch>,
 }
 
 /// Keep the witness selected by each rule. Separate policies can use the same
 /// call. In particular, unordered checks are existential, not consumptive.
-pub(super) fn check_tool_sequence(
+pub(crate) fn check_tool_sequence(
     sequence: &[crate::core::ToolCallExpectation],
     trace: &ExecutionTrace,
 ) -> SequenceCheck {

@@ -194,6 +194,9 @@ fn normalize_response(v: &Value, fixtures: &[Value]) -> Option<Value> {
 pub(super) fn compatible(expect: &Value, forbid: &Value) -> Result<(), Issue> {
     for (field, v) in forbid.as_object().unwrap() {
         if v == &expect[field]
+            || matches!(field.as_str(), "script" | "files" | "state")
+                && v.as_object()
+                    .is_some_and(|m| m.iter().any(|(k, x)| expect[field].get(k) == Some(x)))
             || field == "tools"
                 && expect["tools"]
                     .as_array()

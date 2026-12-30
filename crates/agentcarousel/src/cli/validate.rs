@@ -37,6 +37,9 @@ pub struct ValidateArgs {
     /// Fail on warnings too (also if validate.strict in config).
     #[arg(short = 'x', long)]
     strict: bool,
+    /// Check authored suites against an adapter that exposes only final responses.
+    #[arg(long)]
+    response_only: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,6 +152,12 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
         }
         if let Some(result) = authoring::candidate(&path) {
             let file = path.display().to_string();
+            let result = result.and_then(|preview| {
+                if args.response_only {
+                    preview.check_response_only()?;
+                }
+                Ok(preview)
+            });
             match result {
                 Ok(preview) => {
                     suites.insert(file, preview);
