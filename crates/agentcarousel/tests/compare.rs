@@ -547,3 +547,56 @@ fn compare_fails_when_an_unscored_test_stops_passing() {
     );
     assert_eq!(at_limit["data"]["regression"], false);
 }
+
+#[cfg(feature = "dashboard")]
+#[test]
+fn dashboard_uses_project_gate() {
+    use std::{net::TcpListener, time::Duration};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    save(root, "start", &[counted(5, 5)]);
+    save(root, "end", &[counted(1, 5)]);
+    save(root, "other", &[case("z", "passed")]);
+    compare(root, &["tag", "start", "--name", "reference"], 0);
+    std::fs::write(
+        root.join("agentcarousel.toml"),
+        "[report]\nregression_threshold = 0.2\n",
+    )
+    .unwrap();
+    let expected = compare(root, &["end", "--baseline", "reference"], 1);
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .args(["dashboard", "--port", &addr.port().to_string()])
+        .spawn()
+        .unwrap();
+    use agentcarousel::core::tls::{blocking_client_builder, Policy};
+    let client = blocking_client_builder(Policy::RequirePq)
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let get = |id: &str| {
+        client
+            .get(format!("http://{addr}/api/compare?a=reference&b={id}"))
+            .send()
+    };
+    let mut result = get("end");
+    for _ in 0..80 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        result = get("end");
+    }
+    let disjoint = get("other");
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(result.unwrap().json::<Value>().unwrap(), expected["data"]);
+    assert_eq!(disjoint.unwrap().status().as_u16(), 422);
+}

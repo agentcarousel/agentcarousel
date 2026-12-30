@@ -49,6 +49,7 @@ pub(crate) fn build_run_subject(
         .flat_map(|f| f.cases.iter().chain(f.excluded_cases.iter()))
         .collect();
     RunSubject {
+        conditions: None,
         agent: single_declared_agent(fixtures),
         generation_mode: Some(generation_mode.to_string()),
         fixture_files,
@@ -158,4 +159,51 @@ fn golden_digests(fixtures: &[FixtureFile]) -> Vec<FileDigest> {
         .filter_map(|case| case.evaluator_config.as_ref()?.golden_path.clone())
         .collect();
     paths.iter().filter_map(|path| file_digest(path)).collect()
+}
+
+/// Freeze settings before dispatch, independently of the returned observations.
+pub(super) fn conditions(
+    plan: &super::planning::Plan,
+    files: &[FixtureFile],
+    config: &crate::runner::EvalConfig,
+) -> crate::core::Conditions {
+    fn hash(value: impl serde::Serialize) -> String {
+        let bytes = serde_json::to_vec(&serde_json::to_value(value).expect("serializable plan"))
+            .expect("JSON value");
+        hex_lower(&Sha256::digest(bytes))
+    }
+    let runner = &config.runner;
+    crate::core::Conditions {
+        grant: hash((
+            &plan.source.permissions,
+            &plan.source.allowed,
+            runner.timeout_secs,
+        )),
+        evaluator: hash((
+            &config.evaluator,
+            config.effectiveness_threshold,
+            config.judge,
+            config.judge_max_tokens,
+            &config.judge_endpoint,
+        )),
+        generation: hash((&runner.generator_endpoint, runner.generator_max_tokens)),
+        tests: files
+            .iter()
+            .flat_map(|f| {
+                f.cases
+                    .iter()
+                    .filter(|c| plan.tests.contains(&c.id.0))
+                    .map(|c| {
+                        (
+                            c.id.0.clone(),
+                            [
+                                hash((&c.input, c.timeout_secs, &f.defaults)),
+                                hash((&c.expected, &c.evaluator_config, &c.severity)),
+                                hash((config.seed, c.seed)),
+                            ],
+                        )
+                    })
+            })
+            .collect(),
+    }
 }

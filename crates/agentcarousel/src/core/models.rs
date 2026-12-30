@@ -114,6 +114,9 @@ pub struct JudgeSettings {
 /// Recorded at run time so evidence can be bound to content digests.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct RunSubject {
+    /// Frozen plan settings for comparison. Absent means unknown, never equal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<Conditions>,
     /// Declared agent identity, when every fixture in the run declares the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentDescriptor>,
@@ -866,4 +869,16 @@ impl Rotations {
     pub(crate) fn variable(&self) -> bool {
         self.count(CaseStatus::Passed) > 0 && self.count(CaseStatus::Failed) > 0
     }
+}
+
+/// Comparison inputs for a reviewed fixture plan. Each string is a SHA-256
+/// digest of the corresponding settings. No defaults on read. A missing test
+/// key prevents matching. Restore the original evidence or repeat the run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Conditions {
+    pub grant: String,
+    pub evaluator: String,
+    pub generation: String,
+    /// Selected test ID to input, rubric and seed digests, respectively.
+    pub tests: std::collections::BTreeMap<String, [String; 3]>,
 }

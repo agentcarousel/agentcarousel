@@ -1531,3 +1531,35 @@ fn progress_counts_only_completed_attempts() {
         send("b", 2, Some(CaseStatus::Passed)).contains("Completed 2/4 [50%]\nPassed 1/4 [25%]")
     );
 }
+
+/// Read only the explicitly reviewed stable pins in this project. A missing
+/// archive or pending publication must never fall back to another baseline.
+pub(super) fn stable_runs() -> Result<Vec<(Option<&'static str>, Run)>, String> {
+    check_stable_tag()?;
+    let mut runs = vec![];
+    for mode in MODES {
+        let path = Path::new(ROOT).join(format!("{mode}-stable"));
+        checked(&path)?;
+        if path.try_exists().map_err(io)? {
+            let record = load_record(&fs::read_to_string(path).map_err(io)?)?;
+            if record.mode != mode {
+                return Err("Restore the stable baseline for this mode.".into());
+            }
+            runs.push((Some(mode), read_archive(&record)?.0));
+        }
+    }
+    Ok(runs)
+}
+
+/// A shared SQLite database can contain runs from another project. Only
+/// accept a candidate backed by this project's verified archive and mode.
+pub(super) fn project_candidate(id: &str, mode: &str) -> Result<Option<Run>, String> {
+    if !has_archive(id)? {
+        return Ok(None);
+    }
+    let record = load_record(id)?;
+    if record.mode != mode {
+        return Ok(None);
+    }
+    Ok(Some(read_archive(&record)?.0))
+}

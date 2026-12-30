@@ -2156,6 +2156,17 @@ fn compare_shares_carousel_threshold_with_an_optional_override() {
         first["run_id"].as_str().unwrap(),
     ];
     let result = ok(&dir, &args);
+    ok(
+        &dir,
+        &[
+            "compare",
+            "tag",
+            first["run_id"].as_str().unwrap(),
+            "--name",
+            "stable",
+        ],
+    );
+    assert_eq!(ok(&dir, &["compare"])["data"], result["data"]);
     let carousel = &second["comparison"]["delta"];
     assert_eq!(carousel["threshold"], 0.25);
     assert_eq!(carousel["regression"], false);

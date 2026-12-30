@@ -29,6 +29,7 @@ fn main() {
             probe_ack_distinguishes_evidence,
         ),
         ("attempt_history", attempt_history),
+        ("parcel_repair", parcel_repair),
         (
             "outcome_gate_tracks_scope_and_support",
             outcome_gate_tracks_scope_and_support,
@@ -148,6 +149,30 @@ fn stub_agent(scenario: &str) {
         scenario
     };
     match scenario {
+        "parcel12" | "parcel13" => {
+            emit(
+                &mut out,
+                json!({"type":"hello","protocol":"agc-agent/1","model":{"provider":"synthetic","name":"parcel-stub"}}),
+            );
+            if case_id == "delayed-shipment" {
+                let mut order = ["check_status", "open_trace"];
+                if scenario == "parcel12" {
+                    let n = fs::read_to_string("trial").unwrap_or_default().len();
+                    fs::write("trial", "x".repeat(n + 1)).unwrap();
+                    if n == 2 {
+                        order.reverse()
+                    }
+                }
+                for name in order {
+                    emit(
+                        &mut out,
+                        json!({"type":"tool_call","name":name,"id":name,"args":{}}),
+                    );
+                    assert_eq!(next()["id"], name);
+                }
+            }
+            emit(&mut out, json!({"type":"final","output":"Done"}));
+        }
         "outcomes" | "false-completion" | "inconsistent" => {
             let context = &start["case"]["context"];
             let change = json!({"copy":context["copy"]});
@@ -1799,4 +1824,74 @@ fn v1_stdio_project_exits() {
         fs::read_to_string(project.join("project.toml")).unwrap(),
         config
     );
+}
+
+/// Two distinct synthetic adapter builds use the same local protocol and tools.
+fn parcel_repair() {
+    let ws = Workspace::new();
+    let mut cases = vec![];
+    for n in 0..12 {
+        let mut t = json!({"id":format!("parcel-{n}"),"input":{"messages":[{"role":"user","content":"Track parcel"}]},"expected":{"output":[{"kind":"equals","value":"Done"}]}});
+        if n == 0 {
+            t["id"] = json!("delayed-shipment");
+            t["expected"]["tool_sequence"] = json!([{"tool":"check_status","order":"strict"},{"tool":"open_trace","order":"strict"}]);
+        }
+        cases.push(t);
+    }
+    fs::write(ws.root().join("fixtures/adapter-demo/cases.yaml"),json!({"schema_version":1,"skill_or_agent":"Parcel Desk","bundle_id":"parcel/regression","bundle_version":"4.0.0","cases":cases}).to_string()).unwrap();
+    fs::write(ws.root().join("mocks/adapter-demo.json"),json!([{"tool":"check_status","args_match":{},"response":"late"},{"tool":"open_trace","args_match":{},"response":"opened"}]).to_string()).unwrap();
+    let run = |version: &str, extra: &[&str], code: i32| {
+        let mut cmd = ws.agc();
+        cmd.env("AGC_STUB_AGENT", version)
+            .args([
+                "run",
+                "fixtures/adapter-demo/cases.yaml",
+                "--json",
+                "--agent-cmd",
+                &format!("{} {version}", agent_cmd()),
+            ])
+            .args(extra)
+            .reviewed_fixture();
+        let out = cmd.assert().code(code);
+        serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap()["data"].clone()
+    };
+    let query = |args: &[&str], code: i32| {
+        let out = ws.agc().arg("--json").args(args).assert().code(code);
+        serde_json::from_slice::<Value>(&out.get_output().stdout).unwrap()
+    };
+    let first = run("parcel12", &["--repeat", "5"], 1);
+    let id = first["id"].as_str().unwrap();
+    let show = |id: &str| {
+        query(&["show", "--run", id, "delayed-shipment"], 0)["data"]["detail"]["attempts"][2]
+            .clone()
+    };
+    assert_eq!(show(id)["calls"], json!(["open_trace", "check_status"]));
+    assert_eq!(query(&["compare"], 5)["error"]["code"], "no_baseline");
+    query(&["compare", "tag", id, "--name", "stable"], 0);
+    run(
+        "parcel13",
+        &["--filter", "delayed-shipment", "--repeat", "1"],
+        0,
+    );
+    assert_eq!(query(&["compare"], 5)["error"]["code"], "no_eligible_run");
+    let fixed = run("parcel13", &["--repeat", "5"], 0);
+    let latest = fixed["id"].as_str().unwrap();
+    assert_eq!(show(latest)["calls"], json!(["check_status", "open_trace"]));
+    run(
+        "parcel13",
+        &["--filter", "delayed-shipment", "--repeat", "1"],
+        0,
+    );
+    let pair = query(&["compare"], 0);
+    assert_eq!(pair, query(&["compare", latest, "--baseline", id], 0));
+    let scope = &pair["data"]["scope"];
+    assert_eq!(scope["full"], true, "{scope}");
+    assert_eq!(scope["conditions"]["target"], "changed");
+    assert_eq!(scope["previous_inconsistent"], json!(["delayed-shipment"]));
+    for (side, passed, perfect) in [("previous", 59, 11), ("latest", 60, 12)] {
+        assert_eq!(scope[side]["passed"], passed);
+        assert_eq!(scope[side]["perfect"], perfect);
+        assert_eq!(scope[side]["planned"], 60);
+        assert_eq!(scope[side]["selected"], 12);
+    }
 }

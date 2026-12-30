@@ -308,3 +308,193 @@ fn terminal(root: &Path, args: &[&str], color: bool, width: u16, exit: i32) -> S
     assert_eq!(child.wait().unwrap().code(), Some(exit));
     String::from_utf8(bytes).unwrap()
 }
+
+#[test]
+fn comparison_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("mocks")).unwrap();
+    let run = |range: std::ops::Range<usize>, loss: &[usize], repeat: usize| {
+        let mut cases = vec![];
+        let mut mocks = vec![];
+        for n in range {
+            let id = format!("test-{n}");
+            cases.push(json!({"id":id,"severity":if n==0{"P0"}else{"P2"},"input":{"messages":[{"role":"user","content":"Say hello"}]},"expected":{"output":[{"kind":"equals","value":"Hello"}]}}));
+            for i in 1..=repeat {
+                mocks.push(json!({"tool":"agent_response","args_match":{"case_id":id,"repetition":i},"response":if i==3 && loss.contains(&n){"Other"}else{"Hello"}}));
+            }
+        }
+        fs::write(root.join("mocks/answers.json"), json!(mocks).to_string()).unwrap();
+        fs::write(
+            root.join("suite.yaml"),
+            json!({"schema_version":1,"skill_or_agent":"Parcel Desk","cases":cases}).to_string(),
+        )
+        .unwrap();
+        json_cli(
+            root,
+            &[
+                "run",
+                "--offline",
+                "suite.yaml",
+                "--repeat",
+                &repeat.to_string(),
+            ],
+            i32::from(!loss.is_empty()),
+        )["data"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let base = run(0..16, &[1, 2], 5);
+    let compare = |id: &str, code: i32| json_cli(root, &["compare", id, "--baseline", &base], code);
+    let gain = run(0..16, &[0], 5);
+    let result = compare(&gain, 1);
+    let s = &result["data"]["scope"];
+    assert_eq!(s["latest"]["critical"], 1);
+    assert!(s["execution_delta_pp"].as_f64().unwrap() > 0.);
+    assert_eq!(result["data"]["cases"][0]["regression"], true);
+    assert_eq!(s["latest_inconsistent"], json!(["test-0"]));
+    assert_eq!(
+        json_cli(
+            root,
+            &["compare", &gain, "--baseline", &base, "--threshold", "1"],
+            1
+        )["data"]["regression"],
+        true
+    );
+    let clean = run(0..16, &[], 5);
+    let args = ["compare", &clean, "--baseline", &base];
+    assert_eq!(json_cli(root, &args, 0)["data"]["scope"]["full"], true);
+    #[cfg(unix)]
+    let text = terminal(root, &args, false, 100, 0);
+    #[cfg(unix)]
+    assert!(
+        text.contains("4/5 [80%]") && text.contains("5/5 [100%]"),
+        "{text}"
+    );
+    #[cfg(unix)]
+    for (width, color) in [(44, false), (110, true)] {
+        let text = terminal(root, &args, color, width, 0);
+        assert_eq!(text.contains("\x1b["), color);
+        assert!(text.contains("Improved"));
+    }
+    let more = run(0..19, &[], 5);
+    let data = compare(&more, 0);
+    let s = &data["data"]["scope"];
+    assert_eq!(s["matched"].as_object().unwrap().len(), 16);
+    assert_eq!(s["previous"]["planned"], 80);
+    assert_eq!(s["additional_executions"], 15);
+    assert_eq!(s["full"], false);
+    let none = compare(&run(20..22, &[], 5), 2);
+    assert_eq!(none["error"]["code"], "no_comparable_cases");
+    assert_eq!(
+        none["data"]["scope"]["removed"].as_array().unwrap().len(),
+        16
+    );
+    let fewer = compare(&run(0..16, &[], 2), 0);
+    assert_eq!(
+        fewer["data"]["scope"]["conditions"]["repetitions"],
+        "changed"
+    );
+    assert_eq!(fewer["data"]["scope"]["full"], false);
+
+    let db = rusqlite::Connection::open(root.join("runs.db")).unwrap();
+    let saved: String = db
+        .query_row("SELECT run_json FROM runs WHERE id=?1", [&clean], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let original: Value = serde_json::from_str(&saved).unwrap();
+    let save = |mut v: Value, id: &str| {
+        v["id"] = json!(id);
+        db.execute(
+            "INSERT INTO runs(id,started_at,run_json) VALUES(?1,?2,?3)",
+            rusqlite::params![id, v["started_at"].as_str().unwrap(), v.to_string()],
+        )
+        .unwrap();
+    };
+    for (key, path) in [
+        ("judge", "/summary/judge_model"),
+        ("mode", "/subject/generation_mode"),
+    ] {
+        let mut v = original.clone();
+        if key == "judge" {
+            v["summary"]["judge_model"] = json!("other")
+        } else {
+            *v.pointer_mut(path).unwrap() = json!("live")
+        }
+        save(v, key);
+        let out = compare(key, 2);
+        assert_eq!(out["data"]["scope"]["conditions"][key], "changed");
+        assert_eq!(out["data"]["scope"]["full"], false);
+    }
+    // Check source separation even when the IDs and all verdicts agree.
+    let mut fresh = original.clone();
+    fresh["runner_mock_only"] = json!(false);
+    fresh["summary"]["reliability"]["source"] = json!("fresh");
+    for execution in fresh["summary"]["reliability"]["executions"]
+        .as_array_mut()
+        .unwrap()
+    {
+        execution["origin"] = json!("observed");
+    }
+    save(fresh, "different-source");
+    let mixed = compare("different-source", 2);
+    assert_eq!(mixed["data"]["scope"]["conditions"]["origin"], "changed");
+    assert_eq!(mixed["data"]["scope"]["matched"], json!({}));
+    let mut revised = original.clone();
+    for i in 0..3 {
+        revised["subject"]["conditions"]["tests"][format!("test-{i}")][i] = json!("a".repeat(64));
+    }
+    save(revised, "revised");
+    let revised = compare("revised", 0);
+    let scope = &revised["data"]["scope"];
+    assert_eq!(scope["changed"], json!(["test-0", "test-1", "test-2"]));
+    for key in ["inputs", "rubric", "seeds"] {
+        assert_eq!(scope["conditions"][key], "changed");
+    }
+    assert_eq!(scope["matched"].as_object().unwrap().len(), 13);
+    assert_eq!(scope["full"], false);
+    let mut unknown = original.clone();
+    unknown["subject"]
+        .as_object_mut()
+        .unwrap()
+        .remove("conditions");
+    save(unknown, "unknown");
+    let limited = compare("unknown", 0);
+    assert_eq!(limited["data"]["scope"]["conditions"]["grant"], "unknown");
+    assert_eq!(limited["data"]["scope"]["full"], false);
+    let mut v = original.clone();
+    v["cases"][0]["metrics"]["rotations_v1"]["attempts"][0]["diagnostics"] = Value::Null;
+    let r = &mut v["summary"]["reliability"];
+    let row = &mut r["executions"][0];
+    row["method"] = json!("test assertions");
+    row["expected"] = json!("All required assertions pass");
+    row["actual"] = Value::Null;
+    row["reason"] = json!("missing");
+    row["message"] = json!("No output was captured.");
+    row["origin"] = json!("unavailable");
+    r["tests"][0]["passed"] = json!(4);
+    let mode = r["modes"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    for path in ["".to_owned(), format!("/modes/{mode}")] {
+        let counts = r.pointer_mut(&path).unwrap();
+        counts["passed"] = json!(79);
+        counts["perfect"] = json!(15);
+        counts["missing"] = json!(1);
+        counts["inconclusive"] = json!(1);
+    }
+    save(v, "absent");
+    let limited = compare("absent", 0);
+    assert_eq!(limited["data"]["scope"]["incomparable"], json!(["test-0"]));
+    assert_eq!(limited["data"]["scope"]["full"], false);
+    json_cli(root, &["compare", "tag", &base, "--name", "stable"], 0);
+    db.execute("DELETE FROM runs WHERE id=?1", [&base]).unwrap();
+    let stale = json_cli(root, &["compare"], 5);
+    assert!(!stale["ok"].as_bool().unwrap());
+}

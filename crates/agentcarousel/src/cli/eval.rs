@@ -878,6 +878,11 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         judge_enabled.then_some(judge_model.as_str()),
         agent_adapter.as_ref(),
     );
+    subject.conditions = dispatch
+        .as_ref()
+        .map(|d| d.plan)
+        .or(fixture_plan.as_ref())
+        .map(|p| super::subject::conditions(p, &fixtures, &eval_config));
     if args.prompt.is_some() {
         subject.system_prompt = prompt_digest;
     }

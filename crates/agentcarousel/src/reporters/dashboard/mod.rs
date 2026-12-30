@@ -12,6 +12,16 @@ use api::AppState;
 pub use api::ReviewAnnotation;
 
 pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Result<(), String> {
+    serve_with_threshold(port, db_path, dev_mode, 0.05).await
+}
+
+/// Use the CLI's validated project threshold (fraction from zero to one).
+pub(crate) async fn serve_with_threshold(
+    port: u16,
+    db_path: Option<PathBuf>,
+    dev_mode: bool,
+    threshold: f64,
+) -> Result<(), String> {
     let (tx, _rx) = broadcast::channel::<String>(32);
     let tx = Arc::new(tx);
 
@@ -33,6 +43,7 @@ pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Resul
     let state = Arc::new(AppState {
         event_tx: tx,
         reviews_path,
+        threshold,
         dev_mode,
     });
 

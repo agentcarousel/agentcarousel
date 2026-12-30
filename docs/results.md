@@ -142,3 +142,61 @@ that count unchanged. An unknown test, a gap or an out-of-range repetition
 produces no update. Skipped work stays in the planned denominator.
 Use the final checked report for the verdict. Interactive progress goes to
 stderr and is disabled in JSON mode.
+
+## Compare a repair
+
+Choose the exact run you reviewed. Inspect the failure, try a focused fix,
+then rerun the original full plan. For a project with a saved fixture run
+named `r12`, use these commands and the same target and suite options as
+the original run. Review and approve each new plan before execution.
+
+```sh
+agc history
+agc show --run r12 delayed-shipment
+agc compare tag r12 --name stable
+agc run --filter delayed-shipment --repeat 1
+agc carousel --repeat 5
+agc compare
+agc compare r13 --baseline r12 --json
+```
+
+Replace `r13` with the full rerun ID. With only the focused run available,
+automatic comparison exits 5. For planned runs it needs a stable pin and
+selects the newest eligible later run in the same history, skipping filters,
+unfinished plans and different evidence populations. Local project pins use
+verified archives in their own mode. A deleted tag target cannot select a
+longer ID. Restore the record or review another baseline. Use explicit IDs
+to inspect limited comparisons. Aggregate-only history retains the prior
+same-skill lookup. Directory behavior snapshots lack a pair of run IDs.
+
+In the [synthetic adapter test](../crates/agentcarousel/tests/agent_adapter.rs),
+repetition three opens a trace before checking shipment status. The rerun
+checks status first. Executions rise from 59/60 [98.3%] to 60/60 [100%].
+Tests passing every repetition rise from 11/12 [91.7%] to 12/12 [100%].
+The observed change alone cannot establish cause or predict future runs.
+
+### Read the comparison
+
+Read `data` in the CLI envelope, `comparison.delta` for a project comparison
+or the optional dashboard's `/api/compare?a=r12&b=r13` response. The API
+uses the project threshold and accepts a baseline tag. Use the CLI to
+inspect rejected pairs. JSON contains raw numbers.
+
+| Field | Meaning |
+| --- | --- |
+| `subject.conditions` on each saved run | Optional [Conditions](../crates/agentcarousel/src/core/models.rs) captured before dispatch. Required SHA-256 hex digests cover grant, evaluator and generation settings. Each selected test ID maps to three digests in input, rubric and seed order. Missing conditions cannot establish a match. |
+| `baseline_run_id`, `current_run_id` | Frozen IDs. Compare the same ID only for a self-check. |
+| `scope` | Null without both plans. Otherwise `previous` and `latest` keep all planned counts. `execution_delta_pp` and `perfect_delta_pp` are latest minus previous in percentage points. |
+| `scope.conditions` | Each factor is `same`, `changed` or `unknown`. `source` and `target_versions` are previous/latest pairs. A null version means unavailable. A target change is expected during a repair. A model name alone cannot verify the weights. |
+| `scope.matched` | Test ID to previous/latest Test pair. Both need complete pass or failure evidence, the same test settings, mode, origin, evaluator, grant and repeat count. Inspect `previous_inconsistent` and `latest_inconsistent` by ID. |
+| `scope.full` | True only for distinct runs with matching ordered suites and complete matched selections. Read `added`, `removed`, `changed` and `incomparable` separately. Empty lists mean none. `additional_executions` counts planned slots for added tests. |
+| `cases`, `comparable_cases`, `regression` | Raw per-ID rate and score gates, including errors and different sample sizes. Deltas use fractions, with null for unavailable case metrics. Check scope separately before claiming improvement. |
+
+The default threshold is 0.05. A drop larger than the configured threshold
+or a critical test losing pass rate exits 1 even if the average rises.
+Exit 0 means the gate did not fire. Unequal repeats can still yield raw
+rates. A changed judge, incompatible mode or disjoint selection exits 2.
+For example, a judge change leaves `scope.matched` empty with
+`scope.conditions.judge` set to `changed`. Restore the original judge and
+rerun. A missing observation limits that test. Never count it as a pass.
+See the [positive and negative CLI examples](../crates/agentcarousel/tests/reliability.rs).

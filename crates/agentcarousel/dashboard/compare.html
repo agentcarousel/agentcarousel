@@ -72,14 +72,15 @@ tr:last-child td{border-bottom:none}
     </div>
     <button onclick="compare()">Compare</button>
   </div>
-  <div class="regression-banner" id="reg-banner">⚠ Regression detected — effectiveness delta exceeds threshold</div>
+  <div class="regression-banner" id="reg-banner">⚠ Regression detected in pass rate, a critical test or effectiveness</div>
   <div class="ok-banner" id="ok-banner">✓ No regression detected</div>
   <div id="results" style="display:none">
     <div class="summary-cols" id="summary-cols"></div>
-    <h2>Case Deltas</h2>
+    <pre id="coverage" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+    <h2>Raw changes by test ID</h2>
     <table>
       <thead><tr>
-        <th>Case ID</th><th>Before</th><th>After</th><th>Delta</th><th>Regression</th>
+        <th>Test ID</th><th>Previous score</th><th>Latest score</th><th>Score change</th><th>Pass rate change</th><th>Regression</th>
       </tr></thead>
       <tbody id="cases-body"></tbody>
     </table>
@@ -87,10 +88,22 @@ tr:last-child td{border-bottom:none}
   <div class="placeholder" id="placeholder">Enter two run IDs above to compare them, or share a link with <code>?a=id1&amp;b=id2</code></div>
 </main>
 <script>
-function pct(v) { return v == null ? '—' : (v * 100).toFixed(0) + '%'; }
+function rate(n, d) {
+  if (!d) return '—';
+  const tenths = Math.floor((1000*n + d/2) / d);
+  const percent = tenths === 1000 && n < d ? '<100' : tenths === 0 && n ? '>0' : tenths/10;
+  return `${n}/${d} [${percent}%]`;
+}
+function points(delta) {
+  return delta == null ? '—' : (delta >= 0 ? '+' : '') + (delta * 100).toFixed(1) + ' pp';
+}
 function score(v) { return v == null ? '—' : (typeof v === 'number' ? v.toFixed(3) : v); }
 function deltaStr(v) { return v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(3); }
-function shortId(id) { return (id || '').slice(0, 8); }
+function escapeText(value) {
+  const span = document.createElement('span');
+  span.textContent = value;
+  return span.innerHTML;
+}
 
 async function compare() {
   const a = document.getElementById('inp-a').value.trim();
@@ -118,20 +131,41 @@ async function runCompare(a, b) {
   if (data.regression) {
     document.getElementById('reg-banner').style.display = 'block';
   } else {
-    document.getElementById('ok-banner').style.display = 'block';
+    const banner = document.getElementById('ok-banner');
+    banner.textContent = data.scope?.full ? '✓ No regression above threshold' : 'Comparison limited · Review matched coverage';
+    banner.style.display = 'block';
   }
 
+  const scope = data.scope;
+  const details = ['Raw changes alone cannot establish cause.'];
+  if (scope) {
+    const pair = [scope.previous, scope.latest];
+    details.push(scope.full ? 'Full comparison' : 'Comparison limited',
+      'Executions passed  ' + pair.map(c => rate(c.passed,c.planned)).join(' → '),
+      'Tests passing every repetition  ' + pair.map(c => rate(c.perfect,c.selected)).join(' → '),
+      'Critical failures  ' + pair.map(c => c.critical).join(' → '),
+      'Comparable tests  ' + rate(Object.keys(scope.matched).length, scope.latest.selected),
+      'Additional executions  ' + scope.additional_executions,
+      Object.entries(scope.conditions).map(([key,value]) => key + ' ' + value).join(' · '));
+    for (const key of ['added','removed','changed','incomparable','previous_inconsistent','latest_inconsistent']) {
+      if (scope[key].length) details.push(key.replace('_',' ') + '  ' + scope[key].join(', '));
+    }
+    for (const [name,[a,b]] of Object.entries(scope.matched)) {
+      if (a.passed !== b.passed) details.push(name + '  ' + rate(a.passed,a.planned) + ' → ' + rate(b.passed,b.planned));
+    }
+  }
+  document.getElementById('coverage').textContent = details.join('\n');
   const cols = document.getElementById('summary-cols');
   const effDelta = data.overall_effectiveness_delta;
   const prDelta = data.pass_rate_delta;
   const effDeltaStr = effDelta == null ? '—' : (effDelta >= 0 ? '+' : '') + effDelta.toFixed(3);
-  const prDeltaStr = prDelta == null ? '—' : (prDelta >= 0 ? '+' : '') + (prDelta * 100).toFixed(1) + '%';
+  const prDeltaStr = points(prDelta);
   const deltaColor = v => v == null ? 'neutral' : v >= 0 ? 'positive' : 'negative';
 
   cols.innerHTML = `
     <div class="col">
       <div class="col-label">Baseline</div>
-      <div class="col-id">${shortId(data.baseline_run_id)}</div>
+      <div class="col-id">${escapeText(data.baseline_run_id)}</div>
     </div>
     <div class="delta-col">
       <span class="delta-badge delta-${deltaColor(effDelta)}">${effDeltaStr} eff</span>
@@ -139,23 +173,24 @@ async function runCompare(a, b) {
     </div>
     <div class="col" style="text-align:right">
       <div class="col-label">Current</div>
-      <div class="col-id">${shortId(data.current_run_id)}</div>
+      <div class="col-id">${escapeText(data.current_run_id)}</div>
     </div>`;
 
   const tbody = document.getElementById('cases-body');
   const cases = data.cases || [];
   if (!cases.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="dim" style="text-align:center;padding:24px">No case data available.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="dim" style="text-align:center;padding:24px">No case data available.</td></tr>';
   } else {
     tbody.innerHTML = cases.map(c => {
       const d = c.delta;
       const cls = c.regression ? 'reg-row' : '';
       const dColor = d == null ? 'var(--muted)' : d >= 0 ? 'var(--green)' : 'var(--red)';
       return `<tr class="${cls}">
-        <td class="mono">${c.case_id}</td>
+        <td class="mono">${escapeText(c.case_id)}</td>
         <td>${score(c.baseline_effectiveness)}</td>
         <td>${score(c.current_effectiveness)}</td>
         <td style="color:${dColor};font-weight:600">${deltaStr(d)}</td>
+        <td>${points(c.pass_rate_delta)}</td>
         <td>${c.regression ? '<span style="color:var(--red);font-weight:600">⚠ YES</span>' : '<span style="color:var(--muted)">—</span>'}</td>
       </tr>`;
     }).join('');
@@ -173,16 +208,7 @@ async function init() {
     runCompare(qa, qb);
     return;
   }
-  // Auto-compare the last two runs
-  const data = await fetch('/api/runs?limit=2').then(r => r.json()).catch(() => ({ runs: [] }));
-  const runs = data.runs || [];
-  if (runs.length >= 2) {
-    // runs[0] = most recent (current), runs[1] = second most recent (baseline)
-    document.getElementById('inp-a').value = runs[1].id;
-    document.getElementById('inp-b').value = runs[0].id;
-    history.replaceState(null, '', `?a=${encodeURIComponent(runs[1].id)}&b=${encodeURIComponent(runs[0].id)}`);
-    runCompare(runs[1].id, runs[0].id);
-  }
+
 }
 
 init();

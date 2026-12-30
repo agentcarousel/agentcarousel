@@ -4,7 +4,7 @@ mod batch_cmd;
 pub(crate) mod browse;
 mod bundle;
 mod carousel;
-mod compare;
+pub(crate) mod compare;
 mod completions;
 pub mod compliance;
 pub mod compliance_mappings;
@@ -357,7 +357,9 @@ pub fn run() -> i32 {
         ),
         Command::Report(args) => report::run_report(args, &config, &globals),
         #[cfg(feature = "dashboard")]
-        Command::Dashboard(args) => dashboard::run_dashboard(args, &globals),
+        Command::Dashboard(args) => {
+            dashboard::run_dashboard(args, &globals, config.report.regression_threshold)
+        }
         Command::Bundle(args) => bundle::run_bundle(args, &globals),
         Command::Promote(args) => promote::run_promote(args, &globals),
         Command::Export(args) => export::run_export(args, &globals),
