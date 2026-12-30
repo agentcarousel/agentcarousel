@@ -247,8 +247,8 @@ pub(super) async fn run_parallel(
 
 /// Submit cases to the Anthropic batch API without blocking on results.
 ///
-/// Saves a rich [`BatchStateRecord`] (including fixture paths and judge config) so
-/// `agc batch fetch` can reconstruct the full eval pipeline later. Returns the batch ID.
+/// Saves fixture paths and judge settings in [`super::BatchStateRecord`] so
+/// `agc batch fetch` can rebuild the evaluation later. Returns the batch ID.
 pub async fn submit_batch_only(
     cases: &[crate::core::Case],
     config: &super::RunnerConfig,

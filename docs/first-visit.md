@@ -1,6 +1,6 @@
 # Start a project and review tests
 
-Try a recorded example in an empty directory. It needs no account, server or project files.
+Start with the [greeting walkthrough](../README.md#quick-start) or try a recorded example in an empty directory. It needs no account, server or project files.
 
 ```sh
 agc run --offline --example
@@ -27,7 +27,12 @@ agc validate tests/greetings.yaml
 agc review --suite tests/greetings.yaml
 ```
 
-The equivalent JSON is `{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}`. Using `expect.reply` fails validation. Correct the field and retry. Neither command calls a model. [Seal a suite](authoring.md) to record its revision. A seal grants no permission to run. Use [recorded responses](offline.md) for replay or [preview a configured run](run-planning.md) with `agc run --preview`. Reruns can skip discovery.
+The equivalent JSON is `{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}`. Using `expect.reply` fails validation. Correct the field and retry. Neither command calls a model.
+
+[Seal a suite](authoring.md) to record its revision. A seal grants no permission to run. Use [recorded responses](offline.md) for replay or [preview a configured run](run-planning.md) with `agc run --preview`.
+An authored file alone does not supply runnable fixtures.
+Use an existing fixture or directory suite for fresh execution.
+See [the worked comparison](../README.md#find-the-failure-and-check-the-fix).
 
 ## Ask for additions
 

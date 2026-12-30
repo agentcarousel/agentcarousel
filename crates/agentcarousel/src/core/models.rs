@@ -406,7 +406,7 @@ pub enum PromptAuditFailureMode {
 /// One systematic failure pattern found across the run.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct AuditFinding {
-    /// Human-readable description of the systematic failure pattern (e.g. "7/7 cases missing [T####] citations").
+    /// Human-readable description of the systematic failure pattern (e.g. "All seven cases lack `[T####]` citations").
     pub pattern: String,
     /// Number of cases exhibiting this pattern.
     pub affected_case_count: u32,

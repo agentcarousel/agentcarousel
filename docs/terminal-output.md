@@ -1,6 +1,6 @@
 # Terminal output
 
-Show how much work finished and how much passed. Both progress numbers use the planned total. Saved reports keep the population recorded for each measure.
+This synthetic progress example shows how much work finished and how much passed. Both progress numbers use the planned total. Saved reports keep the population recorded for each measure.
 
 ```text
 Completed 59/60 [98.3%]  Passed 58/60 [96.7%]
@@ -29,7 +29,7 @@ assert_eq!(ui.rate(79, 80), "79/80 [98.8%]");
 assert_eq!(ui.progress(8, 9, 10), None);
 ```
 
-Run these examples inside the crate with `cargo test --frozen -p agentcarousel --lib rates_and_rejected_counts`. Run `terminal_snapshots` with the same command to check widths and styles.
+The snippet uses the internal Layout type. Run these examples inside the crate with `cargo test --frozen -p agentcarousel --lib rates_and_rejected_counts`. Run `terminal_snapshots` with the same command to check widths and styles.
 
 ## Streams
 

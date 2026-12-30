@@ -1,0 +1,7 @@
+[
+  {"tool":"agent_response","args_match":{"case_id":"greeter/greeting","repetition":1},"response":"Hello!"},
+  {"tool":"agent_response","args_match":{"case_id":"greeter/greeting","repetition":2},"response":"Hello!"},
+  {"tool":"agent_response","args_match":{"case_id":"greeter/greeting","repetition":3},"response":"Hi!"},
+  {"tool":"agent_response","args_match":{"case_id":"greeter/greeting","repetition":4},"response":"Hello!"},
+  {"tool":"agent_response","args_match":{"case_id":"greeter/greeting","repetition":5},"response":"Hello!"}
+]

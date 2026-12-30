@@ -17,18 +17,44 @@ agc run --repeat 0
 
 | Previous interface | Current interface |
 | --- | --- |
-| `test` or mock `eval` with fixture paths | `agc run PATH --offline`. Drop the boolean after the flag. |
+| `agc test` or mock `agc eval` with fixture paths | `agc run PATH --offline`. Drop the boolean after the flag. |
 | Carousel with `--replay` | `agc carousel --offline --suite fixtures` in a skill project. This keeps verified project archives and baseline checks. |
 | `--runs N` or `-n N` | `--repeat N` sets total passes per selected test and mode. |
-| Live `eval` | Preview the target or adapter and review the digest. Use `--approve-plan DIGEST` with the same settings. |
+| Live `agc eval` | Preview the target or adapter and review the digest. Use `--approve-plan DIGEST` with the same settings. |
 | Batch generation | `agc run PATH --batch --repeat 1 --preview`. Review before submission. Inspect each returned ID with `agc batch status ID` and `agc batch fetch ID`. |
-| Result lookup | Use `agc report list`, `agc report show ID`, `agc compare` and `agc verify ARCHIVE`. |
+| Result lookup | Use `agc history`, `agc show ID`, `agc compare` and `agc verify ARCHIVE`. |
 
 The retired commands and switches are rejected. Existing records remain in place.
 Review any automation that previously assumed a single fresh attempt.
 A Project stores settings and history. A Target is the skill, agent or system
 under test. A Suite orders Tests. A Run executes the selection. Each Result
 explains the outcome and its evidence.
+
+## Which settings win?
+
+For [project model settings](../crates/agentcarousel/src/cli/profile.rs),
+`agc config --show` displays the source of each value. Later values win.
+Read user configuration (`$XDG_CONFIG_HOME/agentcarousel/config.toml` with
+an absolute base, otherwise `~/.config/agentcarousel/config.toml`), then
+`agentcarousel.toml`, then `agentcarousel.local.toml`. Within a file,
+discovery and generator settings override the shared model. Then apply
+`AGC_MODEL` and `AGC_ENDPOINT` for those two roles, then explicit flags.
+Judges use their own settings. Changing provider clears the inherited endpoint.
+For a project, `--repeat` overrides the configured `carousel.runs` count.
+
+For commands using the [shared configuration](../crates/agentcarousel/src/cli/config.rs),
+start with built-in defaults. Load **one** base file. An explicit `--config FILE`
+must exist. Otherwise use `agentcarousel.toml` in the working directory,
+then `~/.config/agentcarousel/config.toml` if the first is absent.
+[Local settings](../crates/agentcarousel/src/cli/local_config.rs) in
+`agentcarousel.local.toml` override generator and judge models and endpoints.
+Explicit command flags win. Fix invalid TOML before retrying.
+
+For [SQLite history](../crates/agentcarousel/src/reporters/history.rs),
+`[report].history_db` wins over `AGENTCAROUSEL_HISTORY_DB`, then the user
+default applies. Keep the same database for inspection, comparison and export.
+A project manifest selects its own target and inputs. Directory runtime
+approvals are separate. Check the resolved plan before sending data.
 
 ## Select and approve
 
@@ -50,7 +76,9 @@ The [planning reference](run-planning.md) covers target and tool permissions.
   With a fixture path, AGC scores local mocks and saves a local history entry.
   Use `--mock-dir DIR` to override the configured directory. Local rules and
   golden files are supported. Executable evaluators and external judges are refused.
-- A fixture mock defaults to one observation per test. To replay multiple
+- A fixture mock defaults to one observation per test.
+  For a single pass match only `case_id`, as in the
+  [debug example](../examples/greeting/after/answers.json). To replay multiple
   synthetic observations, give each `agent_response` a unique exact
   `args_match` such as `{"case_id":"demo/greeting","repetition":1}`.
   Supply every one-based position through N. A missing or duplicate position
@@ -83,6 +111,8 @@ jobs before retrying a partial submission.
 project runs keep their regular archives and fixture runs keep history.
 HTML summarizes verdicts. Verify the archive separately. Verification can
 succeed for a failing run.
+
+## Exit codes
 
 JSON is automatic on redirection. Read the command exit as well as the
 result. Exit 0 indicates success, 1 a failed evaluation or regression,

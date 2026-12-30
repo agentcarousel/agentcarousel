@@ -4,13 +4,14 @@ Preview the ordered tests, how many times they will run, where data goes and
 which tools the target can use. Preview sends no requests. Local generation is
 fresh execution. A simulated tool result describes the tool response only.
 
-From a skill project with reviewed fixtures, try the following local example.
-The first command needs a configured generator or an explicit model. The second
+From the repository root, preview a skill with six fixture tests. The
+placeholder model needs no installation for this preview. Expect 30 planned
+executions and zero starts. The second command
 rejects zero repetitions before contacting the target.
 
 ```sh
-agc carousel --model ollama/example:small --preview
-agc carousel --model ollama/example:small --repeat 0 --preview
+agc carousel examples/skills/parcel-review --model ollama/example:small --preview
+agc carousel examples/skills/parcel-review --model ollama/example:small --repeat 0 --preview
 ```
 
 For skills and fixture files, review the displayed inputs and destination.

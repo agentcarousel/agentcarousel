@@ -263,7 +263,7 @@ fn start() -> String {
             "Examples",
             &[
                 "agc run",
-                "agc run --offline",
+                "agc run --offline --example",
                 "agc run --repeat 10",
                 "agc run --filter greeting",
             ][..],

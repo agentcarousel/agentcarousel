@@ -11,7 +11,7 @@ tests:
       response: Hello!
 ```
 
-The same test works in `tests/greetings.json`.
+For a format comparison, save the same test in `tests/greetings.json`.
 
 ```json
 {"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}
@@ -22,7 +22,7 @@ agc validate tests/greetings.yaml
 agc validate tests/greetings.json --json
 ```
 
-Validation reads local files only. A project scans `tests/` recursively in filename
+Keep one copy in your real suite to avoid duplicates. Validation reads local files only. A project scans `tests/` recursively in filename
 order alongside legacy `.agc/fixtures/`. Child projects have separate inventories.
 Outside a project, pass a file or the tests directory. Keep unrelated JSON out of
 that directory. A standard skill needs no extra fields.
@@ -107,7 +107,7 @@ with `cargo test --frozen -p agentcarousel --test authored_suites`.
 ## Evaluate observed behavior
 
 Check that an adapter can show what the test requires before starting a run.
-For a response-only adapter, try the greeting above and this order test.
+For a response-only adapter, try the greeting above and save this order test as `tests/orders.yaml`.
 
 ```yaml
 tests:

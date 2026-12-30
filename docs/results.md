@@ -11,6 +11,7 @@ agc run --offline --example --repeat 5
 
 The first command scores one saved response. The second exits 2 with
 `insufficient-records`. One recording cannot supply five observations.
+For a runnable failure, follow the [greeting walkthrough](../README.md#find-the-failure-and-check-the-fix).
 The [synthetic fixture test](../crates/agentcarousel/tests/reliability.rs)
 checks this separate example with a failure on repetition three.
 
@@ -21,6 +22,14 @@ Inconsistent tests                1
 Critical failures                 0
 Missing evidence                  0
 ```
+
+## What was observed?
+
+Synthetic inputs are invented for a test. Replay rescores saved responses.
+An observed tool request shows what the agent asked for. A simulated return
+does not show that a real system changed. Treat agent-reported actions as
+claims. Unavailable evidence stays unknown, even if the response is correct.
+Proving that no forbidden call occurred needs complete coverage.
 
 ## Read the Rust and JSON fields
 
@@ -76,7 +85,7 @@ commands when using a separate SQLite configuration. For a directory project, us
 Reading history does not start the target. Standalone authored offline
 bundles produce an immediate replay summary without writing a history row.
 
-In the synthetic Parcel Desk example, these commands inspect the newest
+With the synthetic history created by `saved_failure`, these commands inspect the newest
 run and its failure. The third command exits 5 because the selection
 excluded that test.
 
@@ -146,22 +155,23 @@ stderr and is disabled in JSON mode.
 ## Compare a repair
 
 Choose the exact run you reviewed. Inspect the failure, try a focused fix,
-then rerun the original full plan. For a project with a saved fixture run
-named `r12`, use these commands and the same target and suite options as
-the original run. Review and approve each new plan before execution.
+then rerun the original full plan. In this synthetic example, `r12` is the original
+fixture run and `r13` is the full rerun. Substitute the actual IDs.
+Use the [walkthrough](../README.md#find-the-failure-and-check-the-fix) for
+copyable run commands or the [planning guide](run-planning.md) for fresh execution.
+Tagging sets or replaces the stable reference, so check the selected baseline first.
 
 ```sh
 agc history
 agc show --run r12 delayed-shipment
 agc compare tag r12 --name stable
-agc run --filter delayed-shipment --repeat 1
-agc carousel --repeat 5
+
+# Debug with --filter delayed-shipment --repeat 1, then rerun the full plan.
 agc compare
 agc compare r13 --baseline r12 --json
 ```
 
-Replace `r13` with the full rerun ID. With only the focused run available,
-automatic comparison exits 5. For planned runs it needs a stable pin and
+With only the focused run available, automatic comparison exits 5. For planned runs it needs a stable pin and
 selects the newest eligible later run in the same history, skipping filters,
 unfinished plans and different evidence populations. Local project pins use
 verified archives in their own mode. A deleted tag target cannot select a

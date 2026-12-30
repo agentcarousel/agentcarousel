@@ -214,8 +214,8 @@ impl Test {
         }
         for assertion in &d.assertions {
             let (channel, field) = match assertion {
-                Assertion::Reply(_) => (Channel::Reply, "expect.reply".into()),
-                Assertion::Tool(name) => (Channel::Tools, format!("expect.calls.{name}")),
+                Assertion::Reply(_) => (Channel::Reply, "expect.response".into()),
+                Assertion::Tool(name) => (Channel::Tools, format!("expect.tools.{name}")),
                 Assertion::ForbidTool(name) => (Channel::Tools, format!("forbid.tools.{name}")),
             };
             if target.availability(channel) != Availability::Supported {
@@ -234,7 +234,7 @@ impl Test {
                 return Err(Error::Capability {
                     test: super::view::safe(&d.name),
                     field: super::view::safe(&field),
-                    channel: if tools { "toolCalls" } else { "reply" },
+                    channel: if tools { "tools" } else { "response" },
                     reason: if !tools {
                         "This test requires an observable reply."
                     } else if replies_only {

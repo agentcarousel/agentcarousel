@@ -96,9 +96,12 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Remove approval", "--target local --revoke"),
         ],
         "agc validate" => [
-            ("Check one file", "fixtures/customer-support/cases.yaml"),
+            ("Check one file", "examples/greeting/suite.yaml"),
             ("Check a project", "examples/agents/parcel-desk"),
-            ("Fail on warnings in CI", "fixtures/ --strict"),
+            (
+                "Fail on warnings in CI",
+                "examples/greeting/suite.yaml --strict",
+            ),
         ],
         "agc batch" => [
             ("Check a submitted job", "status batch_123"),

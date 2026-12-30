@@ -293,11 +293,17 @@ fn project_example(kind: &str) {
     let error = select(std::slice::from_ref(&adapter), std::slice::from_ref(&calls))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("replies only") && error.contains("expect.calls.lookup_shipment"));
+    assert!(error.contains("replies only") && error.contains("expect.tools.lookup_shipment"));
     adapter
         .observations
         .insert(Channel::Tools, Availability::Supported);
     assert!(select(&[adapter], &[calls]).is_ok());
+    let mut silent = target.clone();
+    silent.observations.clear();
+    assert!(matches!(
+        select(&[silent], suites),
+        Err(Error::Capability { channel: "response", field, .. }) if field == "expect.response"
+    ));
     let mut updated = target.clone();
     updated.pin.version = n(3);
     updated.pin.revision = TargetRevision::new("t3").unwrap();

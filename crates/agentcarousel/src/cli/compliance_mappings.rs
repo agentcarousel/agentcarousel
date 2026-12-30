@@ -182,7 +182,7 @@ pub type FrameworkRegistry = HashMap<String, Vec<FrameworkControl>>;
 /// 2. `./frameworks/*.json` in the working directory
 /// 3. `~/.agentcarousel/frameworks/*.json`
 ///
-/// Bundled crosswalks (see [`BUNDLED_FRAMEWORKS`]) load after the embedded
+/// Bundled crosswalks load after the embedded
 /// catalogs. Later sources can add controls; a control whose `tag` already
 /// exists replaces the earlier entry instead of being counted twice.
 pub fn load_framework_registry() -> FrameworkRegistry {
