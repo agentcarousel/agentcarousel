@@ -189,3 +189,102 @@ fn active_examples() {
         }
     }
 }
+
+#[test]
+fn candidate_version() {
+    let root = tempfile::tempdir().unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let output = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .env_clear()
+        .current_dir(root.path())
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success() && output.stderr.is_empty());
+    assert_eq!(output.stdout, format!("agc {version}\n").as_bytes());
+    assert!(include_str!("../../../README.md").contains(&format!("Build {version} ")));
+    assert!(include_str!("../../../docs/command-migration.md")
+        .starts_with(&format!("# Update scripts for {version}\n")));
+}
+
+#[test]
+fn alias_in_ci() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/greeting");
+    fs::create_dir(root.join("before")).unwrap();
+    for file in ["suite.yaml", "before/answers.json"] {
+        fs::copy(source.join(file), root.join(file)).unwrap();
+    }
+    let run = |name: &str| {
+        let command = format!("agc {name} suite.yaml --offline --mock-dir before --repeat 5 --ci");
+        let mut result = cli(root, &command, 1);
+        let data = &mut result["data"];
+        assert_eq!(data["agentcarousel_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(data["summary"]["command_line"], command);
+        // Keep all observations, conditions and scores. Only the invocation,
+        // run identity and elapsed times may differ between these processes.
+        for field in ["id", "started_at", "finished_at"] {
+            assert!(data
+                .as_object_mut()
+                .unwrap()
+                .remove(field)
+                .unwrap()
+                .is_string());
+        }
+        let summary = data["summary"].as_object_mut().unwrap();
+        summary.remove("command_line");
+        summary.remove("mean_latency_ms");
+        for case in data["cases"].as_array_mut().unwrap() {
+            let metrics = case["metrics"].as_object_mut().unwrap();
+            for field in [
+                "total_latency_ms",
+                "latency_stddev_ms",
+                "latency_variance_ms2",
+            ] {
+                metrics.remove(field);
+            }
+        }
+        result
+    };
+    assert_eq!(run("carousel"), run("run"));
+}
+
+#[test]
+fn release_smoke_commands() {
+    let suite = "examples/skills/prompt-injection-detector";
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (workflow, binary) in [
+        (
+            include_str!("../../../.github/workflows/releasing.yml"),
+            r#""${BIN}" "#,
+        ),
+        (
+            include_str!("../../../.github/workflows/smoke.yml"),
+            "${RUN} ${AGC} ",
+        ),
+    ] {
+        let args = workflow
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(binary))
+            .find(|args| args.contains("--offline"))
+            .unwrap()
+            .replace(r#""$suite/""#, &format!("{suite}/"));
+        let home = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_agc"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("CI", "1")
+            .env("AGENTCAROUSEL_HISTORY_DB", home.path().join("runs.db"))
+            .current_dir(&repo)
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args}: {output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let counts = &result["data"]["summary"]["reliability"];
+        assert_eq!(counts["planned"], 1);
+        assert_eq!(counts["passed"], 1);
+    }
+}

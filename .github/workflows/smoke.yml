@@ -121,14 +121,14 @@ jobs:
 
           # shellcheck disable=SC2086
           ${RUN} ${AGC} --version | tee version.txt
-          grep -F "${VERSION}" version.txt
+          tr -d '\r' < version.txt | grep -Fx "agc ${VERSION}"
 
           # shellcheck disable=SC2086
           ${RUN} ${AGC} validate "$suite/.agc/fixtures/cases.yaml"
           # shellcheck disable=SC2086
           ${RUN} ${AGC} bundle verify "$suite"
           # shellcheck disable=SC2086
-          ${RUN} ${AGC} test "$suite/" --filter-tags smoke --offline true
+          ${RUN} ${AGC} carousel "$suite/" --tag smoke --offline
 
           # A bad fixture must fail validation.
           set +e
@@ -179,7 +179,7 @@ jobs:
           else
             sh inst/run.sh "${VERSION}" "${PWD}" | tee version.txt
           fi
-          grep -F "${VERSION}" version.txt
+          tr -d '\r' < version.txt | grep -Fx "agc ${VERSION}"
 
       - name: The latest-release path resolves without the API
         if: ${{ !matrix.container }}

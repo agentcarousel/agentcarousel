@@ -83,7 +83,9 @@ Use `--json`. A successful command can report failed tests. Check the [exit code
 | Type | Fields and rules |
 | --- | --- |
 | [Report](../crates/agentcarousel/src/core/reliability.rs) | Fixture CLI `data.summary.reliability`, saved fixture `summary.reliability`, directory output and bundle replay `reliability`. Divide `passed/planned` and `perfect/selected`. Zero denominator means no rate. `filtered` is outside the plan. |
-| Grid and Execution | One settlement per one-based position, repetition and mode. Attempts include retries. Only matched passes. Failures, errors, review and inconclusive outcomes stay distinct. Pending, interrupted, cancelled and skipped work stays planned. |
+| Counts and Source | Count executions separately from selected, perfect, inconsistent and filtered tests. Attempts include retries. Keep fresh, fixture and recorded populations separate. |
+| Grid, Execution and Reason | Settle each one-based position, repetition and mode once. Only a match passes. Distinguish mismatches, missing output, unobserved actions, review and execution errors. Pending, interrupted, cancelled and skipped work stays planned. |
+| [Conditions](../crates/agentcarousel/src/core/models.rs) | Compare SHA-256 digests for permissions, evaluator, generation and each test’s input, rubric and seeds. A missing test key prevents matching. Changed permissions exit 2. Review the grant and rerun under matching conditions. |
 | Test | `inconsistent` requires both pass and fail in one mode. Missing evidence alone is inconclusive. `critical` counts critical failures. |
 | [Saved](../crates/agentcarousel/src/cli/browse.rs) | `data` on show, `data.runs` on history. Inspect `id`, `project`, `target`, `suite` and `provisional`. Test-only `detail.attempts` gives assertions, calls and captured replies. Null means unavailable. |
 | [Scope](../crates/agentcarousel/src/cli/compare/scope.rs) | `previous` and `latest` keep original counts. `matched` needs complete comparable evidence. Check `conditions`, `added`, `removed`, `changed` and `incomparable`. Deltas ending in `_pp` use percentage points. |

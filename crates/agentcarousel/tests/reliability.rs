@@ -226,7 +226,10 @@ fn saved_failure() {
         assert!(export.contains("Exported run") && export.contains("agc verify new.tar.gz"));
     }
     #[cfg(unix)]
-    for (color, width) in [(false, 44), (false, 100), (true, 100)] {
+    for (color, width) in [44, 80, 100, 120, 160]
+        .into_iter()
+        .flat_map(|w| [(false, w), (true, w)])
+    {
         let text = terminal(root, &args, color, width, 1).replace("\r", "");
         if !color {
             let expected = if width == 44 {
@@ -506,6 +509,14 @@ fn comparison_scope() {
         assert_eq!(out["data"]["scope"]["conditions"][key], "changed");
         assert_eq!(out["data"]["scope"]["full"], false);
     }
+    let mut permissions = original.clone();
+    permissions["subject"]["conditions"]["grant"] = json!("b".repeat(64));
+    save(permissions, "permissions");
+    let denied = compare("permissions", 2);
+    let scope = &denied["data"]["scope"];
+    assert_eq!(scope["conditions"]["grant"], "changed");
+    assert_eq!(scope["matched"], json!({}));
+    assert_eq!(scope["full"], false);
     // Check source separation even when the IDs and all verdicts agree.
     let mut fresh = original.clone();
     fresh["runner_mock_only"] = json!(false);

@@ -223,10 +223,10 @@ jobs:
         run: |
           BIN="target/${TARGET}/release/agc"
           "${BIN}" --version | tee version.txt
-          grep -F "${VERSION}" version.txt
+          tr -d '\r' < version.txt | grep -Fx "agc ${VERSION}"
           "${BIN}" validate examples/skills/prompt-injection-detector
           "${BIN}" bundle verify examples/skills/prompt-injection-detector
-          "${BIN}" test examples/skills/prompt-injection-detector/ --filter-tags smoke --offline true
+          "${BIN}" carousel examples/skills/prompt-injection-detector/ --tag smoke --offline
 
       - name: Note cross-built target
         if: ${{ !matrix.can_run }}

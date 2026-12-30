@@ -23,13 +23,14 @@ Carouseling repeats the same tests under comparable conditions. Proving Grounds 
 | --- | --- |
 | Project | `current` binds a stable ID to the existing root and configuration digest. Reload after changes. |
 | Revision | Separate typed IDs and revision keys, positive display version, original and normalized SHA-256 hashes. Reject blank or padded keys. Resolve one `name@version`. |
-| Target | Skill with pinned host and instructions, or agent with trusted integration digest. Mixed bindings fail. Systems and explicit stdio lack bindings here. |
+| Target and Binding | Pin a skill host and instructions or an agent’s trusted integration digest. Mixed bindings fail. System composition and explicit stdio have no executor here. |
 | Channel and Availability | Response, tools, judge, selection, script, files or state. Missing means unknown. Every assertion needs support. |
 | Suite and Test | Nonempty ordered tests with distinct IDs and revisions. `Test::new` validates and freezes Definition. |
-| Definition | Name, messages ending in a user turn, inert fixtures, setup and assertions. Rust `Reply` and `Tool` map to `expect.response` and `expect.tools`. Setup alone fails. |
+| Definition | Name, messages ending in a user turn, inert fixtures, Setup (unbound, load skill or agent session) and at least one Assertion. Rust `Reply`, `Tool` and `ForbidTool` map to `expect.response`, `expect.tools` and `forbid.tools`. |
 | Assignment and Source | `Project::select` checks labels and members. Links pin target and test revisions, relative path, raw digest and one-based line. Review stale links again. |
 | Approval and Run | `Approval::bind` consumes approval for one mode and positive repeat count. Drift requires fresh review. |
-| TestResult | `Run::result` checks one-based position and repetition, mode, status and evidence class. Historical views leave unknown trial and origin absent. |
+| TestResult and ResultTest | `Run::result` checks one-based position and repetition, mode, status and evidence class. A historical case ID alone cannot identify a revision. Unknown trial and origin stay absent. |
+| Error | Correct invalid definitions or ambiguous references. Choose a supported binding, restore trust or review moved sources and changed plans. For a missing capability, check the named channel and assertion before retrying. |
 
 Try the [Rust example](../crates/agentcarousel/tests/developer_model.rs) with cached dependencies. It accepts a greeting and rejects a tool requirement on a response-only adapter.
 
