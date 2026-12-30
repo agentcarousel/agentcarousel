@@ -55,7 +55,10 @@ fn claim(
 ) -> Result<(), HistoryError> {
     let mut db = open_path(path)?;
     let tx = db.transaction_with_behavior(Immediate)?;
-    if metrics.is_none() {
+    if metrics.is_some() {
+        crate::reporters::schema::inspect(&tx)?;
+    } else {
+        crate::reporters::schema::origins(&tx)?;
         ensure_runs_table(&tx)?;
         ensure_tags_table(&tx)?;
     }
@@ -227,7 +230,7 @@ pub(super) fn restore(tx: &Connection, run: &Run, digest: &str) -> Result<(), Hi
         }
     } else {
         let workload = policy::Policy::load()?.restore(id, digest, &history_path())?;
-        tx.execute_batch(include_str!("../origins.sql"))?;
+        crate::reporters::schema::install(tx, crate::reporters::schema::ORIGINS)?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS history_recoveries_v1(
             run_id TEXT PRIMARY KEY NOT NULL, archive_sha256 TEXT NOT NULL, workload TEXT NOT NULL)")?;
         tx.execute(
@@ -235,11 +238,11 @@ pub(super) fn restore(tx: &Connection, run: &Run, digest: &str) -> Result<(), Hi
             params![id, run.started_at.to_rfc3339(), json.to_string()],
         )?;
         tx.execute(
-            "INSERT INTO run_labels_v1 VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
+            "INSERT INTO run_labels_v1(run_id,started_at,workload) VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
             params![id, run.started_at.to_rfc3339(), workload],
         )?;
         tx.execute(
-            "INSERT INTO history_recoveries_v1 VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
+            "INSERT INTO history_recoveries_v1(run_id,archive_sha256,workload) VALUES(?1,?2,?3) ON CONFLICT(run_id) DO NOTHING",
             params![id, digest, workload],
         )?;
         policy::Policy::load()?.stored(tx, id)?;

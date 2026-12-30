@@ -62,7 +62,7 @@ pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
 }
 
 fn insert_run(conn: &Connection, run: &Run) -> Result<(), HistoryError> {
-    conn.execute_batch(include_str!("origins.sql"))?;
+    super::schema::install(conn, super::schema::ORIGINS)?;
     let json = serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
     // Check and write in one statement. A deleted tag target must not silently
     // acquire new contents either.
@@ -545,10 +545,7 @@ fn open_connection() -> Result<Connection, HistoryError> {
 }
 
 pub(super) fn measurement_connection(path: &std::path::Path) -> Result<Connection, HistoryError> {
-    let db = open_path(path)?;
-    // Discovery may write before the first completed run. History remains readable.
-    ensure_runs_table(&db)?;
-    Ok(db)
+    open_path(path)
 }
 
 fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
@@ -566,10 +563,12 @@ fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
             source,
         })?;
     }
-    Connection::open(path).map_err(|source| HistoryError::ConnectError {
+    let db = Connection::open(path).map_err(|source| HistoryError::ConnectError {
         path: path.to_owned(),
         source,
-    })
+    })?;
+    super::schema::foreign_keys(&db)?;
+    Ok(db)
 }
 
 tokio::task_local! {
@@ -591,7 +590,7 @@ pub(crate) fn history_path() -> PathBuf {
     }
 }
 
-fn ensure_runs_table(conn: &Connection) -> Result<(), HistoryError> {
+pub(super) fn ensure_runs_table(conn: &Connection) -> Result<(), HistoryError> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY,

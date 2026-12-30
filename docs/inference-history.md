@@ -114,6 +114,30 @@ A missing grant disables capture. An expired grant, an unknown field group such 
 
 Project history settings normally take precedence over environment and home defaults. In private mode the CLI requires the history environment path to be `history.db` directly under the private root and refuses conflicting project settings. Keep measurement files directly under that root. This guard covers SQLite history. Project-local runtime files still require a disposable project. Older binaries can ignore these restrictions. Disable writes when rolling back and isolate earlier rows until reviewed. Expiry grants no read, export, reuse or retention authority.
 
+## Validate a measurement snapshot
+
+A matching row count can hide the wrong trial. For a synthetic example, two tests in two modes over two rotations require eight distinct coordinates. Replacing rotation 2 with rotation 3 still gives eight rows. The CLI rejects the measurement transaction and warns that measurements are unavailable. The original evaluation remains separate.
+
+The internal [admission check](../crates/agentcarousel/src/reporters/inference/admission.rs) compares the ordered test hashes and every combination of position, rotation and mode against a separately approved plan. Missing, repeated, extra or substituted coordinates fail. Multiple requests may belong to one trial. An empty call count does not invalidate a planned trial.
+
+| Contract | Accepted values |
+|---|---|
+| Component versions | SQLite `user_version` 0, call index v1, history origins v1 and optional job timing v2. The accepted call writer is CLI 0.20.0. Review compatibility before adding another writer. |
+| Schema | Exact SQLite definitions from the [frozen layouts](../crates/agentcarousel/src/reporters/schema.rs), including indexes and views. A component may be absent. A partial layout, an extra column, a stale view or an unknown version blocks admission. Even equivalent SQL spelled differently may require review. |
+| Identity | Nonblank run ID without control characters, canonical uppercase ULID call ID, optional 32 lowercase hex job ID, lowercase 64-hex plan and test digests. Model pins use `sha256:` followed by 64 lowercase hex digits. |
+| Grid | INTEGER planned size 1 through 4096. Filtered count is a nonnegative integer. Positions and rotations start at 1. Attempt is a positive 32-bit unsigned integer. All trial coordinates and attempt are null together for unlinked calls. |
+| Time | UTC RFC 3339 start in the writer's canonical form, for example `2026-01-01T00:00:00+00:00`. Durations are nullable nonnegative signed 64-bit INTEGER nanoseconds. |
+| Settings and usage | Finite nonnegative temperature, signed 64-bit integer seed, positive integer context and generation limits in tokens. Observed input and output counts are nonnegative signed 64-bit integers. Null means unavailable or withheld. |
+| Linked job | A present v2 receipt has a synthetic or unknown workload, nonnegative integer Unix start and command duration in ns and a nullable signed 32-bit exit code. A missing receipt leaves job completion unknown. |
+
+An observed zero is valid. Text such as `unavailable`, fractional attempts and numbers outside the storage range must never become zero through SQL aggregation. SQLite can convert numeric text before storage. The validator checks stored types and cannot reconstruct the original spelling. The typed provider adapter leaves malformed or out-of-range fields null.
+
+Writers enable and verify foreign keys before opening a transaction. They use explicit column lists and initialize only absent components. The call writer checks its new call and the entire linked grid before commit. The history writer checks its own origins component separately so an incompatible optional call index does not block saving a result.
+
+For an authorized offline import, open a consistent read-only snapshot after applying [current exclusions](#recover-history-after-authorized-loss). Use `validate_measurements(db, Some(&grid), None)` for each independently approved spin. Use `None` in the plan position only for unlinked calls. The last argument selects a single call when present. Check scope and inventory separately, including unexpected spin IDs, split job stores and unlinked calls. The function validates one scope at a time. It grants no read permission and performs no migration.
+
+Keep unsupported sources isolated. Stop older writers before cutover. Build in a separate disposable destination, verify every component and authorized coordinate, then publish only the complete generation. If interrupted, discard the incomplete destination and reopen the permitted original read-only. Never repair a partial component by rerunning creation statements against the original. External SQLite clients can bypass these application checks.
+
 ## Inspect a spin
 
 For independently authorized, isolated measurements only, use a read-only SQLite client after a call. Direct SQL bypasses CLI exclusions and must be restricted to a reviewed, permitted snapshot. Bind `:spin` to the full run ID from `agc history`. The view counts indexed calls for each planned trial, including zero for a trial with no rows. An empty count cannot establish whether a request ran.

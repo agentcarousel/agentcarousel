@@ -1,11 +1,13 @@
 //! Queryable measurements of local model requests. A call is neither a trial nor
 //! evidence of success. Unclassified inputs remain outside operational reports.
+mod admission;
 use super::grant::{canonical_hash, Field, Grant};
 use crate::cli::{
     planning::{Plan, Trial},
     results::mode_name,
 };
 use crate::runtime::observations::Mode;
+pub(crate) use admission::validate_measurements;
 use rusqlite::{params, Connection, Transaction};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -83,7 +85,7 @@ impl Grid {
     fn save(&self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
         super::history::reservation::grid_owner(tx, &self.id, &self.owner, self.admitted)?;
         if tx.execute(
-            "INSERT INTO inference_plans_v1 VALUES (?1,?2,?3,?4,?5) ON CONFLICT(run_id) DO NOTHING",
+            "INSERT INTO inference_plans_v1(run_id,plan_sha256,planned,repetitions,filtered) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(run_id) DO NOTHING",
             params![
                 self.id,
                 self.plan,
@@ -93,14 +95,15 @@ impl Grid {
             ],
         )? == 0
         {
-            return tx.query_row(
-                "SELECT 1 FROM inference_plans_v1 WHERE run_id=?1 AND plan_sha256=?2",
-                params![self.id, self.plan],
-                |_| Ok(()),
-            );
+            // The complete grid is checked with the new call before commit.
+            return Ok(());
         }
-        let mut test = tx.prepare("INSERT INTO inference_tests_v1 VALUES (?1,?2,?3)")?;
-        let mut trial = tx.prepare("INSERT INTO inference_trials_v1 VALUES (?1,?2,?3,?4)")?;
+        let mut test = tx.prepare(
+            "INSERT INTO inference_tests_v1(run_id,position,test_id_sha256) VALUES (?1,?2,?3)",
+        )?;
+        let mut trial = tx.prepare(
+            "INSERT INTO inference_trials_v1(run_id,position,repetition,mode) VALUES (?1,?2,?3,?4)",
+        )?;
         for (i, key) in self.tests.iter().enumerate() {
             test.execute(params![self.id, i as i64 + 1, key])?;
             for mode in &self.modes {
@@ -316,11 +319,12 @@ impl Recording {
 
     fn write(&self, db: &mut Connection) -> rusqlite::Result<()> {
         db.busy_timeout(std::time::Duration::from_millis(500))?;
-        db.pragma_update(None, "foreign_keys", true)?;
+        super::schema::foreign_keys(db)?;
         // Reserve the writer before reading the schema. Concurrent workers
         // can then wait instead of deadlocking on deferred lock upgrades.
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute_batch(include_str!("inference.sql"))?;
+        super::schema::install(&tx, super::schema::CALLS)?;
+        super::history::ensure_runs_table(&tx).map_err(|_| rusqlite::Error::InvalidQuery)?;
         let run = self.slot.as_ref().map(|(g, _)| g.id.as_str());
         let trial = self.slot.as_ref().map(|(_, t)| *t);
         if let Some((g, _)) = &self.slot {
@@ -331,7 +335,7 @@ impl Recording {
             .allows(Field::Job)
             .then(|| env::var("AGC_TEST_JOB_ID").ok())
             .flatten()
-            .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+            .filter(|s| admission::hex(s, 32));
         let measured = |v: Option<u64>| v.and_then(|x| i64::try_from(x).ok());
         let u = &self.usage;
         let insert="INSERT INTO inference_calls_v1
@@ -339,10 +343,11 @@ impl Recording {
           requested_model,model_digest,temperature,seed,context_tokens,max_tokens,outcome,elapsed_ns,
           input_tokens,output_tokens,total_ns,load_ns,prompt_ns,decode_ns)
           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)";
+        let call_id = ulid::Ulid::new().to_string();
         tx.execute(
             insert,
             params![
-                ulid::Ulid::new().to_string(),
+                call_id,
                 job,
                 run,
                 trial.map(|t| t.position as i64),
@@ -371,6 +376,11 @@ impl Recording {
                 measured(u.prompt),
                 measured(u.decode),
             ],
+        )?;
+        validate_measurements(
+            &tx,
+            self.slot.as_ref().map(|(g, _)| g.as_ref()),
+            Some(&call_id),
         )?;
         if !self.grant.current() {
             return Err(rusqlite::Error::InvalidQuery);
@@ -563,6 +573,27 @@ mod tests {
             None,
         );
 
+        db.execute(
+            "UPDATE inference_trials_v1 SET repetition=3 WHERE repetition=2",
+            [],
+        )
+        .unwrap();
+        call.slot = Some((
+            grid.clone(),
+            Trial {
+                position: 1,
+                repetition: 1,
+                mode: Mode::Instructions,
+                attempt: 1,
+            },
+        ));
+        assert!(call.write(&mut db).is_err());
+        call.slot = None;
+        db.execute(
+            "UPDATE inference_trials_v1 SET repetition=2 WHERE repetition=3",
+            [],
+        )
+        .unwrap();
         let mut changed = grid;
         // The same plan and ID under a different execution must not append.
         Arc::get_mut(&mut changed).unwrap().owner = "other".into();
