@@ -4,6 +4,7 @@
 #[cfg(feature = "dashboard")]
 pub mod dashboard;
 mod history;
+pub(crate) mod inference;
 pub(crate) mod terminal;
 
 pub(crate) use history::{

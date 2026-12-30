@@ -77,6 +77,7 @@ fn judge_reply(body: &str) -> String {
     item["observation"] = item["rationale"].clone();
     let rubric = serde_json::json!([item]);
     serde_json::json!({
+        "usage":{"prompt_tokens":17,"completion_tokens":4},
         "choices": [{ "message": { "content": format!(
             "{{\"rubric\": {rubric}, \"overall_rationale\": \"ok\"}}"
         ) } }]
@@ -127,10 +128,15 @@ fn judge_mode_enforces_deterministic_checks() {
         .unwrap()
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
+        .env("AGENTCAROUSEL_METRICS_DB", dir.path().join("metrics.db"))
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .args([
             "run",
             "fixtures/gate-demo/cases.yaml",
             "--judge-recordings",
+            "--concurrency",
+            "3",
             "--evaluator",
             "judge",
             "--judge",
@@ -181,6 +187,14 @@ fn judge_mode_enforces_deterministic_checks() {
     // The exported evidence is conformant and records the gate as a deterministic assertion, so
     // the critical case is not reported as decided by the judge alone.
     let run_id = run["id"].as_str().expect("run id");
+    let db = rusqlite::Connection::open(dir.path().join("metrics.db")).unwrap();
+    let sql = "SELECT count(*),count(DISTINCT position) FROM inference_calls_v1
+             WHERE stage='judge' AND source='mock' AND workload='synthetic'
+             AND run_id=?1 AND input_tokens=17 AND output_tokens=4 AND total_ns IS NULL";
+    let calls: (i64, i64) = db
+        .query_row(sql, [run_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(calls, (3, 3));
     let tarball = dir.path().join("evidence.tar.gz");
     Command::cargo_bin("agc")
         .unwrap()

@@ -17,6 +17,8 @@ fn call(root: &Path, args: &[&str], exit: i32, trust: Option<&str>) -> Value {
         .env_clear()
         .env("HOME", root)
         .env("CI", "1")
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"));
     if let Some(t) = trust {
         c.env("AGC_TRUSTED_TARGET_SHA256", t);
@@ -86,7 +88,7 @@ fn approved_skill() {
     let mut server = mockito::Server::new();
     let request = server
         .mock("POST", "/api/generate")
-        .with_body(r#"{"response":"Hello!","done":true}"#)
+        .with_body(r#"{"response":"Hello!","done":true,"prompt_eval_count":0,"total_duration":1234,"load_duration":34,"eval_duration":456,"prompt_eval_duration":744}"#)
         .expect(6)
         .create();
     let url = server.url();
@@ -150,6 +152,26 @@ fn approved_skill() {
     }
     assert_eq!(result["started"], 3);
     assert_eq!(result["baseline_created"], false);
+    let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    for report in [&result, &again] {
+        let id = report["run_id"].as_str().unwrap();
+        let n: i64 = db
+            .query_row(
+                "SELECT count(*) FROM inference_calls_v1 c
+          JOIN inference_trials_v1 t USING(run_id,position,repetition,mode)
+          JOIN history_origins_v1 h ON h.id=c.run_id
+          WHERE c.run_id=?1 AND h.workload='synthetic' AND h.operational_eligible=0
+          AND c.stage='generator' AND c.source='mock' AND c.workload='synthetic'
+          AND c.requested_model='example:small' AND c.model_digest IS NULL
+          AND c.elapsed_ns>=0 AND input_tokens=0 AND output_tokens IS NULL
+          AND total_ns=1234 AND load_ns=34 AND prompt_ns=744 AND decode_ns=456
+          AND c.attempt=1 AND c.outcome='response'",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 3);
+    }
     request.assert();
 }
 
@@ -252,6 +274,17 @@ fn fixture_stops_early() {
     assert_eq!(r["selected"], 2);
     assert_eq!(r["failed"], 1);
     assert_eq!(r["skipped"], 9);
+    let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    let rows: (i64, i64) = db
+        .query_row(
+            "SELECT count(*),count(call_id) FROM inference_trials_v1
+        LEFT JOIN inference_calls_v1 USING(run_id,position,repetition,mode)
+        WHERE run_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(rows, (10, 1));
     assert_eq!(r["perfect"], 0);
     request.assert();
 }
@@ -384,6 +417,8 @@ fn cancelled_history() {
         .env_clear()
         .env("HOME", root)
         .env("CI", "1")
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
         .arg("--json")
         .args(args)
@@ -421,4 +456,97 @@ fn cancelled_history() {
     assert_eq!(partial["reliability"]["planned"], 10);
     assert_eq!(partial["reliability"]["completed"], 0);
     assert_eq!(partial["reliability"]["passed"], 0);
+    let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT outcome FROM inference_calls_v1 WHERE run_id=?1",
+            [partial["run_id"].as_str().unwrap()],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "cancelled"
+    );
+}
+
+#[test]
+fn storage_failure_preserves_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("cases.yaml"), suite()).unwrap();
+    let mut server = mockito::Server::new();
+    let request = server
+        .mock("POST", "/api/generate")
+        .with_body(r#"{"response":"Hello!","done":true}"#)
+        .expect(1)
+        .create();
+    let url = server.url();
+    let args = [
+        "carousel",
+        "--model",
+        "ollama/example:small",
+        "--endpoint",
+        &url,
+        "--suite",
+        "cases.yaml",
+        "--tag",
+        "smoke",
+        "--repeat",
+        "1",
+    ];
+    let preview = call(root, &[&args[..], &["--preview"]].concat(), 0, None);
+    let out = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("CI", "1")
+        .env("AGENTCAROUSEL_METRICS_DB", root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .arg("--json")
+        .args(args)
+        .args(["--approve-plan", preview["sha256"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("inference measurements unavailable"));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["summary"]["reliability"]["passed"], 1);
+    request.assert();
+}
+
+#[test]
+fn replay_excluded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/greeting");
+    fs::create_dir(root.join("before")).unwrap();
+    for file in ["suite.yaml", "before/answers.json"] {
+        fs::copy(source.join(file), root.join(file)).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .env("AGENTCAROUSEL_METRICS_DB", root.join("measurements.db"))
+        .env("AGENTCAROUSEL_WORKLOAD", "operational")
+        .args([
+            "--json",
+            "carousel",
+            "suite.yaml",
+            "--offline",
+            "--mock-dir",
+            "before",
+            "--repeat",
+            "5",
+            "--ci",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(!root.join("measurements.db").exists());
+    let db = rusqlite::Connection::open(root.join("history.db")).unwrap();
+    let sql="SELECT count(*) FROM history_origins_v1 WHERE operational_eligible=0 AND execution='fixture' AND workload='unknown'";
+    assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 }

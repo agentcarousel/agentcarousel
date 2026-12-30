@@ -283,6 +283,7 @@ impl Plan {
             });
             return h;
         }
+        let measurements = crate::reporters::inference::Grid::new(&h.run_id, self);
         let signal = crate::runtime::project::cancelled();
         tokio::pin!(signal);
         for repetition in 1..=self.repeat {
@@ -304,7 +305,7 @@ impl Plan {
                         let step = tokio::select! {
                             biased;
                             _ = &mut signal => Step::Cancel,
-                            settled = drive(trial) => settled,
+                            settled = crate::reporters::inference::SLOT.scope((measurements.clone(),trial),drive(trial)) => settled,
                         };
                         match step {
                             Step::Retry if attempt < limit => continue,

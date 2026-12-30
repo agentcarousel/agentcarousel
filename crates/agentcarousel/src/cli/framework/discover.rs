@@ -1009,8 +1009,8 @@ fn discover(
         let mut reviewed = vec![];
         for page in &pages {
             check_current()?;
-            let raw =
-                generate(url, page, None).map_err(|_| inventory.incomplete(reviewed.len()))?;
+            let raw = generate(url, page, None, "inventory")
+                .map_err(|_| inventory.incomplete(reviewed.len()))?;
             inventory.append(&mut reviewed, &raw)?;
             if progress {
                 let ui = crate::cli::view::Layout::stderr();
@@ -1028,7 +1028,7 @@ fn discover(
             inventory.verify(&json!(reviewed))?;
         }
         check_current()?;
-        let result = generate(url, &body, key.as_deref())?;
+        let result = generate(url, &body, key.as_deref(), stage)?;
         check_current()?;
         if !reading {
             break result;
@@ -1861,7 +1861,12 @@ fn output_conflict(lines: &[String]) -> Vec<String> {
         .map(|(a, b)| vec![a, b])
         .unwrap_or_default()
 }
-fn generate(url: &str, body: &Value, key: Option<&str>) -> Result<String, String> {
+fn generate(
+    url: &str,
+    body: &Value,
+    key: Option<&str>,
+    stage: &'static str,
+) -> Result<String, String> {
     let client = blocking_client_builder(Policy::RequirePq)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -1872,7 +1877,13 @@ fn generate(url: &str, body: &Value, key: Option<&str>) -> Result<String, String
     if let Some(key) = key {
         post = post.bearer_auth(key);
     }
+    let mut call = key
+        .is_none()
+        .then(|| crate::reporters::inference::Call::start(stage, url, body, None));
     let response = post.send().map_err(|e| {
+        if let Some(c) = &mut call {
+            c.finish("failed");
+        }
         if e.is_timeout() {
             format!("Discovery timed out at {url}. Try --limit 1 or a faster model.")
         } else {
@@ -1883,10 +1894,27 @@ fn generate(url: &str, body: &Value, key: Option<&str>) -> Result<String, String
         }
     })?;
     if !response.status().is_success() {
+        if let Some(c) = &mut call {
+            c.finish("failed");
+        }
         return Err(format!("discovery returned {}", response.status()));
     }
-    let value: Value = serde_json::from_reader(response.take(1024 * 1024))
-        .map_err(|_| "invalid discovery response")?;
+    let value: Value = serde_json::from_reader(response.take(1024 * 1024)).map_err(|_| {
+        if let Some(c) = &mut call {
+            c.finish("invalid");
+        }
+        "invalid discovery response"
+    })?;
+    if let Some(c) = &mut call {
+        c.response(
+            &value,
+            value
+                .get("response")
+                .unwrap_or(&value["message"]["content"])
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty()),
+        );
+    }
     let finish = if key.is_none() {
         &value["done_reason"]
     } else {
@@ -2155,7 +2183,7 @@ mod tests {
             }
             let expectation = mock.with_body(result.to_string()).expect(1).create();
             assert_eq!(
-                generate(&server.url(), &json!({"model":"stub"}), key).unwrap(),
+                generate(&server.url(), &json!({"model":"stub"}), key, "reader").unwrap(),
                 "proposal"
             );
             expectation.assert();

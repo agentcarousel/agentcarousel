@@ -495,6 +495,7 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
         current()?;
         let model = inspect(&api, cfg, false).await?;
         let mut chat = Chat::new(&api, &model, false);
+        chat.stage = "inventory";
         for page in pages {
             current()?;
             let answer = chat
@@ -517,6 +518,7 @@ async fn discover(a: &Args, store: &Store, c: &Catalog, cfg: &Config) -> Answer 
         {
             return Err(invalid("request changed after review"));
         }
+        chat.stage = stage;
         let reply = chat
             .structured(&req, &schema)
             .await

@@ -519,6 +519,7 @@ pub(super) async fn run_eval_cases(
     run_id: &RunId,
     judge_cache: Arc<Mutex<BoundedCache>>,
     prompt: Option<Arc<str>>,
+    fixture_plan: Option<&crate::cli::planning::Plan>,
 ) -> Vec<CaseResult> {
     // Batch mode: collect all outputs up front, then run the evaluator pipeline on each.
     if config.runner.generation_mode == super::GenerationMode::Batch {
@@ -598,7 +599,10 @@ pub(super) async fn run_eval_cases(
     let generator_unavailable = Arc::new(AtomicBool::new(false));
     let mut handles: Vec<(crate::core::CaseId, _)> = Vec::new();
 
-    for case in cases {
+    // Single-pass parallel fixtures bypass Plan::execute. Preserve the original
+    // position before spawning, independent of completion order.
+    let grid = fixture_plan.map(|p| crate::reporters::inference::Grid::new(&run_id.0, p));
+    for (index, case) in cases.into_iter().enumerate() {
         let permit = semaphore
             .clone()
             .acquire_owned()
@@ -641,11 +645,13 @@ pub(super) async fn run_eval_cases(
         let prompt = prompt.clone();
         let generator_unavailable = generator_unavailable.clone();
         let pb = progress_bar.clone();
+        let slot = grid.as_ref().and_then(|g| g.single_pass(index, &case_id.0));
+        let db = crate::reporters::HISTORY_DB.try_with(Clone::clone).ok();
         handles.push((
             case_id,
             tokio::spawn(async move {
                 let _permit = permit;
-                let result = run_case_eval(
+                let work = run_case_eval(
                     EvaluationInput { case, prompt },
                     &mock_engine,
                     &config,
@@ -653,8 +659,15 @@ pub(super) async fn run_eval_cases(
                     judge_cache,
                     judge_unavailable,
                     generator_unavailable,
-                )
-                .await;
+                );
+                let result = match (db, slot) {
+                    (Some(path), Some(s)) => {
+                        crate::reporters::HISTORY_DB
+                            .scope(path, crate::reporters::inference::SLOT.scope(s, work))
+                            .await
+                    }
+                    _ => work.await,
+                };
                 if let Some(pb) = pb {
                     pb.inc(1);
                 }
@@ -935,10 +948,11 @@ async fn judge_scores(
     )?;
     let case_owned = case.clone();
     let result_owned = result.clone();
-    let scores =
-        tokio::task::spawn_blocking(move || evaluator.evaluate(&case_owned, &result_owned))
-            .await
-            .map_err(|_| EvaluatorError::JudgeFailed("judge task panicked".to_string()))??;
+    let scores = tokio::task::spawn_blocking(crate::reporters::inference::blocking(move || {
+        evaluator.evaluate(&case_owned, &result_owned)
+    }))
+    .await
+    .map_err(|_| EvaluatorError::JudgeFailed("judge task panicked".to_string()))??;
     judge_cache.lock().await.insert(cache_key, scores.clone());
     Ok(scores)
 }

@@ -2,6 +2,8 @@
 
 **Executions passed** counts passes out of all planned executions. **Tests passing every repetition** counts selected tests that passed every time in every mode. Missing work stays in both totals. Retries add no samples.
 
+[Query inference measurements](inference-history.md) for a spin, rotation or individual trial.
+
 ## Find the failure and check the fix
 
 From the repository root, copy the [greeting fixtures](../examples/greeting) into a temporary directory with its own history.

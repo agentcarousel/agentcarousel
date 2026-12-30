@@ -9,6 +9,9 @@ fn call(root: &Path, args: &[&str], code: i32) -> Value {
         .env_clear()
         .env("HOME", &home)
         .env("USERPROFILE", &home)
+        .env("AGENTCAROUSEL_METRICS_DB", root.join("measurements.db"))
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
         .env("CI", "1")
         .arg("--json")
         .args(args)
@@ -188,6 +191,7 @@ fn complete_coverage() {
         .concat();
         assert_eq!(call(p, &send, 0)["summary"]["proposed"], 0);
         no_op.assert();
+        check_stages(p, false, count > 0);
         if count > 0 {
             assert_eq!(fs::read_to_string(file).unwrap(), suite);
         }
@@ -325,6 +329,7 @@ fn additive_review() {
     assert_eq!(show["data"]["reliability"], result["reliability"]);
     assert_eq!(show["data"]["detail"]["attempts"][0]["reply"], "Hello!");
     assert!(!show.to_string().contains("example:7"));
+    check_stages(root, true, true);
     fs::write(
         dir.join(format!(".agc/runtime/history/{id}.json")),
         b"broken",
@@ -334,4 +339,39 @@ fn additive_review() {
         call(root, &["show", "--project", "desk", id], 4)["error"]["code"],
         "unreadable"
     );
+}
+
+fn check_stages(root: &Path, runtime: bool, inventory: bool) {
+    let db = rusqlite::Connection::open(root.join("measurements.db")).unwrap();
+    for stage in ["reader", "designer", "runtime", "inventory"] {
+        let n: i64 = db
+            .query_row(
+                "SELECT count(*) FROM inference_calls_v1 WHERE stage=?1
+            AND source='mock' AND workload='synthetic' AND (run_id IS NOT NULL)=(stage='runtime')
+            AND (model_digest IS NOT NULL)=?2",
+                rusqlite::params![stage, runtime],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            n > 0,
+            match stage {
+                "inventory" => inventory,
+                "runtime" => runtime,
+                _ => true,
+            },
+            "{stage}"
+        );
+    }
+    let bytes = fs::read(root.join("measurements.db")).unwrap();
+    let data = String::from_utf8_lossy(&bytes);
+    for s in [
+        "Private answer",
+        "Hello!",
+        "127.0.0.1",
+        "SKILL.md",
+        "Greet me.",
+    ] {
+        assert!(!data.contains(s));
+    }
 }

@@ -47,9 +47,11 @@ pub enum HistoryError {
 }
 
 pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
-    let conn = open_connection()?;
+    let mut db = open_connection()?;
+    let conn = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     ensure_runs_table(&conn)?;
     ensure_tags_table(&conn)?;
+    conn.execute_batch(include_str!("origins.sql"))?;
     let json = serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
     // Check and write in one statement. A deleted tag target must not silently
     // acquire new contents either.
@@ -61,6 +63,15 @@ pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
     {
         return Err(HistoryError::TaggedRun(run.id.0.clone()));
     }
+    conn.execute(
+        "INSERT OR REPLACE INTO run_labels_v1 VALUES (?1, ?2, ?3)",
+        params![
+            run.id.0,
+            run.started_at.to_rfc3339(),
+            super::inference::workload()
+        ],
+    )?;
+    conn.commit()?;
     Ok(())
 }
 
@@ -480,14 +491,27 @@ fn hold_undecided_cases(run: &mut Run) {
 }
 
 fn open_connection() -> Result<Connection, HistoryError> {
-    let path = history_path();
+    open_path(&history_path())
+}
+
+pub(super) fn measurement_connection(path: &std::path::Path) -> Result<Connection, HistoryError> {
+    let db = open_path(path)?;
+    // Discovery may write before the first completed run. History remains readable.
+    ensure_runs_table(&db)?;
+    Ok(db)
+}
+
+fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| HistoryError::OpenError {
             path: parent.to_path_buf(),
             source,
         })?;
     }
-    Connection::open(path.clone()).map_err(|source| HistoryError::ConnectError { path, source })
+    Connection::open(path).map_err(|source| HistoryError::ConnectError {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 tokio::task_local! {

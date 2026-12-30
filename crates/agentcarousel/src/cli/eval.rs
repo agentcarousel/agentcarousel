@@ -922,13 +922,20 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         .filter(|_| prompt_enabled)
         .map(|p| p.text.into());
     let mut run = if let Some(d) = dispatch.as_deref_mut() {
-        runtime.block_on(run_eval_with_prompt(fixtures, eval_config, prompt, Some(d)))
+        runtime.block_on(run_eval_with_prompt(
+            fixtures,
+            eval_config,
+            prompt,
+            Some(d),
+            None,
+        ))
     } else {
         runtime.block_on(run_eval_with_prompt(
             fixtures,
             eval_config,
             prompt,
             ordered.as_mut(),
+            fixture_plan.as_ref(),
         ))
     };
     run.summary.integration = plan.map(|p| p.identity);

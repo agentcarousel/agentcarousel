@@ -49,12 +49,13 @@ pub(crate) fn execute(args: DirectoryArgs) -> i32 {
     else {
         return 4;
     };
-    let (code, mut body) = match rt.block_on(async {
+    // Directory runs enter before the normal CLI history scope.
+    let (code, mut body) = match rt.block_on(crate::reporters::HISTORY_DB.scope(None, async {
         tokio::select! {
             response = command::execute(&args)=>response,
             _ = cancelled(), if args.action!="carousel"=>Err((4, "evaluation interrupted".into()))
         }
-    }) {
+    })) {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };

@@ -75,6 +75,7 @@ pub(crate) struct Chat<'a> {
     pub checked: &'a CheckedModel,
     pub usage: Vec<Usage>,
     pub select: bool,
+    pub stage: &'static str,
 }
 impl<'a> Chat<'a> {
     pub fn new(server: &'a Ollama, checked: &'a CheckedModel, select: bool) -> Self {
@@ -84,6 +85,7 @@ impl<'a> Chat<'a> {
             usage: Vec::new(),
             exchanges: vec![],
             select,
+            stage: "runtime",
         }
     }
     pub fn body(&self, request: &ModelRequest<'_>, format: Option<&Value>) -> Result<Value, Error> {
@@ -121,11 +123,26 @@ impl<'a> Chat<'a> {
         if std::env::var_os("AGC_OLLAMA_EXCLUSIVE").is_some() {
             self.server.check_resident(pin).await?;
         }
-        let response: Envelope = self
+        let mut measurement = crate::reporters::inference::Call::start(
+            self.stage,
+            self.server.server.as_str(),
+            &body,
+            Some(&pin.digest),
+        );
+        let bytes = self
             .server
-            .request("/api/chat", Some(body), 1048576)
-            .await?;
-        self.server.verify_pin(pin).await?;
+            .request_bytes("/api/chat", Some(body), 1048576)
+            .await
+            .inspect_err(|_| measurement.finish("failed"))?;
+        measurement.finish("invalid");
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            measurement.response(&value, false);
+        }
+        let response: Envelope = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+        self.server
+            .verify_pin(pin)
+            .await
+            .inspect_err(|_| measurement.finish("failed"))?;
         if response.model != pin.id {
             return Err(Error::Changed);
         }
@@ -157,6 +174,7 @@ impl<'a> Chat<'a> {
                 arguments,
             });
         }
+        measurement.finish("response");
         self.usage.push(Usage {
             input: response.prompt_eval_count,
             output: response.eval_count,

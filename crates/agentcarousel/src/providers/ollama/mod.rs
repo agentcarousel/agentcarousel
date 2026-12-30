@@ -243,6 +243,16 @@ impl Ollama {
         body: Option<Value>,
         limit: usize,
     ) -> Result<T, Error> {
+        let bytes = self.request_bytes(path, body, limit).await?;
+        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)
+    }
+
+    async fn request_bytes(
+        &self,
+        path: &str,
+        body: Option<Value>,
+        limit: usize,
+    ) -> Result<Vec<u8>, Error> {
         let mut url = self.server.clone();
         url.set_path(path);
         let request = match body {
@@ -270,7 +280,7 @@ impl Ollama {
         if fields.contains_key("error") {
             return Err(Error::Provider);
         }
-        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)
+        Ok(bytes)
     }
 
     /// Preserve server order. Cloud entries cannot be selected, even under a
