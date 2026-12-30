@@ -31,8 +31,12 @@ impl BoundedCache {
         }
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<&EvalScores> {
-        self.map.get(key)
+    pub(super) fn get(&self, key: &str) -> Option<EvalScores> {
+        let mut cached = self.map.get(key)?.clone();
+        // Reuse the score without charging the original request twice.
+        cached.judge_tokens_in = None;
+        cached.judge_tokens_out = None;
+        Some(cached)
     }
 
     pub(super) fn insert(&mut self, key: String, value: EvalScores) {
@@ -558,7 +562,7 @@ pub(super) async fn run_eval_cases(
                 });
 
             if result.status == CaseStatus::Passed {
-                match evaluate_case_result(&case, &result, config, run_id, &judge_cache).await {
+                match evaluate_case_result(&case, &mut result, config, run_id, &judge_cache).await {
                     Ok(scores) => apply_eval_scores(&case, config, &mut result, scores),
                     Err(err) => {
                         if err.is_fatal_for_run()
@@ -761,7 +765,7 @@ impl Worker<'_> {
             result.input.clone_from(&case.input.messages);
         }
         if result.status == CaseStatus::Passed {
-            match evaluate_case_result(case, &result, config, run_id, judge_cache).await {
+            match evaluate_case_result(case, &mut result, config, run_id, judge_cache).await {
                 Ok(mut scores) => {
                     if local_rules {
                         super::executor::scrub_rationales(&mut result, &mut scores);
@@ -886,7 +890,7 @@ async fn run_case_eval(
 
 async fn evaluate_case_result(
     case: &Case,
-    result: &CaseResult,
+    result: &mut CaseResult,
     config: &EvalConfig,
     run_id: &RunId,
     judge_cache: &Arc<Mutex<BoundedCache>>,
@@ -922,7 +926,7 @@ fn judge_cache_key(run_id: &RunId, case: &Case, output: Option<&str>) -> String 
 /// Score a case with the LLM judge, reusing the judgement of an identical output.
 async fn judge_scores(
     case: &Case,
-    result: &CaseResult,
+    result: &mut CaseResult,
     config: &EvalConfig,
     run_id: &RunId,
     judge_cache: &Arc<Mutex<BoundedCache>>,
@@ -933,12 +937,10 @@ async fn judge_scores(
         ));
     }
     let cache_key = judge_cache_key(run_id, case, result.trace.final_output.as_deref());
-    if let Some(mut cached) = judge_cache.lock().await.get(&cache_key).cloned() {
-        // No judge call was made for this result, so it spent no judge tokens.
-        cached.judge_tokens_in = None;
-        cached.judge_tokens_out = None;
+    if let Some(cached) = judge_cache.lock().await.get(&cache_key) {
         return Ok(cached);
     }
+    result.metrics.judge_attempted = true;
     let evaluator = JudgeEvaluator::from_case(
         case,
         config.judge_model.as_deref(),
@@ -1106,6 +1108,32 @@ mod settle_status_tests {
             judge_tokens_in: None,
             judge_tokens_out: None,
         }
+    }
+
+    #[test]
+    fn cached_judge_does_not_add_usage_or_missing_requests() {
+        let mut cache = BoundedCache::new(1);
+        let mut original = scores(vec![], 1.0);
+        original.judge_tokens_in = Some(8);
+        original.judge_tokens_out = Some(0);
+        cache.insert("same".into(), original.clone());
+        let cached = cache.get("same").unwrap();
+        assert_eq!(
+            (cached.judge_tokens_in, cached.judge_tokens_out),
+            (None, None)
+        );
+        let mut first = result();
+        first.metrics.judge_attempted = true;
+        first.metrics.judge_tokens_in = original.judge_tokens_in;
+        first.metrics.judge_tokens_out = original.judge_tokens_out;
+        first.eval_scores = Some(original);
+        let mut second = result();
+        second.eval_scores = Some(cached);
+        let usage = crate::core::UsageV1::collect_usage(&[first.clone(), second.clone()]);
+        assert_eq!((usage.judge.expected, usage.judge.combined()), (1, Some(8)));
+        second.metrics.judge_attempted = true;
+        let usage = crate::core::UsageV1::collect_usage(&[first, second]);
+        assert_eq!((usage.judge.expected, usage.judge.combined()), (2, None));
     }
 
     #[test]

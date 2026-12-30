@@ -148,6 +148,8 @@ impl GeneratorProvider {
 
 #[derive(Debug)]
 pub struct GenerationResult {
+    /// The trace describes the final response. A prior failed request leaves total usage unknown.
+    pub retried: bool,
     pub output: String,
     pub tokens_in: Option<u64>,
     pub tokens_out: Option<u64>,
@@ -256,6 +258,7 @@ async fn generate_custom_model(
         | CustomError::InvalidOutput(message) => GeneratorError::Transient(message),
     })?;
     Ok(GenerationResult {
+        retried: false,
         output,
         tokens_in: None,
         tokens_out: None,
@@ -452,6 +455,7 @@ async fn generate_with_gemini(
                     GeneratorError::Transient("gemini returned empty generation output".to_string())
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body
                     .usage_metadata
@@ -537,6 +541,7 @@ async fn generate_with_openai(
                     GeneratorError::Transient("openai returned empty generation output".to_string())
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|usage| usage.prompt_tokens),
                 tokens_out: body
@@ -631,6 +636,7 @@ async fn generate_with_anthropic(
                     )
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|u| u.input_tokens),
                 tokens_out: body.usage.as_ref().and_then(|u| u.output_tokens),
@@ -669,7 +675,7 @@ async fn generate_with_openrouter(
     let client = shared_client();
     let candidates = openrouter_model_candidates(openrouter_model);
     let mut last_error = None;
-    for candidate in candidates {
+    for (attempt, candidate) in candidates.into_iter().enumerate() {
         let mut messages = Vec::with_capacity(turns.len() + 1);
         if !system.is_empty() {
             messages.push(OpenAiMessage {
@@ -725,6 +731,7 @@ async fn generate_with_openrouter(
                     )
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|u| u.prompt_tokens),
                 tokens_out: body.usage.as_ref().and_then(|u| u.completion_tokens),

@@ -294,8 +294,10 @@ async fn run_case_inner(
                                 source: Some(TraceSource::Observed),
                             });
                             metrics.llm_calls += 1;
-                            metrics.tokens_in = generated.tokens_in;
-                            metrics.tokens_out = generated.tokens_out;
+                            if !generated.retried {
+                                metrics.tokens_in = generated.tokens_in;
+                                metrics.tokens_out = generated.tokens_out;
+                            }
                         }
                         Err(err) => {
                             if err.is_fatal() {

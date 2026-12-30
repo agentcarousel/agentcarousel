@@ -165,12 +165,10 @@ pub fn annotate_run_cost(run: &mut Run, gen_model: &str, judge_model: Option<&st
         Some(p.cost(ti, to))
     });
 
-    let total_cost = match (gen_cost, judge_cost) {
-        (Some(g), Some(j)) => Some(g + j),
-        (Some(g), None) => Some(g),
-        (None, Some(j)) => Some(j),
-        (None, None) => None,
-    };
+    let total_cost = run
+        .summary
+        .usage_v1
+        .and_then(|usage| usage.complete_cost(gen_cost, judge_cost));
 
     run.summary.gen_cost_usd = gen_cost;
     run.summary.judge_cost_usd = judge_cost;

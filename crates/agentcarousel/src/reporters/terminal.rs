@@ -539,38 +539,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         );
     }
 
-    if s.tokens_in.is_some() || s.tokens_out.is_some() {
-        let ti = s.tokens_in.unwrap_or(0);
-        let to = s.tokens_out.unwrap_or(0);
-        println!();
-        println!("  {}", style("Tokens").bold());
-        println!(
-            "    gen   {} in · {} out",
-            style(fmt_tokens(s.tokens_in)).cyan(),
-            style(fmt_tokens(s.tokens_out)).cyan(),
-        );
-        if s.judge_tokens_in.is_some() {
-            println!(
-                "    judge {} in · {} out",
-                style(fmt_tokens(s.judge_tokens_in)).cyan(),
-                style(fmt_tokens(s.judge_tokens_out)).cyan(),
-            );
-        }
-        let total = ti + to + s.judge_tokens_in.unwrap_or(0) + s.judge_tokens_out.unwrap_or(0);
-        println!("    total {}", style(fmt_tokens(Some(total))).cyan().bold());
-        if let Some(cost) = s.total_cost_usd {
-            println!(
-                "    cost  {}",
-                style(format!("${:.4}", cost)).yellow().bold()
-            );
-        }
-        if let Some(m) = s.mean_tokens_per_judged_case {
-            println!(
-                "    avg   {} per judged case",
-                style(fmt_tokens(Some(m))).dim()
-            );
-        }
-    }
+    print_token_usage(s);
 
     if verbose
         && !run
@@ -675,22 +644,49 @@ pub fn print_terminal_summary(run: &Run) {
         println!("{}", style(error_line).yellow());
     }
 
-    if run.summary.tokens_in.is_some() || run.summary.tokens_out.is_some() {
-        let ti = run.summary.tokens_in.unwrap_or(0);
-        let to = run.summary.tokens_out.unwrap_or(0);
-        let total = ti + to;
-        let mut parts = vec![
-            format!("total={}", total),
-            format!("in={}", ti),
-            format!("out={}", to),
-        ];
-        if let Some(m) = run.summary.mean_tokens_per_judged_case {
-            parts.push(format!("avg_per_judged={}", m));
+    print_token_usage(&run.summary);
+}
+
+fn print_token_usage(s: &crate::core::RunSummary) {
+    let Some(usage) = s.usage_v1 else {
+        return;
+    };
+    if [
+        s.tokens_in,
+        s.tokens_out,
+        s.judge_tokens_in,
+        s.judge_tokens_out,
+    ]
+    .iter()
+    .all(Option::is_none)
+    {
+        return;
+    }
+    println!("  {}", style("Tokens").cyan().bold());
+    for (name, role) in [("Generator", usage.generator), ("Judge", usage.judge)] {
+        if role.expected == 0 {
+            continue;
         }
+        let count = |v: Option<u64>| v.map_or_else(|| "unavailable".to_owned(), |n| n.to_string());
         println!(
-            "{}",
-            style(format!("🪙  tokens: {}", parts.join(", "))).dim()
+            "    {name} · input {} · output {}",
+            count(role.input.total),
+            count(role.output.total)
         );
+    }
+    if let Some(total) = usage.combined() {
+        println!("    Total {}", fmt_tokens(Some(total)));
+    } else {
+        println!(
+            "    {}",
+            style("⚠ Total unavailable · incomplete token counts").yellow()
+        );
+    }
+    if let Some(cost) = s.total_cost_usd {
+        println!("    Cost ${cost:.4}");
+    }
+    if let Some(mean) = s.mean_tokens_per_judged_case {
+        println!("    Generator average {mean} per executed case");
     }
 }
 

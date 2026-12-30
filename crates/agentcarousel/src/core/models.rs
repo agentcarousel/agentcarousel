@@ -543,6 +543,10 @@ pub enum StepKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Metrics {
+    #[serde(skip)]
+    pub judge_attempted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_v1: Option<super::UsageV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_plan: Option<super::OutcomePlan>,
     /// Additive history and run.json extension. Absent for older and unexecuted cases.
@@ -671,7 +675,10 @@ pub enum ScoreSource {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(remote = "Self")]
 pub struct RunSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_v1: Option<super::UsageV1>,
     /// Derived from a known plan and original settlements. Absent for aggregate-only history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reliability: Option<super::reliability::Report>,

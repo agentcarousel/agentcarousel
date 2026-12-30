@@ -835,15 +835,19 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     }
     let _ = writeln!(md);
 
+    let token_pair = |input: Option<u64>, output: Option<u64>| {
+        let count = |v: Option<u64>| v.map_or_else(|| "unavailable".to_owned(), |n| n.to_string());
+        (input.is_some() || output.is_some())
+            .then(|| format!("{} in / {} out", count(input), count(output)))
+    };
     // Models section
     if s.generator_model.is_some() || s.judge_model.is_some() {
         let _ = writeln!(md, "### Models");
         let _ = writeln!(md);
         if let Some(gen_model) = s.generator_model.as_ref() {
-            let gen_tokens = match (s.tokens_in, s.tokens_out) {
-                (Some(i), Some(o)) => format!("  ({i} in / {o} out tokens)"),
-                _ => String::new(),
-            };
+            let gen_tokens = token_pair(s.tokens_in, s.tokens_out)
+                .map(|pair| format!("  ({pair} tokens)"))
+                .unwrap_or_default();
             let gen_cost = s
                 .gen_cost_usd
                 .map(|c| format!("  · ${c:.4}"))
@@ -852,10 +856,9 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
             let _ = writeln!(md, "- **Generator:** `{gen_model}`{gen_tokens}{gen_cost}");
         }
         if let Some(judge_model) = s.judge_model.as_ref() {
-            let judge_tokens = match (s.judge_tokens_in, s.judge_tokens_out) {
-                (Some(i), Some(o)) => format!("  ({i} in / {o} out tokens)"),
-                _ => String::new(),
-            };
+            let judge_tokens = token_pair(s.judge_tokens_in, s.judge_tokens_out)
+                .map(|pair| format!("  ({pair} tokens)"))
+                .unwrap_or_default();
             let judge_cost = s
                 .judge_cost_usd
                 .map(|c| format!("  · ${c:.4}"))
@@ -868,11 +871,11 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
         }
         let _ = writeln!(md);
     } else {
-        if let (Some(gin), Some(gout)) = (s.tokens_in, s.tokens_out) {
-            let _ = writeln!(md, "- Generator tokens: {gin} in / {gout} out");
+        if let Some(pair) = token_pair(s.tokens_in, s.tokens_out) {
+            let _ = writeln!(md, "- Generator tokens: {pair}");
         }
-        if let (Some(jin), Some(jout)) = (s.judge_tokens_in, s.judge_tokens_out) {
-            let _ = writeln!(md, "- Judge tokens: {jin} in / {jout} out");
+        if let Some(pair) = token_pair(s.judge_tokens_in, s.judge_tokens_out) {
+            let _ = writeln!(md, "- Judge tokens: {pair}");
         }
         if let Some(cost) = s.gen_cost_usd {
             let _ = writeln!(md, "- Generator cost: ${cost:.4}");

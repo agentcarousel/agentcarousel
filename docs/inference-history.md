@@ -176,3 +176,41 @@ GROUP BY run_id, stage, source, requested_model, model_digest, outcome;
 | [history_origins_v1](../crates/agentcarousel/src/reporters/origins.sql) | History view installed on run save. Distinguishes fixture, offline, recorded, fresh and unknown execution from workload origin. Old unlabeled inputs remain unknown. This version grants no row operational eligibility. |
 
 A conflicting plan for a known spin is rejected. A failed measurement write warns on stderr. Check private storage, file permissions, free space and schema. Preserve the original result and report the gap. Never substitute zero or rerun a model to reconstruct a missing observation. The index does not cover direct hosted adapters, hidden calls inside external agents or historical backfill.
+
+## Read token totals in saved runs
+
+Use `summary.usage_v1` to check each direction separately. In this synthetic example a generator reports three input tokens on the first repetition and four on the second. Neither response gives an output count. Local rules handle both evaluations.
+
+```json
+{
+  "generator": {
+    "expected": 2,
+    "input": { "observed": 2, "total": 7 },
+    "output": { "observed": 0 }
+  },
+  "judge": {
+    "expected": 0,
+    "input": { "observed": 0 },
+    "output": { "observed": 0 }
+  }
+}
+```
+
+The terminal shows the known count and warns when it cannot add the two directions.
+
+```text
+Tokens
+  Generator · input 7 · output unavailable
+  ⚠ Total unavailable · incomplete token counts
+```
+
+| Field | Type and meaning |
+| --- | --- |
+| `expected` | Unsigned 64-bit count of executed repetitions for generator coverage or uncached judge evaluations for judge coverage. Skips add neither. A failed evaluation can leave a gap. These counts cannot establish the number of HTTP requests. |
+| `input.observed`, `output.observed` | Unsigned 64-bit counts of records with a measurement in that direction. Input coverage here is 2/2 [100%] and output coverage is 0/2 [0%]. |
+| `input.total`, `output.total` | Optional unsigned 64-bit sums in tokens. Zero requires an actual measurement. Missing usage on any required request, including a retry, or an overflowing sum leaves that total unavailable. |
+| `summary.tokens_in`, `summary.tokens_out`, `summary.judge_tokens_in`, `summary.judge_tokens_out` | Optional copies of the corresponding run totals. For repeated evaluations, `metrics.usage_v1` holds case sums and coverage. Scalar token fields in case metrics hold integer means rounded down over the corresponding records. The example has a case input mean of 3 and a run input sum of 7. |
+| `summary.mean_tokens_per_judged_case` | Historical field name for complete generator input plus output divided by executed cases, rounded down. |
+| `gen_cost_usd`, `judge_cost_usd`, `total_cost_usd` | Optional floating-point estimates in US dollars. Each role needs both directions and a model price. A combined estimate requires every applicable role. |
+
+A summary with one observed output for two expected records and a claimed output total of zero is invalid. The typed reader rejects that combination. A saved summary without `usage_v1` may contain partial sums or zeros supplied by older writers. The reader withholds those summary counts, means and costs in memory and leaves the original file unchanged. Separate permissions govern the [inference index](#query-a-spins-inference-measurements).

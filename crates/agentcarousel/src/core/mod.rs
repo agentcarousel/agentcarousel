@@ -10,6 +10,8 @@ pub mod reliability;
 pub use outcomes::{OutcomeCounts, OutcomePlan, OutcomeSummary};
 pub mod retry;
 pub mod tls;
+mod usage;
+pub use usage::{RoleUsage, TokenCoverage, UsageV1};
 
 pub use judge_provider::{judge_key_candidates, judge_provider_from_model, JudgeProvider};
 pub use model_pricing::{
