@@ -54,10 +54,9 @@ fn record_eval(root: &Path, history: &Path) -> String {
         .current_dir(root)
         .env("AGENTCAROUSEL_HISTORY_DB", history)
         .args([
-            "eval",
+            "run",
             "fixtures/evidence-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--filter",
             "evidence-demo/tool-case",
             "--json",

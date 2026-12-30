@@ -11,7 +11,7 @@ use super::GlobalOptions;
 
 /// Browse past runs and inspect individual results.
 ///
-/// Every run from agc eval is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
+/// Every run from agc run is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
 #[derive(Debug, Parser)]
 pub struct ReportArgs {
     /// Config file (defaults to ./agentcarousel.toml).

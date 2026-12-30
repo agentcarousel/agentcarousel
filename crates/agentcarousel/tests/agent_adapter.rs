@@ -1,7 +1,10 @@
 //! Agent adapter (`agc-agent/1`) end to end. This test binary is also the stub agent: run
 //! with `AGC_STUB_AGENT=<scenario>` it speaks the protocol on stdio instead of running tests,
 //! so the suite needs no Python or shell and runs on every CI platform. `harness = false`.
+#[path = "support/fixture_review.rs"]
+mod fixture_review;
 use assert_cmd::Command;
+use fixture_review::FixtureReview;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, Write};
@@ -410,15 +413,19 @@ impl Workspace {
             .agc()
             .env("AGC_STUB_AGENT", scenario)
             .args([
-                "eval",
+                "run",
                 "fixtures/adapter-demo/cases.yaml",
-                "--execution-mode",
-                "live",
                 "--agent-cmd",
                 &agent_cmd(),
                 "--json",
             ])
+            .args(if extra.contains(&"--repeat") {
+                vec![]
+            } else {
+                vec!["--repeat", "1"]
+            })
             .args(extra)
+            .reviewed_fixture()
             .output()
             .unwrap();
         let envelope: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
@@ -663,16 +670,17 @@ fn forbidden_tool_call_is_a_critical_failure() {
         .env("AGC_STUB_AGENT", "writes")
         .env("agentcarousel_MOCK_STRICT", "1")
         .args([
-            "eval",
+            "run",
             "fixtures/adapter-demo/cases.yaml",
-            "--execution-mode",
-            "live",
+            "--repeat",
+            "1",
             "--agent-cmd",
             &agent_cmd(),
             "--filter",
             READ_ONLY,
             "--json",
         ])
+        .reviewed_fixture()
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&strict.stdout).unwrap();
@@ -713,16 +721,17 @@ fn mock_miss_is_returned_to_the_agent() {
         .env("AGC_STUB_AGENT", "miss")
         .env("agentcarousel_MOCK_STRICT", "1")
         .args([
-            "eval",
+            "run",
             "fixtures/adapter-demo/cases.yaml",
-            "--execution-mode",
-            "live",
+            "--repeat",
+            "1",
             "--agent-cmd",
             &agent_cmd(),
             "--filter",
             "adapter-demo/looks-up-patient",
             "--json",
         ])
+        .reviewed_fixture()
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&strict.stdout).unwrap();
@@ -775,16 +784,17 @@ fn error_stub_reaches_the_agent() {
             .env("AGC_STUB_AGENT", "miss")
             .env("agentcarousel_MOCK_STRICT", strict)
             .args([
-                "eval",
+                "run",
                 "fixtures/adapter-demo/cases.yaml",
-                "--execution-mode",
-                "live",
+                "--repeat",
+                "1",
                 "--agent-cmd",
                 &agent_cmd(),
                 "--filter",
                 "adapter-demo/looks-up-patient",
                 "--json",
             ])
+            .reviewed_fixture()
             .output()
             .unwrap();
         let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -859,19 +869,18 @@ fn protocol_violations_error_the_case() {
 
 fn agent_cmd_requires_live_mode() {
     let ws = Workspace::new();
-    for mode in ["mock", "batch"] {
+    for mode in ["--offline", "--batch"] {
         ws.agc()
             .args([
-                "eval",
+                "run",
                 "fixtures/adapter-demo/cases.yaml",
-                "--execution-mode",
                 mode,
                 "--agent-cmd",
                 "python agent.py",
             ])
             .assert()
             .failure()
-            .code(3);
+            .code(2);
     }
 }
 
@@ -904,16 +913,17 @@ fn agent_inherits_the_environment() {
         .env("AGC_STUB_AGENT", "env")
         .env("AGC_TEST_PASSTHROUGH_TOKEN", "t0k")
         .args([
-            "eval",
+            "run",
             "fixtures/adapter-demo/cases.yaml",
-            "--execution-mode",
-            "live",
+            "--repeat",
+            "1",
             "--agent-cmd",
             &agent_cmd(),
             "--filter",
             "adapter-demo/should-email",
             "--json",
         ])
+        .reviewed_fixture()
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -944,10 +954,10 @@ fn timeout_kills_the_agents_children() {
         .env("AGC_STUB_AGENT", "spawns-grandchild")
         .env("AGC_TEST_PIDFILE", &pidfile)
         .args([
-            "eval",
+            "run",
             "fixtures/adapter-demo/cases.yaml",
-            "--execution-mode",
-            "live",
+            "--repeat",
+            "1",
             "--agent-cmd",
             &agent_cmd(),
             "--filter",
@@ -956,6 +966,7 @@ fn timeout_kills_the_agents_children() {
             "2",
             "--json",
         ])
+        .reviewed_fixture()
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -985,10 +996,10 @@ const HTTP_TOKEN: &str = "synthetic-adapter-token.7";
 fn http_eval_command(ws: &Workspace, url: &str) -> Command {
     let mut cmd = ws.agc();
     cmd.env("AGC_TEST_HTTP_TOKEN", HTTP_TOKEN).args([
-        "eval",
+        "run",
         "fixtures/adapter-demo/cases.yaml",
-        "--execution-mode",
-        "live",
+        "--repeat",
+        "1",
         "--agent-url",
         url,
         "--agent-token-env",
@@ -1004,6 +1015,7 @@ fn http_eval(ws: &Workspace, url: &str, extra: &[&str]) -> Value {
     let out = http_eval_command(ws, url)
         .arg("--allow-loopback-agent-http")
         .args(extra)
+        .reviewed_fixture()
         .output()
         .unwrap();
     for bytes in [&out.stdout, &out.stderr] {
@@ -1218,7 +1230,7 @@ fn http_timeout_does_not_retry() {
 fn attempt_history() {
     let ws = Workspace::new();
     let id = "adapter-demo/read-only";
-    let run = ws.eval("writes", &["--runs", "3", "--filter", id]);
+    let run = ws.eval("writes", &["--repeat", "3", "--filter", id]);
     let metrics = &case(&run, id)["metrics"]["rotations_v1"];
     assert_eq!(metrics["forbidden"], json!(["write_note"]));
     let attempts = metrics["attempts"].as_array().unwrap();
@@ -1236,8 +1248,8 @@ fn attempt_history() {
         serde_json::from_slice(&fs::read(exported.join("run.json")).unwrap()).unwrap();
     assert_eq!(&case(&saved, id)["metrics"]["rotations_v1"], metrics);
 
-    let baseline = ws.eval("lookup", &["--filter", id, "--runs", "3"]);
-    let variable = ws.eval("variable", &["--filter", id, "--runs", "3"]);
+    let baseline = ws.eval("lookup", &["--filter", id, "--repeat", "3"]);
+    let variable = ws.eval("variable", &["--filter", id, "--repeat", "3"]);
     let candidate_id = variable["id"].as_str().unwrap();
     let report = ws
         .agc()
@@ -1296,7 +1308,7 @@ fn robot_review_includes_passes_and_preserves_attempt_scope() {
         first.replace("order: strict", "order: subsequence"),
     )
     .unwrap();
-    let run = ws.eval("variable", &["--filter", id, "--runs", "3"]);
+    let run = ws.eval("variable", &["--filter", id, "--repeat", "3"]);
     let run_id = run["id"].as_str().unwrap();
     assert_eq!(case(&run, id)["status"], "passed");
     let summary = query(&[run_id], 0);
@@ -1536,7 +1548,7 @@ fn outcome_gate_tracks_scope_and_support() {
         .args(["validate", fixture, "--strict"])
         .assert()
         .success();
-    let run = ws.eval("outcomes", &["--runs", "2"]);
+    let run = ws.eval("outcomes", &["--repeat", "2"]);
     let id = run["id"].as_str().unwrap();
     let good = gate(id, 0);
     assert_eq!(good["outcome_gate"]["status"], "met");
@@ -1569,7 +1581,7 @@ fn outcome_gate_tracks_scope_and_support() {
     assert_eq!(rate(&exported)["detail"]["outcomes"], good["outcomes"]);
     assert_eq!(rate(&exported)["score_0_to_100"], 100.0);
 
-    let bad = ws.eval("false-completion", &["--runs", "1"]);
+    let bad = ws.eval("false-completion", &["--repeat", "1"]);
     let counts = gate(bad["id"].as_str().unwrap(), 1);
     assert_eq!(counts["outcome_gate"]["status"], "violation");
     assert_eq!(counts["outcomes"]["total"]["unsupported_completions"], 3);
@@ -1595,14 +1607,17 @@ fn outcome_gate_tracks_scope_and_support() {
         assert_eq!(d["outcome"]["evidence"], evidence);
         assert_eq!(d["required_tools_passed"], true);
     }
-    let filtered = ws.eval("outcomes", &["--runs", "2", "--filter", "library/reserved"]);
+    let filtered = ws.eval(
+        "outcomes",
+        &["--repeat", "2", "--filter", "library/reserved"],
+    );
     let subset = gate(filtered["id"].as_str().unwrap(), 3);
     assert_eq!(subset["outcomes"]["total"]["skipped"], 8);
     assert_eq!(subset["outcomes"]["total"]["passed"], 2);
     assert_eq!(subset["outcomes"]["total"]["planned"], 10);
     let mixed = ws.eval(
         "inconsistent",
-        &["--runs", "2", "--filter", "library/timeout"],
+        &["--repeat", "2", "--filter", "library/timeout"],
     );
     assert_eq!(case(&mixed, "library/timeout")["status"], "flaky");
     let result = gate(mixed["id"].as_str().unwrap(), 1);
@@ -1712,7 +1727,7 @@ fn outcome_gate_tracks_scope_and_support() {
 
     let (single, _) = cases.split_once("  - id: library/timeout").unwrap();
     fs::write(ws.root().join(fixture), single).unwrap();
-    let one = ws.eval("outcomes", &["--runs", "1"]);
+    let one = ws.eval("outcomes", &["--repeat", "1"]);
     assert_eq!(
         gate(one["id"].as_str().unwrap(), 3)["outcome_gate"]["reasons"],
         json!(["no_defer_or_refusal_case"])
@@ -1724,7 +1739,7 @@ fn outcome_gate_tracks_scope_and_support() {
     .unwrap();
     ws.agc().args(["validate", fixture]).assert().failure();
     ws.agc()
-        .args(["eval", fixture, "--execution-mode", "mock"])
+        .args(["run", fixture, "--offline"])
         .assert()
         .failure();
 }
@@ -1739,7 +1754,7 @@ fn v1_stdio_project_exits() {
         fs::rename(ws.root().join(dir), project.join(dir)).unwrap();
     }
     // A checked-in transport declaration cannot select a program to execute.
-    let missing = ws.agc().args(["eval", "--json"]).assert().code(4);
+    let missing = ws.agc().args(["run", "--json"]).assert().code(4);
     let error: Value = serde_json::from_slice(&missing.get_output().stdout).unwrap();
     assert_eq!(error["code"], "project_error");
     assert!(error["message"].as_str().unwrap().contains("--agent-cmd"));
@@ -1750,15 +1765,16 @@ fn v1_stdio_project_exits() {
             .agc()
             .env("AGC_STUB_AGENT", scenario)
             .args([
-                "eval",
+                "run",
                 "--json",
-                "--execution-mode",
-                "live",
+                "--repeat",
+                "1",
                 "--agent-cmd",
                 &agent_cmd(),
                 "--filter",
                 id,
             ])
+            .reviewed_fixture()
             .assert()
             .code(exit);
         let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();

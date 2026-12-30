@@ -325,7 +325,7 @@ fn compare_validates_limits_before_looking_up_runs() {
             .current_dir(dir)
             .env("HOME", dir)
             .env("XDG_CONFIG_HOME", dir)
-            .args(["carousel", "--replay", "--json"])
+            .args(["carousel", "--offline", "--suite", "fixtures", "--json"])
             .assert()
             .code(3);
     }
@@ -515,4 +515,35 @@ fn compare_finds_the_previous_matching_skill_beyond_unrelated_runs() {
         let missing = compare(dir, &["current"], 5);
         assert_eq!(missing["error"]["code"], "no_baseline");
     }
+}
+
+#[test]
+fn compare_fails_when_an_unscored_test_stops_passing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save(dir, "passing", &[case("demo/check", "passed")]);
+    save(dir, "failing", &[case("demo/check", "failed")]);
+    compare(dir, &["tag", "passing", "--name", "reference"], 0);
+    let result = compare(dir, &["--latest", "--baseline", "reference"], 1);
+    let data = &result["data"];
+    assert_eq!(result["ok"], true);
+    assert_eq!(data["pass_rate_delta"], -1.0);
+    assert_eq!(data["regression"], true);
+    assert_eq!(data["cases"][0]["regression"], true);
+    assert_eq!(data["cases"][0]["pass_rate_delta"], -1.0);
+    assert!(data["overall_effectiveness_delta"].is_null());
+    assert!(data["cases"][0]["delta"].is_null());
+    assert_eq!(data["samples_current"], json!([]));
+    assert!(data["p_value"].is_null());
+
+    for id in ["passing", "failing"] {
+        let result = compare(dir, &[id, "--baseline", "failing"], 0);
+        assert_eq!(result["data"]["regression"], false);
+    }
+    let at_limit = compare(
+        dir,
+        &["failing", "--baseline", "passing", "--threshold", "1"],
+        0,
+    );
+    assert_eq!(at_limit["data"]["regression"], false);
 }

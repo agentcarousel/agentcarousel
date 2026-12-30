@@ -3,6 +3,15 @@ use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
 fn invoke(root: &Path, args: &[&str], exit: i32, trust: Option<&str>) -> Value {
+    let v = call(root, args, exit, trust);
+    if args[0] == "carousel" && (args.contains(&"--preview") || exit == 6) {
+        let mut alias = args.to_vec();
+        alias[0] = "run";
+        assert_eq!(v, call(root, &alias, exit, trust));
+    }
+    v
+}
+fn call(root: &Path, args: &[&str], exit: i32, trust: Option<&str>) -> Value {
     let mut c = Command::new(env!("CARGO_BIN_EXE_agc"));
     c.current_dir(root)
         .env_clear()
@@ -78,7 +87,7 @@ fn approved_skill() {
     let request = server
         .mock("POST", "/api/generate")
         .with_body(r#"{"response":"Hello!","done":true}"#)
-        .expect(3)
+        .expect(6)
         .create();
     let url = server.url();
     let args = [
@@ -115,12 +124,27 @@ fn approved_skill() {
         invoke(
             root,
             &[&args[..8], &[arg, value, "--preview"]].concat(),
-            4,
+            if value == "0" { 2 } else { 4 },
             None,
         );
     }
     assert!(!root.join("history.db").exists());
     let result = invoke(root, &run, 0, None);
+    let mut alias = run.clone();
+    alias[0] = "run";
+    let again = invoke(root, &alias, 0, None);
+    assert_ne!(result["run_id"], again["run_id"]);
+    assert_ne!(result["archive"], again["archive"]);
+    let verify = |v: &Value| {
+        let mut check = v["verification"].clone();
+        assert_eq!(check["evidence"], v["archive"]);
+        check.as_object_mut().unwrap().remove("evidence");
+        check
+    };
+    assert_eq!(verify(&result), verify(&again));
+    for key in ["mode", "cases", "planned", "started", "diagnostics", "ok"] {
+        assert_eq!(result[key], again[key], "{key}");
+    }
     assert_eq!(result["started"], 3);
     assert_eq!(result["baseline_created"], false);
     request.assert();
@@ -135,7 +159,7 @@ fn trusted_agent() {
         .mock("POST", "/agent")
         .with_header("content-type", "application/json")
         .with_body(r#"[{"type":"final","output":"Hello!"}]"#)
-        .expect(5)
+        .expect(10)
         .create();
     invoke(
         root,
@@ -167,6 +191,11 @@ fn trusted_agent() {
     .concat();
     assert_eq!(invoke(root, &run, 6, None)["started"], 0);
     let result = invoke(root, &run, 0, trust["integration_sha256"].as_str());
+    let mut alias = run.clone();
+    alias[0] = "run";
+    let again = invoke(root, &alias, 0, trust["integration_sha256"].as_str());
+    assert_ne!(result["run_id"], again["run_id"]);
+    assert_eq!(result["cases"], again["cases"]);
     assert_eq!(result["started"], 5);
     assert_eq!(result["rotations"], 5);
     assert!(result["run_id"].is_string());

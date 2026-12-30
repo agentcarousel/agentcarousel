@@ -36,7 +36,7 @@ jobs:
           suite=examples/skills/parcel-review
           if ! git cat-file -e "$BASE:$suite" 2>/dev/null; then suite=skills/parcel-review; fi
           git archive "$BASE:$suite" | tar -x -C "$project"
-          (cd "$project" && "$exe" carousel --replay --json)
+          (cd "$project" && "$exe" carousel --offline --suite fixtures --json)
           mv "$project/.agc/evidence" "$RUNNER_TEMP/reference"
           project="$RUNNER_TEMP/current"
           mkdir "$project"
@@ -44,7 +44,7 @@ jobs:
           mv "$RUNNER_TEMP/reference" "$project/.agc/evidence"
           export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/current.db"
           cd "$project"
-          "$exe" carousel --replay --json --require-baseline
+          "$exe" carousel --offline --suite fixtures --json --require-baseline
       - name: Retain replay evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

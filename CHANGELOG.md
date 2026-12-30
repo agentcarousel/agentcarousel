@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.0 — Unreleased
+
+- Run tests with `agc carousel` or `agc run`. Use `--repeat N` for the total number of repetitions per test and mode. Fresh runs default to five.
+- Review the [command migration guide](docs/command-migration.md) before updating automation. Try `agc run --offline --example` without a model.
+
 ## 0.19.1 — Unreleased
 
 - `agc compare` exits 1 when a matched case's pass rate drops beyond the configured threshold, even without effectiveness scores. A drop exactly at the threshold is allowed.

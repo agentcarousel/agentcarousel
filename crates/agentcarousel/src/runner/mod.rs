@@ -50,7 +50,7 @@ pub use tracer::{scrub_case_results, SecretScrubber};
 /// - `Live` (`live`): call the configured generator provider or agent (may require API keys).
 /// - `Batch` (`batch`): submit all cases to the provider's async batch API.
 ///
-/// This is also the `agc eval --execution-mode` value. Variant doc comments become CLI help, so
+/// This is the internal generator selection. Variant doc comments become CLI help, so
 /// per-variant docs live here, not on the variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum GenerationMode {
@@ -256,7 +256,9 @@ pub(crate) async fn run_eval_with_prompt(
     }
     tracer::scrub_case_results(&mut results);
     let summary = aggregation::build_summary(&results);
-    let git_sha = git_revision::resolve_git_sha();
+    let git_sha = (!config.runner.offline)
+        .then(git_revision::resolve_git_sha)
+        .flatten();
 
     Run {
         id: run_id,

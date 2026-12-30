@@ -626,12 +626,12 @@ pub struct RubricScore {
     #[serde(default, skip_serializing_if = "is_false")]
     pub critical: bool,
     /// The LLM judge's own score for this item, recorded whenever the judge scored it, including
-    /// when a failing `auto_check` overrode it. Averaged across `--runs`.
+    /// when a failing `auto_check` overrode it. Averaged across `--repeat`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_score: Option<f32>,
     /// Outcome of the item's `auto_check`, when it has one and the judge also ran. With
     /// `judge_score` this pairs the deterministic and judged outcome of one item, so the two
-    /// can be compared. Across `--runs`, `true` only if the check passed in every run.
+    /// can be compared. Across `--repeat`, `true` only if the check passed in every run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_check_passed: Option<bool>,
 }

@@ -1,6 +1,8 @@
 //! Project sources, runtime sessions and local execution.
 mod catalog;
 mod command;
+pub(crate) use command::Args as DirectoryArgs;
+pub(crate) use review::Kind;
 mod design;
 mod docker;
 mod driver;
@@ -15,8 +17,7 @@ mod review;
 mod run;
 mod terminal;
 
-/// Route only the directory workflow. Let the existing parser handle legacy
-/// configurations, replay, adapter flags and commands not belonging to it.
+/// Route directory setup, discovery and review. Run arguments come from the CLI.
 pub(crate) fn run_project() -> Option<i32> {
     let argv = std::env::args_os()
         .map(|x| x.into_string().ok())
@@ -33,14 +34,20 @@ pub(crate) fn run_project() -> Option<i32> {
             return Some(code);
         }
     };
+    Some(execute(args))
+}
+/// Execute validated directory arguments, preserving the runtime exit and output.
+pub(crate) fn execute(args: DirectoryArgs) -> i32 {
     if args.no_color || std::env::var_os("NO_COLOR").is_some() {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);
     }
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .ok()?;
+    else {
+        return 4;
+    };
     let (code, mut body) = match rt.block_on(async {
         tokio::select! {
             response = command::execute(&args)=>response,
@@ -89,7 +96,7 @@ pub(crate) fn run_project() -> Option<i32> {
     } else {
         println!("{}", report::text(&body));
     }
-    Some(code)
+    code
 }
 mod attempt;
 mod baseline;

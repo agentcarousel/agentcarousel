@@ -4,37 +4,19 @@ use super::{
     *,
 };
 use crate::core::{ExecutionTrace, StepKind, TraceSource};
-use clap::Parser;
-use std::{fs, io::IsTerminal};
+use std::fs;
 
 const EXAMPLE: &str = include_str!("../../../examples/offline/offline.json");
 const PIN: &str = include_str!("../../../examples/offline/offline.sha256");
 
 /// Closed replay options. No target configuration or executable options.
 /// Omitted repeat uses all distinct observations in each equal-sized group.
-#[derive(Parser)]
-#[command(disable_help_flag = true)]
 struct Options {
-    #[arg(value_parser=["carousel","run"])]
-    command: String,
-    #[arg(long, required = true)]
-    offline: bool,
-    #[arg(long)]
     example: bool,
-    #[arg(long)]
-    json: bool,
-    #[arg(long)]
-    no_color: bool,
-    #[arg(long)]
-    ci: bool,
-    #[arg(long)]
+    preview: bool,
     repeat: Option<usize>,
-    #[arg(long)]
     filter: Option<String>,
-    #[arg(long)]
     tag: Option<String>,
-    #[arg(long,value_parser=["none"])]
-    tools: Option<String>,
 }
 
 /// One reviewed target revision and mode. The suite digest covers all inputs,
@@ -105,32 +87,43 @@ fn integrity() -> Problem {
     )
 }
 
-/// Intercept both spellings before completion, runtime discovery or global setup.
-pub(in crate::cli) fn dispatch() -> Option<i32> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !args.iter().any(|s| s == "--offline")
-        || !args
-            .iter()
-            .find(|s| !s.to_string_lossy().starts_with('-'))
-            .is_some_and(|s| s == "run" || s == "carousel")
-    {
-        return None;
-    }
-    let json = args.iter().any(|s| s == "--json") || !std::io::stdout().is_terminal();
-    if args.iter().any(|s| s == "--no-color") {
-        console::set_colors_enabled(false);
-        console::set_colors_enabled_stderr(false);
-    }
-    let result = Options::try_parse()
-        .map_err(|_| {
-            Problem(
-                2,
-                "offline-conflict",
-                "Use --offline alone or with --tools none. Remove live options.".into(),
-            )
-        })
-        .and_then(replay);
-    Some(match result {
+/// Score only the local bundle. The command has already rejected live settings.
+pub(in crate::cli) fn dispatch(
+    example: bool,
+    selection: &crate::cli::planning::Options,
+    json: bool,
+) -> i32 {
+    let options = Options {
+        example,
+        preview: selection.preview,
+        repeat: selection.repeat.map(|n| n as usize),
+        filter: selection.filter.clone(),
+        tag: selection.tag.clone(),
+    };
+    match replay(options) {
+        Ok(report) if selection.preview => {
+            let n = report.total / report.repeat;
+            if json {
+                println!(
+                    "{}",
+                    json!({"status":"preview","replay":true,"started":0,"selected":n,"repeat":report.repeat,"planned":report.total,"suite_sha256":report.suite_sha256})
+                )
+            } else {
+                let ui = Layout::stdout();
+                println!(
+                    "{}\n{}\n{}\n{}",
+                    ui.heading("Offline preview"),
+                    ui.field("Selected tests", &n.to_string(), None),
+                    ui.field("Repetitions", &report.repeat.to_string(), None),
+                    ui.field(
+                        "Planned",
+                        &format!("{} saved responses", report.total),
+                        None
+                    )
+                );
+            }
+            0
+        }
         Ok(report) => {
             if json {
                 println!("{}", json!(report))
@@ -140,13 +133,9 @@ pub(in crate::cli) fn dispatch() -> Option<i32> {
             report.exit
         }
         Err(Problem(exit, code, message)) => {
-            let next = if code == "missing-source" || args.iter().any(|s| s == "--example") {
+            let next = if code == "missing-source" || example {
                 "agc run --offline --example"
-            } else if code == "insufficient-records"
-                && !args
-                    .iter()
-                    .any(|s| s == "--repeat" || s.to_string_lossy().starts_with("--repeat="))
-            {
+            } else if code == "insufficient-records" && selection.repeat.is_none() {
                 "agc run --offline --repeat 1"
             } else {
                 "agc run --offline"
@@ -171,7 +160,7 @@ pub(in crate::cli) fn dispatch() -> Option<i32> {
             }
             exit
         }
-    })
+    }
 }
 
 fn local(path: &str) -> Check<String> {
@@ -412,6 +401,9 @@ fn replay(options: Options) -> Check<Report> {
         exit: 0,
         rescores: Vec::new(),
     };
+    if options.preview {
+        return Ok(report);
+    }
     let origin = match b.source {
         SourceKind::Recorded => "recorded response",
         SourceKind::Synthetic => "synthetic response",

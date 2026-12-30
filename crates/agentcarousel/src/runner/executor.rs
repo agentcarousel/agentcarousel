@@ -24,19 +24,11 @@ pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfi
         .is_some_and(|items| !items.is_empty());
     let outcome_case = case.expected.outcome().ok().flatten().map(|_| case.clone());
     let mut result = if rubric {
-        let mut result = run_case_inner(case.clone(), mock_engine, config, false, None).await;
+        let mut result = run_case_inner(case.clone(), mock_engine, config, false, None, None).await;
         if result.status == CaseStatus::Passed {
             match RulesEvaluator.evaluate(&case, &result) {
                 Ok(mut scores) => {
-                    // The test runner checks the original trace. A failing pattern can
-                    // quote matched output, so scrub it before storing the rationale.
-                    for item in &mut scores.rubric_scores {
-                        if let Some(text) = &mut item.rationale {
-                            let (clean, changed) = SecretScrubber.scrub_string(text);
-                            *text = clean;
-                            result.trace.redacted |= changed;
-                        }
-                    }
+                    scrub_rationales(&mut result, &mut scores);
                     if !scores.passed {
                         result.status = CaseStatus::Failed;
                         result.error = Some("A deterministic check failed.".into());
@@ -58,7 +50,7 @@ pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfi
         }
         result
     } else {
-        run_case_inner(case, mock_engine, config, true, None).await
+        run_case_inner(case, mock_engine, config, true, None, None).await
     };
     Tracer::new(SecretScrubber).scrub_trace(&mut result.trace);
     if let Some(case) = outcome_case {
@@ -73,6 +65,18 @@ pub async fn run_case(case: Case, mock_engine: &MockEngine, config: &RunnerConfi
     result
 }
 
+pub(super) fn scrub_rationales(result: &mut CaseResult, scores: &mut crate::core::EvalScores) {
+    // The test runner checks the original trace. A failing pattern can
+    // quote matched output, so scrub it before storing the rationale.
+    for item in &mut scores.rubric_scores {
+        if let Some(text) = &mut item.rationale {
+            let (clean, changed) = SecretScrubber.scrub_string(text);
+            *text = clean;
+            result.trace.redacted |= changed;
+        }
+    }
+}
+
 /// Same execution path as [`run_case`](crate::run_case) but skips embedded rules scoring
 /// (used by the eval harness before attaching evaluator scores).
 pub async fn run_case_unscored(
@@ -80,6 +84,8 @@ pub async fn run_case_unscored(
     mock_engine: &MockEngine,
     config: &RunnerConfig,
     generator_unavailable: Option<Arc<AtomicBool>>,
+    repetition: Option<u32>,
+    local_rules: bool,
     variants: &mut crate::core::ResponseVariants,
 ) -> CaseResult {
     let mut result = run_case_inner(
@@ -88,9 +94,14 @@ pub async fn run_case_unscored(
         config,
         false,
         generator_unavailable.as_deref(),
+        repetition,
     )
     .await;
-    record_and_scrub(&mut result.trace, variants);
+    if local_rules {
+        variants.observe(result.trace.final_output.as_deref());
+    } else {
+        record_and_scrub(&mut result.trace, variants);
+    }
     result
 }
 
@@ -99,13 +110,14 @@ fn record_and_scrub(trace: &mut ExecutionTrace, variants: &mut crate::core::Resp
     Tracer::new(SecretScrubber).scrub_trace(trace);
 }
 
-// Both callers scrub the returned trace before exposing it to evaluators or storage.
+// Local rules see the original. Scrub before external evaluation or storage.
 async fn run_case_inner(
     case: Case,
     mock_engine: &MockEngine,
     config: &RunnerConfig,
     evaluate_rules: bool,
     generator_unavailable: Option<&AtomicBool>,
+    repetition: Option<u32>,
 ) -> CaseResult {
     let start = Instant::now();
     let input = case.input.messages.clone();
@@ -223,7 +235,10 @@ async fn run_case_inner(
 
     if status == CaseStatus::Passed {
         let case_id = case.id.0.clone();
-        let args = json!({ "case_id": case_id });
+        let mut args = json!({ "case_id": case_id });
+        if let Some(n) = repetition {
+            args["repetition"] = json!(n)
+        }
 
         let use_mock = match config.generation_mode {
             GenerationMode::MockOnly => true,
@@ -232,7 +247,11 @@ async fn run_case_inner(
 
         // Attempt mock lookup once; branch on the result to avoid a double call.
         let mock_response = if use_mock {
-            mock_engine.match_reply("agent_response", &args)
+            if repetition.is_some() {
+                mock_engine.indexed(&args)
+            } else {
+                mock_engine.match_reply("agent_response", &args)
+            }
         } else {
             None
         };
@@ -301,8 +320,7 @@ async fn run_case_inner(
                     } else {
                         status = CaseStatus::Error;
                         error = Some(
-                            "missing agent_response mock; rerun eval with --execution-mode live"
-                                .to_string(),
+                            "missing agent_response mock; supply a recorded response".to_string(),
                         );
                     }
                 }

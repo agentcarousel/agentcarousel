@@ -8,7 +8,6 @@ use crate::runner::{
     flatten_cases, run_eval_with_prompt, submit_batch_only, AgentAdapterConfig, EvalConfig,
     GenerationMode, GeneratorProvider, HttpAgentConfig, RunnerConfig,
 };
-use clap::Parser;
 use console::style;
 use std::io::{stderr, IsTerminal};
 use std::path::PathBuf;
@@ -21,17 +20,13 @@ use super::fixture_utils::{
 use super::output::JsonOutput;
 use super::GlobalOptions;
 
-/// Run a suite against a live model or your own agent, and score the results.
-#[derive(Debug, Parser)]
-#[command(
-    long_about = "Run your test suite and see which cases pass, fail, or need attention.\n\nFor your own agent, start with agc init --framework from the project directory. After review and approval, use --target local --runs 5.\n\nWith fixture paths alone, agc eval replays recorded responses. Use --execution-mode live to call a model directly. Add --judge to score outputs with an LLM judge.\n\nToken counts and USD cost are shown automatically after each run when data is available.",
-    after_help = "Use agc promote <RUN_ID> to save passing outputs as golden files.\n\nExit Codes\n  0  all cases passed\n  1  one or more cases failed or scored below threshold\n  4  runtime error (network, disk, config)\n  5  fixture path not found"
-)]
-pub struct EvalArgs {
-    #[arg(long, hide = true)]
-    capture_responses: bool,
-    /// Run the trusted local agent live against reviewed .agc/fixtures.
-    #[arg(long,help_heading="Agent",value_parser=["local"],conflicts_with_all=["agent_cmd","agent_url","execution_mode","generator_endpoint","model","mock_dir","judge","judge_endpoint","judge_model","disable_max_tokens"])]
+/// Fixture engine settings. Selection, generation and permission come from the
+/// enclosing carousel request. Internal fields cannot be supplied through Clap.
+#[derive(Debug, clap::Args)]
+pub(super) struct EvalArgs {
+    #[arg(skip)]
+    pub(super) capture_responses: bool,
+    #[arg(skip)]
     pub(super) target: Option<String>,
     /// Project directory or suite files. Defaults to the nearest project or fixtures/.
     #[arg(value_name = "PATHS")]
@@ -42,12 +37,13 @@ pub struct EvalArgs {
     /// Override the run id stored in the history DB for this run.
     #[arg(help_heading = "Output", long)]
     pub run_id: Option<String>,
-    /// Number of times to run each case (use >1 for flakiness detection).
-    #[arg(help_heading = "Run", short = 'n', long, default_value_t = 1)]
-    runs: u32,
+    #[arg(skip)]
+    pub(super) runs: u32,
+    #[arg(skip)]
+    pub(super) fail_fast: bool,
     /// Random seed for mock generation (0 = deterministic default).
     #[arg(help_heading = "Run", short = 's', long, default_value_t = 0)]
-    seed: u64,
+    pub(super) seed: u64,
     /// Choose rules, golden, process, judge, or all. Rules uses the configured
     /// evaluator. Use all for mixed suites to honor each case's evaluator.
     #[arg(
@@ -57,38 +53,35 @@ pub struct EvalArgs {
         value_name = "TYPE",
         default_value = "rules"
     )]
-    evaluator: String,
+    pub(super) evaluator: String,
     /// Enable LLM scoring with a provider API key. With rules, judge every case.
     /// With all, judge only cases marked for it.
     #[arg(help_heading = "Judge", short = 'j', long)]
-    judge: bool,
+    pub(super) judge: bool,
     /// Model to use for judge scoring (overrides config `judge.model`).
     #[arg(help_heading = "Judge", short = 'J', long, value_name = "MODEL")]
-    judge_model: Option<String>,
-    /// `mock` replays recorded responses, `live` calls the model or agent, `batch` uses the provider's async batch API.
-    #[arg(help_heading = "Generation", short = 'x', long, value_name = "MODE", value_enum, default_value_t = GenerationMode::MockOnly)]
-    execution_mode: GenerationMode,
-    /// Generator model name (overrides config `generator.model`).
-    #[arg(help_heading = "Generation", short = 'm', long)]
-    model: Option<String>,
+    pub(super) judge_model: Option<String>,
+    #[arg(skip=GenerationMode::Live)]
+    pub(super) execution_mode: GenerationMode,
+    #[arg(skip)]
+    pub(super) model: Option<String>,
     /// Omit `max_tokens` from generator requests (unsupported for Anthropic models).
     #[arg(help_heading = "Generation", short = 'M', long)]
-    disable_max_tokens: bool,
+    pub(super) disable_max_tokens: bool,
     /// Maximum number of cases to run in parallel.
     #[arg(help_heading = "Run", short = 'c', long, value_name = "N")]
-    concurrency: Option<usize>,
+    pub(super) concurrency: Option<usize>,
     /// Per-case timeout in seconds.
     #[arg(help_heading = "Run", short = 't', long)]
-    timeout: Option<u64>,
+    pub(super) timeout: Option<u64>,
     /// Directory of mock responses: scripted model replies in mock mode and tool results
     /// for --agent-cmd/--agent-url. Overrides config `runner.mock_dir`.
     #[arg(help_heading = "Run", long, value_name = "DIR")]
     pub(super) mock_dir: Option<PathBuf>,
     #[arg(skip)]
     pub(super) prompt: Option<super::project::Prompt>,
-    /// Glob matched against full case ids (`skill/case-id`). Example: `my-skill/judge-*` to run only judge-named cases; combine with `--evaluator all --judge`.
-    #[arg(help_heading = "Selection", short = 'F', long)]
-    filter: Option<String>,
+    #[arg(skip)]
+    pub(super) filter: Option<String>,
     /// Comma-separated tags; keep only cases having any listed tag. Tag judge-only rows (e.g. `judge`) and pass `--filter-tags judge` to skip rules/golden cases.
     #[arg(
         help_heading = "Selection",
@@ -96,14 +89,14 @@ pub struct EvalArgs {
         value_name = "TAG",
         value_delimiter = ','
     )]
-    filter_tags: Option<Vec<String>>,
+    pub(super) filter_tags: Option<Vec<String>>,
     /// Base URL for a custom generator endpoint (required when --model is 'custom' or 'ollama/<name>').
     #[arg(help_heading = "Generation", long, value_name = "URL")]
-    generator_endpoint: Option<String>,
+    pub(super) generator_endpoint: Option<String>,
     /// Base URL for a custom judge endpoint (required when --judge-model is 'custom' or 'ollama/<name>').
     /// Falls back to `[judge] endpoint` in agentcarousel.toml or agentcarousel.local.toml.
     #[arg(help_heading = "Judge", long, value_name = "URL")]
-    judge_endpoint: Option<String>,
+    pub(super) judge_endpoint: Option<String>,
     /// Exit 1 only when a failing case's severity is at or above this level
     /// (P0 most severe). Failures below it are reported but don't fail the run;
     /// failures in cases without a severity still fail it. Default: any failure fails.
@@ -112,21 +105,20 @@ pub struct EvalArgs {
         long = "fail-on-severity",
         value_name = "P0|P1|P2|P3"
     )]
-    fail_on_severity: Option<crate::core::Severity>,
+    pub(super) fail_on_severity: Option<crate::core::Severity>,
     /// Advanced option for starting a custom program. It must speak the
     /// `agc-agent/1` JSON-lines protocol. Tool calls the agent makes are
-    /// recorded as observed and answered from the mocks directory. Requires
-    /// --execution-mode live. Quoted like a shell command: --agent-cmd "python agent.py".
+    /// recorded as observed and answered from the mocks directory. Quoted like a shell command: --agent-cmd "python agent.py".
     #[arg(help_heading = "Agent", long = "agent-cmd", value_name = "CMD")]
     pub(super) agent_cmd: Option<String>,
-    /// POST agc-agent/1 messages to this exact URL. Requires --execution-mode live.
+    /// POST agc-agent/1 messages to this exact URL. Requires fresh execution.
     #[arg(
         help_heading = "Agent",
         long,
         value_name = "URL",
         conflicts_with = "agent_cmd"
     )]
-    agent_url: Option<String>,
+    pub(super) agent_url: Option<String>,
     /// Environment variable containing the HTTP agent bearer token.
     #[arg(
         help_heading = "Agent",
@@ -134,17 +126,17 @@ pub struct EvalArgs {
         value_name = "VAR",
         requires = "agent_url"
     )]
-    agent_token_env: Option<String>,
+    pub(super) agent_token_env: Option<String>,
     /// Permit cleartext HTTP to a literal loopback IP for a local agent.
     #[arg(help_heading = "Agent", long, requires = "agent_url")]
-    allow_loopback_agent_http: bool,
+    pub(super) allow_loopback_agent_http: bool,
 }
 
 fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, String> {
     if (args.agent_url.is_some() || args.agent_cmd.is_some())
         && !matches!(args.execution_mode, GenerationMode::Live)
     {
-        return Err("agent adapters require --execution-mode live".into());
+        return Err("agent adapters require fresh execution".into());
     }
     if let Some(endpoint) = &args.agent_url {
         let http = HttpAgentConfig::new(
@@ -157,8 +149,7 @@ fn resolve_agent_adapter(args: &EvalArgs) -> Result<Option<AgentAdapterConfig>, 
     let Some(raw) = args.agent_cmd.as_deref() else {
         return Ok(None);
     };
-    let command =
-        shlex::split(raw).ok_or_else(|| format!("--agent-cmd could not be parsed: {raw}"))?;
+    let command = shlex::split(raw).ok_or_else(|| "Check the quoting in --agent-cmd".to_owned())?;
     if command.is_empty() || command[0].trim().is_empty() {
         return Err("agent command is empty".to_string());
     }
@@ -184,9 +175,6 @@ Review them before using agc export --include-responses."
     );
 }
 
-pub fn run_eval_command(args: EvalArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
-    evaluate(args, config, globals, None)
-}
 impl EvalArgs {
     /// Construct one evaluated run from a resolved plan. The caller binds the
     /// reviewed paths, prompt and grant before passing it to evaluate.
@@ -206,6 +194,7 @@ impl EvalArgs {
             config: None,
             run_id: Some(id),
             runs,
+            fail_fast: false,
             seed: 0,
             evaluator: "rules".into(),
             judge: false,
@@ -233,6 +222,181 @@ impl EvalArgs {
         }
     }
 }
+/// Recheck the reviewed fixture sources and tool stubs before dispatch.
+fn input_digest(paths: &[PathBuf], mocks: &std::path::Path) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for path in paths {
+        hash.update(Sha256::digest(
+            std::fs::read(path).map_err(|_| "Check fixture paths.")?,
+        ));
+    }
+
+    if mocks.exists() {
+        let mut files = std::fs::read_dir(mocks)
+            .map_err(|_| "Check mock directory.")?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "Check mock files.")?;
+        files.sort_by_key(|f| f.path());
+        for f in files {
+            if f.path().extension().is_some_and(|v| v == "json") {
+                hash.update(Sha256::digest(
+                    std::fs::read(f.path()).map_err(|_| "Check mock files.")?,
+                ));
+            }
+        }
+    }
+    Ok(hash.finalize().into())
+}
+
+/// Bind explicit adapter, judge and batch requests to the effective inputs.
+/// A local mock score has no external destination and needs no grant.
+fn review_fixtures(
+    args: &EvalArgs,
+    config: &ResolvedConfig,
+    fixtures: &[crate::core::FixtureFile],
+    paths: &[PathBuf],
+    req: &super::workflow::FixtureRequest,
+    json_mode: bool,
+) -> Result<std::ops::ControlFlow<i32, super::planning::Plan>, String> {
+    use super::planning::{Options, Source};
+    use crate::runtime::observations::Mode;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let offline = args.execution_mode == GenerationMode::MockOnly && !args.judge;
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "{args:?} {:?} {:?} {:?} {}",
+        std::env::current_dir().map_err(|_| "Check project root.")?,
+        req.html,
+        req.evidence,
+        config_hash(config)
+    ));
+    hash.update(
+        serde_json::to_value(fixtures)
+            .map_err(|_| "Check fixture inputs.")?
+            .to_string(),
+    );
+    hash.update(input_digest(
+        paths,
+        &config.runner.resolve_mock_dir(args.mock_dir.as_deref()),
+    )?);
+    let binding = crate::core::hex_util::hex_lower(&hash.finalize());
+    let adapter = args.agent_cmd.is_some() || args.agent_url.is_some();
+    let mode = if adapter {
+        Mode::Simulated
+    } else {
+        Mode::Instructions
+    };
+    let mut destinations = Vec::new();
+    let origin = |url: &str| {
+        reqwest::Url::parse(url)
+            .map(|v| v.origin().ascii_serialization())
+            .unwrap_or_else(|_| "Configured endpoint".into())
+    };
+    if let Some(url) = &args.agent_url {
+        destinations.push(origin(url))
+    } else if args.agent_cmd.is_some() {
+        destinations.push("Specified local command".into())
+    } else if args.execution_mode != GenerationMode::MockOnly {
+        destinations.push(
+            args.model
+                .as_ref()
+                .unwrap_or(&config.generator.model)
+                .clone(),
+        );
+        if let Some(url) = args
+            .generator_endpoint
+            .as_ref()
+            .or(config.generator.endpoint.as_ref())
+        {
+            destinations.push(origin(url))
+        }
+    }
+    if args.judge {
+        destinations.push(
+            args.judge_model
+                .as_ref()
+                .unwrap_or(&config.judge.model)
+                .clone(),
+        );
+        if let Some(url) = args
+            .judge_endpoint
+            .as_ref()
+            .or(config.judge.endpoint.as_ref())
+        {
+            destinations.push(origin(url))
+        }
+    }
+    let permissions = if offline {
+        vec![]
+    } else {
+        vec![format!(
+            "{} generation, {} scoring, {} second timeout",
+            args.execution_mode.as_str(),
+            if args.judge {
+                "external judge"
+            } else {
+                &args.evaluator
+            },
+            args.timeout.unwrap_or(config.runner.timeout_secs)
+        )]
+    };
+    let source = Source {
+        project: "Fixtures".into(),
+        target: if offline {
+            "Local recordings"
+        } else if adapter {
+            "Agent"
+        } else {
+            "Generator"
+        }
+        .into(),
+        suite: "Selected files".into(),
+        binding: binding.clone(),
+        destinations,
+        permissions,
+        modes: vec![mode],
+        allowed: vec![mode],
+        repeat: Some(args.runs),
+    };
+    let plan = Options {
+        preview: req.preview,
+        fail_fast: args.fail_fast,
+        ..Default::default()
+    }
+    .resolve(
+        source,
+        fixtures
+            .iter()
+            .flat_map(|f| &f.cases)
+            .map(|c| (c.id.0.as_str(), "", c.tags.as_slice())),
+    )?;
+    if req.preview {
+        if json_mode {
+            println!(
+                "{}",
+                json!({"status":"preview","started":0,"plan":plan,"sha256":binding})
+            )
+        } else {
+            println!("{}\n  Plan SHA-256  {}", plan.display(), binding)
+        }
+        return Ok(std::ops::ControlFlow::Break(0));
+    }
+    if !offline && req.approval.as_ref() != Some(&binding) {
+        if json_mode {
+            println!(
+                "{}",
+                json!({"status":"review_required","started":0,"planned":plan.planned,"next":"Review --preview and pass --approve-plan DIGEST."})
+            )
+        } else {
+            eprintln!("Review --preview and pass --approve-plan DIGEST.")
+        }
+        return Ok(std::ops::ControlFlow::Break(6));
+    }
+    Ok(std::ops::ControlFlow::Continue(plan))
+}
+
 /// With a dispatch, use its reviewed order and return status only. The caller
 /// owns presentation. A missing dispatch retains the direct evaluator path.
 pub(super) fn evaluate(
@@ -240,6 +404,7 @@ pub(super) fn evaluate(
     config: &ResolvedConfig,
     globals: &GlobalOptions,
     mut dispatch: Option<&mut super::planning::Dispatch<'_>>,
+    request: Option<super::workflow::FixtureRequest>,
 ) -> i32 {
     if args.capture_responses {
         warn_capture();
@@ -261,13 +426,11 @@ pub(super) fn evaluate(
         args.execution_mode = GenerationMode::Live;
     }
     let mut fixture_paths = collect_fixture_paths(&args.paths);
-    if dispatch.is_some() {
-        fixture_paths.sort()
-    }
+    fixture_paths.sort();
     if fixture_paths.is_empty() && args.target.is_none() {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::NotFound,
             "no fixtures found. Pass a project directory or a fixture file.".into(),
         );
@@ -283,7 +446,7 @@ pub(super) fn evaluate(
             Err(err) => {
                 return super::output::failure(
                     globals.json,
-                    "eval",
+                    "carousel",
                     ExitCode::ConfigError,
                     format!("failed to load fixture {}: {err}", path.display()),
                 );
@@ -291,6 +454,29 @@ pub(super) fn evaluate(
         }
     }
 
+    if args.execution_mode == GenerationMode::MockOnly && !args.judge {
+        let safe = |v: &str| matches!(v, "rules" | "golden");
+        if !safe(&config.eval.default_evaluator)
+            || !safe(&args.evaluator)
+            || fixtures.iter().any(|f| {
+                f.defaults
+                    .as_ref()
+                    .and_then(|x| x.evaluator.as_deref())
+                    .is_some_and(|v| !safe(v))
+                    || f.cases.iter().any(|c| {
+                        c.input.env_overrides.is_some()
+                            || c.evaluator_config
+                                .as_ref()
+                                .is_some_and(|e| !safe(&e.evaluator) || e.process_cmd.is_some())
+                    })
+            })
+        {
+            return super::workflow::invalid(
+                globals.json,
+                "Offline scoring requires local rules or golden files.",
+            );
+        }
+    }
     if let Some(d) = dispatch.as_ref() {
         for fixture in &mut fixtures {
             let (kept, excluded) = std::mem::take(&mut fixture.cases)
@@ -309,12 +495,32 @@ pub(super) fn evaluate(
             return 4;
         }
     }
+    if args.execution_mode == GenerationMode::MockOnly && args.runs > 1 {
+        let mocks = crate::fixtures::MockEngine::load_dir(
+            &config.runner.resolve_mock_dir(args.mock_dir.as_deref()),
+        )
+        .unwrap_or_default();
+        if args.runs > 4096
+            || fixtures.iter().flat_map(|f| &f.cases).any(|c| {
+                (1..=args.runs).any(|n| {
+                    mocks
+                        .indexed(&serde_json::json!({"case_id":c.id.0,"repetition":n}))
+                        .is_none()
+                })
+            })
+        {
+            return super::workflow::invalid(
+                globals.json,
+                "Supply one distinct mock per test and repetition or use --repeat 1.",
+            );
+        }
+    }
     if args.target.is_some() || dispatch.is_some() {
         let cases: Vec<_> = fixtures.iter().flat_map(|f| &f.cases).collect();
         if cases.is_empty() || args.runs == 0 {
             return super::framework::finish(
                 Err(
-                    "No accepted cases or rotations. Run agc review and use --runs 1 or more"
+                    "No accepted cases or rotations. Run agc review and use --repeat 1 or more"
                         .into(),
                 ),
                 globals.json,
@@ -342,13 +548,13 @@ pub(super) fn evaluate(
     if judge_selected && !args.judge {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::ConfigError,
             "judge evaluator selected; rerun with --judge".into(),
         );
     }
     // When --judge is set with the default "rules" evaluator, auto-select the judge
-    // evaluator so `agc eval --judge` does what the user expects without also requiring
+    // evaluator so `agc run --judge` does what the user expects without also requiring
     // --evaluator judge.
     let (judge_selected, effective_evaluator) =
         if args.judge && !judge_selected && args.evaluator == "rules" {
@@ -367,7 +573,7 @@ pub(super) fn evaluate(
     {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::ConfigError,
             format!(
                 "set one of {} to run --judge for model '{}'\n  tip: {}",
@@ -430,7 +636,7 @@ pub(super) fn evaluate(
         Err(err) => {
             return super::output::failure(
                 globals.json,
-                "eval",
+                "carousel",
                 ExitCode::ConfigError,
                 err.to_string(),
             );
@@ -447,7 +653,7 @@ pub(super) fn evaluate(
     {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::ConfigError,
             "--disable-max-tokens is not supported with Anthropic models".into(),
         );
@@ -461,7 +667,7 @@ pub(super) fn evaluate(
     {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::ConfigError,
             format!(
                 "set one of {} to run live generation for model '{}'\n  tip: {}",
@@ -472,6 +678,20 @@ pub(super) fn evaluate(
         );
     }
     let generation_mode = args.execution_mode;
+    let mocks = config.runner.resolve_mock_dir(args.mock_dir.as_deref());
+    let inputs = request
+        .as_ref()
+        .and_then(|_| input_digest(&fixture_paths, &mocks).ok());
+    let current = || inputs.is_some_and(|d| input_digest(&fixture_paths, &mocks).ok() == Some(d));
+    let fixture_plan = if let Some(req) = &request {
+        match review_fixtures(&args, config, &fixtures, &fixture_paths, req, globals.json) {
+            Ok(std::ops::ControlFlow::Break(code)) => return code,
+            Ok(std::ops::ControlFlow::Continue(plan)) => Some(plan),
+            Err(e) => return super::workflow::invalid(globals.json, &e),
+        }
+    } else {
+        None
+    };
 
     if globals.verbose > 0 {
         eprintln!(
@@ -505,7 +725,7 @@ pub(super) fn evaluate(
         && total_cases_for_hint > 50
     {
         eprintln!(
-            "{} {} cases detected in live mode; use --execution-mode batch for ~50% cost savings",
+            "{} {} cases detected in live mode; use --batch for ~50% cost savings",
             style("hint:").yellow().bold(),
             total_cases_for_hint
         );
@@ -524,14 +744,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     let runner = RunnerConfig {
         concurrency,
         timeout_secs: args.timeout.unwrap_or(config.runner.timeout_secs),
-        offline: if matches!(
-            generation_mode,
-            GenerationMode::Live | GenerationMode::Batch
-        ) {
-            false
-        } else {
-            config.runner.offline
-        },
+        offline: generation_mode == GenerationMode::MockOnly && !judge_enabled,
         mock_dir: config.runner.resolve_mock_dir(args.mock_dir.as_deref()),
         generation_mode,
         generator_model: Some(generator_model.clone()),
@@ -544,9 +757,9 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             .generator_endpoint
             .clone()
             .or_else(|| config.generator.endpoint.clone()),
-        fail_fast: false,
+        fail_fast: args.fail_fast,
         mock_strict: std::env::var("agentcarousel_MOCK_STRICT").ok().as_deref() == Some("1"),
-        command: "eval".to_string(),
+        command: "carousel".to_string(),
         agentcarousel_version: env!("CARGO_PKG_VERSION").to_string(),
         config_hash: config_hash(config),
         run_id: args.run_id.clone(),
@@ -593,7 +806,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
             .build()
             .expect("tokio runtime");
         let cases_for_batch = flatten_cases(fixtures);
-        let fixture_paths: Vec<String> = fixture_paths
+        let submitted_paths: Vec<String> = fixture_paths
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
@@ -602,42 +815,49 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
         } else {
             None
         };
-        match runtime.block_on(submit_batch_only(
-            &cases_for_batch,
-            &eval_config.runner,
-            fixture_paths,
-            judge_model_for_batch,
-        )) {
-            Ok(batch_id) => {
-                let n = cases_for_batch.len();
-                if globals.json {
-                    JsonOutput::ok("eval", serde_json::json!({"batch_id":batch_id,"cases":n}))
-                        .print();
-                    return 0;
-                }
-                eprintln!(
-                    "Batch submitted: {} ({})\n  status : agc batch status {}\n  fetch  : agc batch fetch {}",
-                    batch_id,
-                    crate::reporters::terminal::count(n, "case", "cases"),
-                    batch_id,
-                    batch_id
-                );
-                return ExitCode::Ok.as_i32();
-            }
-            Err(e) => {
-                return super::output::failure(
+        let mut ids = Vec::new();
+        for _ in 0..args.runs {
+            if !current() {
+                return super::workflow::invalid(
                     globals.json,
-                    "eval",
-                    ExitCode::RuntimeError,
-                    format!("batch submit failed: {e}"),
+                    &format!("Inputs changed. Review the plan again. Already submitted {ids:?}"),
                 );
+            }
+            let submit = submit_batch_only(
+                &cases_for_batch,
+                &eval_config.runner,
+                submitted_paths.clone(),
+                judge_model_for_batch.clone(),
+            );
+            match runtime.block_on(submit) {
+                Ok(id) => {
+                    if !globals.json {
+                        eprintln!("Batch submitted  {id}\n  agc batch status {id}\n  agc batch fetch {id}");
+                    }
+                    ids.push(id)
+                }
+                Err(e) => {
+                    let message=format!("Batch submission failed after {} accepted jobs ({ids:?}). Check their status before retrying. {e}",ids.len());
+                    return super::output::failure(
+                        globals.json,
+                        "carousel",
+                        ExitCode::RuntimeError,
+                        message,
+                    );
+                }
             }
         }
+        if globals.json {
+            JsonOutput::ok("carousel",serde_json::json!({"batch_ids":ids,"cases":cases_for_batch.len(),"repeat":args.runs})).print();
+        }
+        return 0;
     }
 
     if dispatch.is_none()
-        && plan.is_none()
-        && (generation_mode != GenerationMode::MockOnly || judge_enabled)
+        && agent_adapter.is_none()
+        && ((generation_mode != GenerationMode::MockOnly
+            && !matches!(generator_provider, GeneratorProvider::Custom))
+            || (judge_enabled && !matches!(judge_provider, JudgeProvider::Custom)))
     {
         prefetch_pricing();
     }
@@ -657,14 +877,36 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     if args.prompt.is_some() {
         subject.system_prompt = prompt_digest;
     }
-    let mut run = runtime.block_on(run_eval_with_prompt(
-        fixtures,
-        eval_config,
-        args.prompt
-            .filter(|_| prompt_enabled)
-            .map(|p| p.text.into()),
-        dispatch.as_deref_mut(),
-    ));
+    // Repeated runs and fail-fast use the same ordered grid as project runs.
+    // A single parallel pass keeps the configured worker limit.
+    let mut progress = |_: &str, _: usize, _: CaseStatus| {};
+    let mut ordered = fixture_plan
+        .as_ref()
+        .filter(|p| p.fail_fast || p.repeat > 1 || concurrency == 1)
+        .map(|p| super::planning::Dispatch {
+            plan: p,
+            current: &current,
+            progress: &mut progress,
+            started: 0,
+            stopped: None,
+        });
+    if request.is_some() && !current() {
+        return super::workflow::invalid(globals.json, "Inputs changed. Review the plan again.");
+    }
+    let prompt = args
+        .prompt
+        .filter(|_| prompt_enabled)
+        .map(|p| p.text.into());
+    let mut run = if let Some(d) = dispatch.as_deref_mut() {
+        runtime.block_on(run_eval_with_prompt(fixtures, eval_config, prompt, Some(d)))
+    } else {
+        runtime.block_on(run_eval_with_prompt(
+            fixtures,
+            eval_config,
+            prompt,
+            ordered.as_mut(),
+        ))
+    };
     run.summary.integration = plan.map(|p| p.identity);
     run.subject = Some(subject);
 
@@ -699,10 +941,17 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     if let Err(err) = persist_run(&run) {
         return super::output::failure(
             globals.json,
-            "eval",
+            "carousel",
             ExitCode::RuntimeError,
             err.to_string(),
         );
+    }
+    if let Some(req) = request {
+        if let Err(e) =
+            super::workflow::reports(&run, req.html.as_deref(), req.evidence.as_deref(), None)
+        {
+            return super::output::failure(globals.json, "carousel", ExitCode::RuntimeError, e);
+        }
     }
     // Only verbose history inspection and explicit exports expose extra replies.
     if args.capture_responses {
@@ -716,7 +965,7 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     }
     if globals.json {
         let value = serde_json::to_value(&run).unwrap_or(serde_json::Value::Null);
-        JsonOutput::ok("eval", value).print();
+        JsonOutput::ok("carousel", value).print();
     } else {
         match format_str {
             "json" => print_json(&run),
@@ -738,14 +987,16 @@ For fixtures that set judge per case, use --evaluator all (and keep --judge).",
     }
 
     let threshold = config.eval.effectiveness_threshold;
-    let failed = match args.fail_on_severity {
-        None => has_eval_failures(&run, threshold),
-        Some(gate) => {
-            let tally = super::severity::tally(&run.cases, |case| case_fails_eval(case, threshold));
-            super::severity::print_gate_summary(&tally);
-            tally.fails_gate(gate)
-        }
-    };
+    let failed = ordered.as_ref().is_some_and(|d| d.stopped.is_some())
+        || match args.fail_on_severity {
+            None => has_eval_failures(&run, threshold),
+            Some(gate) => {
+                let tally =
+                    super::severity::tally(&run.cases, |case| case_fails_eval(case, threshold));
+                super::severity::print_gate_summary(&tally);
+                tally.fails_gate(gate)
+            }
+        };
     if failed {
         ExitCode::Failed.as_i32()
     } else {
@@ -867,9 +1118,22 @@ fn recorded_command_line(args: impl IntoIterator<Item = String>) -> String {
         let option = arg.split('=').next().unwrap_or(&arg);
         if matches!(
             option,
-            "--agent-url" | "--agent-token-env" | "--endpoint" | "--approve-plan"
+            "--agent-url"
+                | "--agent-token-env"
+                | "--agent-cmd"
+                | "--generator-endpoint"
+                | "--judge-endpoint"
+                | "--endpoint"
+                | "--approve-plan"
         ) {
-            if matches!(option, "--agent-url" | "--agent-token-env") {
+            if matches!(
+                option,
+                "--agent-url"
+                    | "--agent-token-env"
+                    | "--agent-cmd"
+                    | "--generator-endpoint"
+                    | "--judge-endpoint"
+            ) {
                 command.push(option.to_owned());
                 command.push("[REDACTED]".to_owned());
             }
@@ -887,8 +1151,11 @@ fn recorded_command_line(args: impl IntoIterator<Item = String>) -> String {
 mod recorded_command_line_tests {
     #[test]
     fn records_the_program_as_agc() {
-        let args = ["/Users/someone/src/target/debug/agc", "eval", "cases.yaml"].map(String::from);
-        assert_eq!(super::recorded_command_line(args), "agc eval cases.yaml");
+        let args = ["build/debug/agc", "carousel", "cases.yaml"].map(String::from);
+        assert_eq!(
+            super::recorded_command_line(args),
+            "agc carousel cases.yaml"
+        );
         let args = [
             "agc",
             "carousel",

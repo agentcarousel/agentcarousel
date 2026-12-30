@@ -41,9 +41,11 @@ class CalendarTutorial(unittest.TestCase):
             for provider, prompt in [("local", "v1"), ("local", "v2"), ("openai", "v2")]:
                 with self.subTest(provider=provider, prompt=prompt):
                     command = f"python3 {os.path.relpath(SCRIPT, EXAMPLE)} {provider} {prompt}"
+                    args = ["agc", "run", ".", "--agent-cmd", command,
+                            "--repeat", "2", "--concurrency", "1"]
+                    preview = subprocess.check_output(args + ["--preview"], cwd=EXAMPLE, env=env)
                     run = subprocess.run(
-                        ["agc", "eval", ".", "--execution-mode", "live", "--agent-cmd",
-                         command, "--runs", "2", "--concurrency", "1"],
+                        args + ["--approve-plan", json.loads(preview)["sha256"]],
                         cwd=EXAMPLE, env=env, capture_output=True, text=True,
                     )
                     self.assertEqual(run.returncode, int(prompt == "v1"), run.stderr + run.stdout)

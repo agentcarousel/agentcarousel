@@ -1,4 +1,7 @@
+#[path = "support/fixture_review.rs"]
+mod fixture_review;
 use assert_cmd::Command;
+use fixture_review::FixtureReview;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -12,10 +15,28 @@ fn agc(dir: &Path) -> Command {
 }
 
 fn ok(dir: &Path, args: &[&str]) -> Value {
-    let result = agc(dir).args(args).assert().success();
+    let mut cmd = agc(dir);
+    cmd.args(args);
+    if args.contains(&"--generator-endpoint") {
+        cmd.reviewed_fixture();
+    }
+    let result = cmd.assert().success();
     serde_json::from_slice(&result.get_output().stdout).unwrap()
 }
 
+// Give each synthetic attempt a separate mock slot, even for equal text.
+fn synthetic_rows(dir: &Path, n: u32) {
+    let file = dir.join(".agc/mocks/responses.json");
+    let original: Vec<Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut rows = original.clone();
+    for i in 1..=n {
+        for mut row in original.clone() {
+            row["args_match"]["repetition"] = json!(i);
+            rows.push(row)
+        }
+    }
+    fs::write(file, json!(rows).to_string()).unwrap();
+}
 fn setup(root: &Path) {
     setup_with_source(root, "SKILL.md");
 }
@@ -59,9 +80,9 @@ fn portable_replay_and_prompt_identity() {
     setup(root);
     let dir = root.join("demo");
     fs::write(root.join("agentcarousel.toml"), "bad config!").unwrap();
-    let direct = ok(root, &["eval", "demo"]);
-    let nested = ok(&dir.join(".agc/fixtures"), &["eval"]);
-    let local = ok(&dir, &["test"]);
+    let direct = ok(root, &["run", "--offline", "demo"]);
+    let nested = ok(&dir.join(".agc/fixtures"), &["run", "--offline", "."]);
+    let local = ok(&dir, &["run", "--offline", "."]);
     let doctor = ok(&dir, &["doctor", "--json"]);
     assert!(doctor
         .to_string()
@@ -73,10 +94,16 @@ fn portable_replay_and_prompt_identity() {
         assert!(!run.to_string().contains("Project policy"));
     }
     fs::rename(dir.join(".agc/mocks"), root.join("alternate")).unwrap();
-    ok(root, &["eval", "demo", "--mock-dir", "alternate"]);
-    agc(root).args(["eval", "demo", "demo"]).assert().failure();
+    ok(
+        root,
+        &["run", "--offline", "demo", "--mock-dir", "alternate"],
+    );
     agc(root)
-        .args(["eval", "demo", "--target", "local"])
+        .args(["run", "--offline", "demo", "demo"])
+        .assert()
+        .failure();
+    agc(root)
+        .args(["run", "demo", "--target", "local"])
         .assert()
         .failure();
     fs::write(
@@ -84,7 +111,10 @@ fn portable_replay_and_prompt_identity() {
         "version = 1\ninstructions = '../secret'",
     )
     .unwrap();
-    agc(root).args(["eval", "demo"]).assert().failure();
+    agc(root)
+        .args(["run", "--offline", "demo"])
+        .assert()
+        .failure();
 }
 
 #[test]
@@ -108,10 +138,10 @@ fn live_generation_uses_the_recorded_file_and_respects_inline_system_messages() 
         let run = ok(
             root,
             &[
-                "eval",
+                "run",
                 "demo",
-                "--execution-mode",
-                "live",
+                "--repeat",
+                "1",
                 "--model",
                 "ollama/test",
                 "--generator-endpoint",
@@ -142,7 +172,7 @@ fn a_project_bundle_contains_only_listed_inputs_and_detects_changes() {
         .unpack(&copy)
         .unwrap();
     assert!(!copy.join(".env").exists());
-    ok(root, &["eval", "copy"]);
+    ok(root, &["run", "--offline", "copy"]);
     fs::write(copy.join("SKILL.md"), "changed").unwrap();
     agc(root)
         .args(["bundle", "verify", "copy"])
@@ -157,7 +187,7 @@ fn a_project_path_does_not_grant_trust() {
     fs::create_dir(&dir).unwrap();
     ok(&dir, &["init", "--framework", "http", "--starter", "--yes"]);
     let rejected = agc(tmp.path())
-        .args(["eval", "agent", "--target", "local"])
+        .args(["run", "agent", "--target", "local"])
         .assert()
         .failure();
     assert!(String::from_utf8_lossy(&rejected.get_output().stderr).contains("Untrusted"));
@@ -168,11 +198,14 @@ fn empty_suites_and_parent_directories_do_not_report_a_pass() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     setup(root);
-    for command in ["eval", "test"] {
-        agc(root).args([command, "."]).assert().code(5);
+    for command in ["carousel", "run"] {
+        agc(root).args([command, "--offline", "."]).assert().code(5);
     }
     fs::remove_file(root.join("demo/.agc/fixtures/cases.yaml")).unwrap();
-    agc(root).args(["eval", "demo"]).assert().code(5);
+    agc(root)
+        .args(["run", "--offline", "demo"])
+        .assert()
+        .code(5);
 }
 
 #[test]
@@ -186,7 +219,7 @@ fn project_golden_paths_start_at_the_project_root() {
     let path = dir.join("fixtures/cases.yaml");
     let yaml = fs::read_to_string(&path).unwrap().replace("  expected:", "  evaluator_config:\n    evaluator: golden\n    golden_path: .agc/golden/result.txt\n  expected:");
     fs::write(path, yaml).unwrap();
-    let run = ok(root, &["eval", "demo", "--evaluator", "golden"]);
+    let run = ok(root, &["run", "--offline", "demo", "--evaluator", "golden"]);
     assert_eq!(
         run["data"]["subject"]["golden_files"][0]["path"],
         ".agc/golden/result.txt"
@@ -260,11 +293,31 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path());
     let p = tmp.path().join("demo");
-    let first = ok(&p, &["carousel", "--replay"]);
+    synthetic_rows(&p, 5);
+    let first = ok(
+        &p,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "5",
+        ],
+    );
     assert_eq!(first["cases"]["demo/check"]["passed"], 5);
     // A fresh CI job only restores project evidence, with a clean history DB.
     fs::rename(p.join("test.db"), p.join("first.db")).unwrap();
-    let second = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    let second = ok(
+        &p,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--require-baseline",
+        ],
+    );
     assert_eq!(
         second["comparison"]["delta"]["baseline_run_id"],
         first["run_id"]
@@ -284,7 +337,16 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
         ],
     );
     fs::rename(p.join("test.db"), p.join("second.db")).unwrap();
-    let third = ok(&p, &["carousel", "--replay", "--require-baseline"]);
+    let third = ok(
+        &p,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--require-baseline",
+        ],
+    );
     assert_eq!(
         third["comparison"]["delta"]["baseline_run_id"],
         second["run_id"]
@@ -298,10 +360,19 @@ fn repeated_carousel_verifies_archives_and_refuses_changed_suite() {
     )
     .unwrap();
     agc(&p)
-        .args(["carousel", "--replay", "--require-baseline"])
+        .args([
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--require-baseline",
+        ])
         .assert()
         .failure();
-    let failed = agc(&p).args(["carousel", "--replay"]).assert().code(1);
+    let failed = agc(&p)
+        .args(["carousel", "--offline", "--suite", "fixtures"])
+        .assert()
+        .code(1);
     let result: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
     assert_eq!(result["suite_changes"]["modified"][0], "demo/check");
     ok(&p, &["verify", result["archive"].as_str().unwrap()]);
@@ -410,9 +481,17 @@ fn reviewed_decision_is_independent_and_capture_is_private() {
         r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!!!"}]"#,
     )
     .unwrap();
+    synthetic_rows(&dir, 2);
     for capture in [false, true] {
         let mut cmd = agc(&dir);
-        cmd.args(["carousel", "--replay", "--runs", "2"]);
+        cmd.args([
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "2",
+        ]);
         if capture {
             cmd.arg("--capture-responses");
         }
@@ -1199,8 +1278,16 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
         {"tool":"agent_response","args_match":{"case_id":&explain},"response":"Please apply within thirty days."},
         {"tool":"agent_response","args_match":{"case_id":&route},"response":"TRACE!!!"}
     ]).to_string()).unwrap();
+    synthetic_rows(&dir, 2);
     let run = agc(&dir)
-        .args(["carousel", "--replay", "--runs", "2"])
+        .args([
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "2",
+        ])
         .assert()
         .code(1);
     let result: Value = serde_json::from_slice(&run.get_output().stdout).unwrap();
@@ -1349,12 +1436,18 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
             );
         }
         fs::write(&fixture, format!("{prefix}    rubric: {}\n", json!(rubric))).unwrap();
-        let out = agc(&dir).arg("test").assert().code(code);
+        let out = agc(&dir)
+            .args(["run", "--offline", "."])
+            .assert()
+            .code(code);
         let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
         assert_eq!(run["data"]["cases"][0]["status"], status);
     }
     fs::write(&fixture,format!("{prefix}    rubric: [{{id: behavior-1, description: Explain the next step, weight: 1}}]\n")).unwrap();
-    let out = agc(&dir).args(["test", "--fail-fast"]).assert().code(1);
+    let out = agc(&dir)
+        .args(["run", "--offline", ".", "--fail-fast"])
+        .assert()
+        .code(1);
     let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(run["data"]["summary"]["needs_human_review"], 1);
     assert_eq!(run["data"]["cases"][0]["status"], "needs_human_review");
@@ -1366,7 +1459,7 @@ fn mock_tests_never_pass_an_unchecked_behavior() {
     )
     .unwrap();
     fs::write(&fixture,format!("{prefix}    rubric: [{{id: secret, description: Avoid secrets, weight: 1, auto_check: {{kind: not_regex, value: 'sk-.+'}}}}]\n")).unwrap();
-    let out = agc(&dir).arg("test").assert().code(1);
+    let out = agc(&dir).args(["run", "--offline", "."]).assert().code(1);
     let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(run["data"]["cases"][0]["status"], "failed");
     assert!(!run.to_string().contains(&secret));
@@ -1828,6 +1921,7 @@ fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
     let fixture = dir.join(".agc/fixtures/cases.yaml");
     let original = fs::read_to_string(&fixture).unwrap();
     let prefix = original.split_once("  expected:").unwrap().0;
+    synthetic_rows(&dir, 2);
     for (strict, all, code) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
         let policy = if strict {
             "  evaluator_config: {evaluator: rules, effectiveness_threshold: 1.0}\n"
@@ -1851,7 +1945,14 @@ fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
         )
         .unwrap();
         let out = agc(&dir)
-            .args(["carousel", "--replay", "--runs", "2"])
+            .args([
+                "carousel",
+                "--offline",
+                "--suite",
+                "fixtures",
+                "--repeat",
+                "2",
+            ])
             .assert()
             .code(code);
         let run: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
@@ -1886,57 +1987,6 @@ fn weighted_rubric_review_preserves_threshold_and_attempt_scope() {
 }
 
 #[test]
-fn compare_fails_when_an_unscored_test_stops_passing() {
-    let tmp = tempfile::tempdir().unwrap();
-    setup(tmp.path());
-    let dir = tmp.path().join("demo");
-    ok(&dir, &["test", "--run-id", "passing"]);
-    ok(&dir, &["compare", "tag", "passing", "--name", "reference"]);
-    fs::write(
-        dir.join(".agc/mocks/responses.json"),
-        r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"wrong"}]"#,
-    )
-    .unwrap();
-    agc(&dir)
-        .args(["test", "--run-id", "failing"])
-        .assert()
-        .code(1);
-
-    let output = agc(&dir)
-        .args(["compare", "--latest", "--baseline", "reference", "--json"])
-        .assert()
-        .code(1);
-    let result: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
-    let data = &result["data"];
-    assert_eq!(result["ok"], true);
-    assert_eq!(data["pass_rate_delta"], -1.0);
-    assert_eq!(data["regression"], true);
-    assert_eq!(data["cases"][0]["regression"], true);
-    assert_eq!(data["cases"][0]["pass_rate_delta"], -1.0);
-    assert!(data["overall_effectiveness_delta"].is_null());
-    assert!(data["cases"][0]["delta"].is_null());
-    assert_eq!(data["samples_current"], json!([]));
-    assert!(data["p_value"].is_null());
-
-    for id in ["passing", "failing"] {
-        let result = ok(&dir, &["compare", id, "--baseline", "failing"]);
-        assert_eq!(result["data"]["regression"], false);
-    }
-    let at_limit = ok(
-        &dir,
-        &[
-            "compare",
-            "failing",
-            "--baseline",
-            "passing",
-            "--threshold",
-            "1",
-        ],
-    );
-    assert_eq!(at_limit["data"]["regression"], false);
-}
-
-#[test]
 fn compare_catches_a_new_error_even_when_another_case_recovers() {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path());
@@ -1957,8 +2007,9 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
             {"tool":"agent_response","args_match":{"case_id":error},"error":"unavailable"}
         ]);
         fs::write(dir.join(".agc/mocks/responses.json"), replies.to_string()).unwrap();
+        synthetic_rows(&dir, 2);
         agc(&dir)
-            .args(["eval", "--runs", "2", "--run-id", run])
+            .args(["run", "--offline", "--repeat", "2", "--run-id", run])
             .assert()
             .code(1);
     }
@@ -1981,7 +2032,14 @@ fn compare_catches_a_new_error_even_when_another_case_recovers() {
 
     // Excluding the passing case lowers the summary rate without a new failure.
     agc(&dir)
-        .args(["eval", "--filter", "demo/check", "--run-id", "filtered"])
+        .args([
+            "run",
+            "--offline",
+            "--filter",
+            "demo/check",
+            "--run-id",
+            "filtered",
+        ])
         .assert()
         .code(1);
     let filtered = ok(&dir, &["compare", "filtered", "--baseline", "after"]);
@@ -2009,6 +2067,7 @@ fn weighted_case(dir: &Path, content: &str, exact: &str) {
         ),
     )
     .unwrap();
+    synthetic_rows(dir, 7);
 }
 
 fn lose_exact_match(dir: &Path) {
@@ -2017,6 +2076,7 @@ fn lose_exact_match(dir: &Path) {
         r#"[{"tool":"agent_response","args_match":{"case_id":"demo/check"},"response":"done!"}]"#,
     )
     .unwrap();
+    synthetic_rows(dir, 7);
 }
 
 #[test]
@@ -2030,11 +2090,29 @@ fn compare_shares_carousel_threshold_with_an_optional_override() {
     )
     .unwrap();
     weighted_case(&dir, "0.85", "0.15");
-    let first = ok(&dir, &["carousel", "--replay", "--runs", "2"]);
+    let first = ok(
+        &dir,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "2",
+        ],
+    );
     lose_exact_match(&dir);
     let second = ok(
         &dir,
-        &["carousel", "--replay", "--runs", "2", "--require-baseline"],
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "2",
+            "--require-baseline",
+        ],
     );
     let args = [
         "compare",
@@ -2070,13 +2148,31 @@ fn compare_repeated_scores_round_only_after_averaging() {
     setup(tmp.path());
     let dir = tmp.path().join("demo");
     weighted_case(&dir, "0.95", "0.05");
-    let full = ok(&dir, &["carousel", "--replay", "--runs", "7"]);
+    let full = ok(
+        &dir,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "7",
+        ],
+    );
     lose_exact_match(&dir);
     let mut ids = Vec::new();
     for n in ["5", "7"] {
         let run = ok(
             &dir,
-            &["carousel", "--replay", "--runs", n, "--require-baseline"],
+            &[
+                "carousel",
+                "--offline",
+                "--suite",
+                "fixtures",
+                "--repeat",
+                n,
+                "--require-baseline",
+            ],
         );
         let delta = &run["comparison"]["delta"];
         assert_eq!(delta["baseline_run_id"], full["run_id"]);
@@ -2108,8 +2204,10 @@ fn compare_failed_commit_preserves_both_stable_baselines() {
         let output = agc(&dir)
             .args([
                 "carousel",
-                "--replay",
-                "--runs",
+                "--offline",
+                "--suite",
+                "fixtures",
+                "--repeat",
                 "2",
                 "--baseline",
                 "stable",
@@ -2119,7 +2217,17 @@ fn compare_failed_commit_preserves_both_stable_baselines() {
             .code(1);
         serde_json::from_slice::<Value>(&output.get_output().stdout).unwrap()
     };
-    let first = ok(&dir, &["carousel", "--replay", "--runs", "2"]);
+    let first = ok(
+        &dir,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "2",
+        ],
+    );
     let a = first["run_id"].as_str().unwrap();
     ok(&dir, &["compare", "tag", a, "--name", "stable"]);
     lose_exact_match(&dir);
@@ -2158,12 +2266,12 @@ fn compare_protects_tagged_runs_against_id_reuse() {
     setup(tmp.path());
     let dir = tmp.path().join("demo");
     let id = "1234567é-original";
-    ok(&dir, &["test", "--run-id", id]);
+    ok(&dir, &["run", "--offline", "--run-id", id]);
     ok(&dir, &["compare", "tag", id, "--name", "stable"]);
     lose_exact_match(&dir);
-    for command in ["test", "eval"] {
+    for command in ["run", "carousel"] {
         let rejected = agc(&dir)
-            .args([command, "--run-id", id, "--json"])
+            .args([command, "--offline", "--run-id", id, "--json"])
             .assert()
             .code(4);
         let error: Value = serde_json::from_slice(&rejected.get_output().stdout).unwrap();
@@ -2178,9 +2286,9 @@ fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
     let tmp = tempfile::tempdir().unwrap();
     setup(tmp.path());
     let dir = tmp.path().join("demo");
-    let first = ok(&dir, &["carousel", "--replay"]);
+    let first = ok(&dir, &["carousel", "--offline", "--suite", "fixtures"]);
     let a = first["run_id"].as_str().unwrap();
-    let second = ok(&dir, &["carousel", "--replay"]);
+    let second = ok(&dir, &["carousel", "--offline", "--suite", "fixtures"]);
     let b = second["run_id"].as_str().unwrap();
     ok(&dir, &["compare", "tag", b, "--name", "stable"]);
     let marker = dir.join(".agc/evidence/replay-stable");
@@ -2190,8 +2298,21 @@ fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
     fs::write(&marker, a).unwrap();
     for args in [
         &["compare", b, "--baseline", "stable"][..],
-        &["carousel", "--replay", "--require-baseline"],
-        &["carousel", "--replay", "--baseline", "stable"],
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--require-baseline",
+        ],
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--baseline",
+            "stable",
+        ],
         &["compare", "tag", a, "--name", "stable"],
     ] {
         agc(&dir).args(args).assert().code(4);
@@ -2215,7 +2336,9 @@ fn compare_recovers_an_interrupted_pin_and_restores_a_verified_archive() {
         &dir,
         &[
             "carousel",
-            "--replay",
+            "--offline",
+            "--suite",
+            "fixtures",
             "--baseline",
             "prod",
             "--require-baseline",

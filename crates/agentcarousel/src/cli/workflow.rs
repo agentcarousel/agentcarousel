@@ -17,34 +17,332 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// One request for both spellings. With no path resolve the nearest project.
+/// Review fresh execution before dispatch. Offline requests never grant
+/// generation authority. See docs/command-migration.md for accepted shapes.
 #[derive(Debug, clap::Args)]
 pub struct Args {
     #[command(flatten)]
     pub selection: Options,
     /// Approve the exact fresh run digest shown by --preview.
-    #[arg(long, conflicts_with_all=["preview","replay"])]
+    #[arg(long, conflicts_with_all=["preview","offline"])]
     approve_plan: Option<String>,
     /// Keep additional individual replies in local history. Review before exporting.
     #[arg(long)]
     capture_responses: bool,
-    /// Attempts per case (default 5).
-    #[arg(long,conflicts_with="repeat",value_parser=clap::value_parser!(u32).range(1..))]
-    runs: Option<u32>,
+    #[command(flatten)]
+    pub(super) engine: super::eval::EvalArgs,
+    #[arg(skip)]
+    pub(super) direct: bool,
+    /// Check local fixtures and recorded responses.
+    #[arg(long)]
+    offline: bool,
+    /// Use the built-in recorded example.
+    #[arg(long, requires = "offline")]
+    example: bool,
+    /// Submit one asynchronous job per repetition after approval.
+    #[arg(long)]
+    batch: bool,
+    /// Send mock answers to the selected external judge.
+    #[arg(long, requires = "judge")]
+    judge_recordings: bool,
+    /// Directory runtime kind.
+    #[arg(long)]
+    runtime: Option<crate::runtime::project::Kind>,
+    /// Existing directory agent endpoint.
+    #[arg(long)]
+    agent_endpoint: Option<String>,
+    /// Directory runtime mode.
+    #[arg(long,value_parser=["instructions","simulated","real","all"])]
+    mode: Option<String>,
+    /// List directory run history.
+    #[arg(long)]
+    history: bool,
+    /// Write an HTML report.
+    #[arg(long)]
+    html: Option<PathBuf>,
+    /// Save evidence for verification.
+    #[arg(long)]
+    evidence: Option<PathBuf>,
     /// Live model for an instruction project.
-    #[arg(long, conflicts_with = "replay")]
+    #[arg(long, conflicts_with = "offline")]
     model: Option<String>,
     /// Ollama server for a live skill.
-    #[arg(long, conflicts_with = "replay")]
+    #[arg(long, conflicts_with = "offline")]
     endpoint: Option<String>,
-    /// Score saved responses without generating new ones.
-    #[arg(long)]
-    replay: bool,
     /// Compare against a specific carousel ID or history tag.
     #[arg(long)]
     baseline: Option<String>,
     /// Fail if no compatible baseline is available.
     #[arg(long)]
     require_baseline: bool,
+}
+/// Fixture output destinations are optional new files. Approval must match
+/// the preview digest for any external operation, even in noninteractive use.
+pub(super) struct FixtureRequest {
+    pub preview: bool,
+    pub approval: Option<String>,
+    pub html: Option<PathBuf>,
+    pub evidence: Option<PathBuf>,
+}
+
+/// Materialize the already scored run without replacing existing files.
+pub(super) fn reports(
+    run: &Run,
+    html: Option<&Path>,
+    evidence: Option<&Path>,
+    archive: Option<&Path>,
+) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(out) = evidence {
+        let temp = tempfile::tempdir().map_err(io)?;
+        let path = temp.path().join("run.tar.gz");
+        let input = if let Some(p) = archive {
+            p
+        } else {
+            export::export_run_artifact_with(&run.id.0, Some(&path), &Default::default())?;
+            verify::check_archive(&path)?;
+            &path
+        };
+        std::io::copy(
+            &mut fs::File::open(input).map_err(io)?,
+            &mut fs::File::create_new(out).map_err(io)?,
+        )
+        .map_err(io)?;
+    }
+    if let Some(out) = html {
+        let escape = |v: &str| {
+            v.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        };
+        let mut file = fs::File::create_new(out).map_err(io)?;
+        write!(file,"<!doctype html><meta charset=utf-8><title>AgentCarousel</title><h1>Run {}</h1><table><tr><th>Test</th><th>Result</th></tr>",escape(&run.id.0)).map_err(io)?;
+        for case in &run.cases {
+            write!(
+                file,
+                "<tr><td>{}</td><td>{:?}</td></tr>",
+                escape(&case.case_id.0),
+                case.status
+            )
+            .map_err(io)?
+        }
+        write!(file, "</table>").map_err(io)?;
+    }
+    Ok(())
+}
+
+pub(super) fn invalid(json_mode: bool, message: &str) -> i32 {
+    let hint = if message == "Choose at least one repetition." {
+        "agc run --repeat 1"
+    } else {
+        "agc run --help"
+    };
+    if json_mode {
+        super::output::JsonOutput::err(
+            "carousel",
+            super::output::JsonError::new("invalid_args", message)
+                .with_suggestions([hint.to_owned()]),
+        )
+        .print()
+    } else {
+        let ui = Layout::stderr();
+        eprintln!("{}\n  {}", ui.status(Mark::Fail, message), ui.command(hint))
+    }
+    2
+}
+
+impl Args {
+    /// Resolve a parsed request once. Bundle replay and directory execution
+    /// finish here before project configuration or a fixture runner can start.
+    pub(super) fn route(&mut self, json_mode: bool, no_color: bool) -> Result<Option<i32>, String> {
+        use crate::runtime::project::{execute, DirectoryArgs};
+        let s = &mut self.selection;
+        if s.repeat == Some(0) {
+            return Err("Choose at least one repetition.".into());
+        }
+        if s.tools.as_deref() == Some("disabled") {
+            s.tools = Some("none".into())
+        }
+        if s.filter
+            .as_ref()
+            .is_some_and(|f| f.is_empty() || globset::Glob::new(f).is_err())
+        {
+            return Err("Choose a valid test filter.".into());
+        }
+        let e = &mut self.engine;
+        let adapter = e.agent_cmd.is_some() || e.agent_url.is_some();
+        let advanced = adapter
+            || self.batch
+            || e.generator_endpoint.is_some()
+            || e.judge
+            || e.judge_endpoint.is_some()
+            || e.judge_model.is_some()
+            || e.disable_max_tokens;
+        let fixture = e.mock_dir.is_some()
+            || e.run_id.is_some()
+            || e.config.is_some()
+            || e.concurrency.is_some()
+            || e.timeout.is_some()
+            || e.filter_tags.is_some()
+            || e.fail_on_severity.is_some()
+            || e.seed != 0
+            || e.evaluator != "rules";
+        let runtime = self.runtime.is_some()
+            || self.mode.is_some()
+            || self.agent_endpoint.is_some()
+            || self.history;
+        let reports = self.html.is_some() || self.evidence.is_some();
+        let baseline = self.baseline.is_some() || self.require_baseline;
+        let conflict = "Incompatible run options. Check agc run --help.";
+        if self.batch && reports
+            || self.html.is_some() && self.html == self.evidence
+            || self.batch && (adapter || s.fail_fast || self.judge_recordings)
+            || e.filter_tags.is_some() && s.tag.is_some()
+        {
+            return Err(conflict.into());
+        }
+        if self.offline {
+            if runtime
+                || advanced
+                || s.target.is_some()
+                || s.tools.as_deref().is_some_and(|t| t != "none")
+                || !matches!(e.evaluator.as_str(), "rules" | "golden")
+            {
+                return Err("Use --offline without live settings or executable evaluators.".into());
+            }
+            if self.example || (e.paths.is_empty() && s.suite.is_none() && !fixture) {
+                if !e.paths.is_empty()
+                    || fixture
+                    || s.suite.is_some()
+                    || self.capture_responses
+                    || baseline
+                    || reports
+                    || s.fail_fast
+                {
+                    return Err(conflict.into());
+                }
+                return Ok(Some(super::authoring::offline::dispatch(
+                    self.example,
+                    s,
+                    json_mode,
+                )));
+            }
+        }
+        let dir = e.paths.first().cloned().unwrap_or_else(|| ".".into());
+        let project = dir.join(".agc/project.toml").exists();
+        let configured = dir.join(".agc/runtime/config.json").is_file();
+        if !self.offline
+            && !runtime
+            && project
+            && configured
+            && s.suite.is_none()
+            && s.target.is_none()
+        {
+            return Err(
+                "Multiple projects found. Please choose --suite fixtures or --suite suite.json."
+                    .into(),
+            );
+        }
+        if runtime
+            || !self.offline
+                && (s.suite.as_deref() == Some("suite.json")
+                    || configured
+                        && s.suite.is_none()
+                        && !matches!(s.target.as_deref(), Some("local" | "skill" | "fixture")))
+        {
+            if e.paths.len() > 1
+                || advanced
+                || fixture
+                || self.approve_plan.is_some()
+                || self.baseline.is_some()
+                || self.capture_responses
+            {
+                return Err(conflict.into());
+            }
+            return Ok(Some(execute(DirectoryArgs {
+                action: "carousel".into(),
+                dir,
+                runtime: self.runtime.take(),
+                model: self.model.take(),
+                endpoint: self
+                    .endpoint
+                    .take()
+                    .unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+                agent_endpoint: self.agent_endpoint.take(),
+                image: None,
+                selection: s.clone(),
+                resume: None,
+                approve_sha256: None,
+                approve_expectations: None,
+                approve_execution: None,
+                approve_requests: None,
+                approve_baseline: None,
+                require_baseline: self.require_baseline,
+                json: json_mode,
+                no_color,
+                mode: self.mode.take(),
+                history: self.history,
+                evidence: self.evidence.take(),
+                html: self.html.take(),
+            })));
+        }
+        self.direct = advanced
+            || self.offline && s.suite.is_none()
+            || !self.offline
+                && s.target.is_none()
+                && s.suite.is_none()
+                && (fixture
+                    || e.paths.len() > 1
+                    || !project && dir.is_dir() && !e.paths.is_empty());
+        if self.direct {
+            if s.target.is_some()
+                || s.suite.is_some()
+                || baseline
+                || self.endpoint.is_some()
+                || s.tools
+                    .as_deref()
+                    .is_some_and(|t| t != if adapter { "simulated" } else { "none" })
+            {
+                return Err(conflict.into());
+            }
+            e.runs = s
+                .repeat
+                .unwrap_or(if self.offline || self.judge_recordings {
+                    1
+                } else {
+                    super::planning::DEFAULT_REPEAT
+                });
+            e.fail_fast = s.fail_fast;
+            e.filter = s.filter.clone();
+            if let Some(tag) = &s.tag {
+                e.filter_tags = Some(vec![tag.clone()])
+            }
+            e.capture_responses = self.capture_responses;
+            e.model = self.model.take();
+            e.execution_mode = if self.offline || self.judge_recordings {
+                crate::runner::GenerationMode::MockOnly
+            } else if self.batch {
+                crate::runner::GenerationMode::Batch
+            } else {
+                crate::runner::GenerationMode::Live
+            };
+        } else {
+            if fixture || e.paths.len() > 1 {
+                return Err(conflict.into());
+            }
+            if let Some(path) = e.paths.first() {
+                if path.is_dir() {
+                    std::env::set_current_dir(path).map_err(io)?
+                } else if s.suite.is_some() {
+                    return Err(conflict.into());
+                } else {
+                    s.suite = Some(path.to_str().ok_or(conflict)?.to_owned())
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 const ROOT: &str = ".agc/evidence";
 fn io(e: std::io::Error) -> String {
@@ -364,10 +662,9 @@ fn execute(
 ) -> Result<Value, String> {
     let threshold = config.report.regression_threshold;
     let mut opts = a.selection;
-    if a.replay && (opts.repeat.is_some() || opts.tools.is_some()) {
-        return Err("Fresh repetition and tool options conflict with --replay.".into());
+    if a.offline {
+        opts.repeat = Some(opts.repeat.unwrap_or(1))
     }
-    opts.repeat = opts.repeat.or(a.runs);
     let file = opts.suite.as_deref().filter(|s| *s != "fixtures");
     if let Some(f) = file {
         checked(Path::new(f))?;
@@ -382,15 +679,18 @@ fn execute(
         match project::load()? {
             project::Project::Skill(prompt) => (false, Some(prompt)),
             project::Project::Framework => (true, None),
-            _ => return Err("Choose a supported skill or trusted agent.".into()),
+            _ => return Err("Supply --agent-cmd for a stdio project.".into()),
         }
     };
-    if agent && (a.replay || a.model.is_some() || a.endpoint.is_some()) || standalone && a.replay {
-        return Err("Choose a supported source and matching generator.".into());
+    if agent && (a.offline || a.model.is_some() || a.endpoint.is_some()) || standalone && a.offline
+    {
+        return Err(
+            "An agent cannot be used with a separate model, endpoint or recorded response.".into(),
+        );
     }
     let mode = if agent {
         "agent"
-    } else if a.replay {
+    } else if a.offline {
         "replay"
     } else if standalone {
         "fixture"
@@ -421,7 +721,7 @@ fn execute(
             None,
             None,
         )
-    } else if a.replay {
+    } else if a.offline {
         (
             "skill",
             vec!["Local recordings".into()],
@@ -508,20 +808,34 @@ fn execute(
         return Err("Use rules without environment overrides or executable evaluators.".into());
     }
     let runs = plan.repeat;
+    if a.offline && runs > 1 {
+        let mocks = crate::fixtures::MockEngine::load_dir(Path::new(".agc/mocks"))
+            .map_err(|_| "Check mock files.")?;
+        if plan.tests.iter().any(|id| {
+            (1..=runs).any(|n| {
+                mocks
+                    .indexed(&json!({"case_id":id,"repetition":n}))
+                    .is_none()
+            })
+        }) {
+            return Err(
+                "Supply one distinct mock per test and repetition or use --repeat 1.".into(),
+            );
+        }
+    }
     let consent = digest(
         json!([
             plan.source,
             plan.tests,
             runs,
             plan.fail_fast,
-            a.capture_responses
+            a.capture_responses,
+            a.html,
+            a.evidence
         ])
         .to_string(),
     );
     if opts.preview {
-        if a.replay {
-            return Err("Preview a fresh run without --replay.".into());
-        }
         if !json_mode {
             let l = Layout::stdout();
             println!(
@@ -532,7 +846,16 @@ fn execute(
         }
         return Ok(json!({"status":"preview","plan":plan,"sha256":consent,"started":0}));
     }
-    if !a.replay
+    if agent
+        && framework::trust::authorize().is_err()
+        && (json_mode || opts.ci || std::env::var_os("CI").is_some())
+    {
+        eprintln!("Untrusted integration. Review agc trust --target local --show.");
+        return Ok(
+            json!({"status":"review_required","started":0,"planned":plan.planned,"next":"Untrusted integration. Review agc trust --target local --show."}),
+        );
+    }
+    if !a.offline
         && (a.approve_plan.as_ref() != Some(&consent)
             || agent
                 && framework::trust::ensure_approved(
@@ -558,7 +881,7 @@ fn execute(
         model,
         endpoint,
         agent,
-        a.replay,
+        a.offline,
         a.capture_responses,
     );
     args.paths = paths.clone();
@@ -678,7 +1001,7 @@ fn execute(
         stopped: None,
         started: 0,
     };
-    let code = super::eval::evaluate(args, config, &internal, Some(&mut dispatch));
+    let code = super::eval::evaluate(args, config, &internal, Some(&mut dispatch), None);
     if code > 1 {
         return Err("Evaluation failed. Check the reviewed inputs and target trust.".into());
     }
@@ -706,6 +1029,12 @@ fn execute(
     let archive = dir.join("run.tar.gz");
     export::export_run_artifact_with(&rec.id, Some(&archive), &Default::default())?;
     let integrity = verify::check_archive(&archive)?;
+    reports(
+        &run,
+        a.html.as_deref(),
+        a.evidence.as_deref(),
+        Some(&archive),
+    )?;
     rec.archive = digest(fs::read(&archive).map_err(io)?);
     if let Some((before, eligible)) = unchanged {
         let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
@@ -790,6 +1119,15 @@ fn execute(
 }
 pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> i32 {
     let json_mode = globals.json;
+    if a.direct {
+        let request = FixtureRequest {
+            preview: a.selection.preview,
+            approval: a.approve_plan,
+            html: a.html,
+            evidence: a.evidence,
+        };
+        return super::eval::evaluate(a.engine, config, globals, None, Some(request));
+    }
     match execute(a, json_mode, globals.quiet, config) {
         Err(e) if !json_mode && e.starts_with("No tests match") => {
             let ui = Layout::stderr();
@@ -996,7 +1334,7 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                             println!("{}",wrap("A run awaiting human review cannot become an automatic baseline.",width));
                         } else {
                             let rerun = if v["mode"] == "replay" {
-                                "agc carousel --replay"
+                                "agc carousel --offline --suite fixtures"
                             } else {
                                 "agc carousel"
                             };

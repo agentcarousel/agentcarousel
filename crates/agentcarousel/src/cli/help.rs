@@ -153,27 +153,28 @@ fn render(cmd: &mut Command) -> String {
     if path == "agc" {
         out.push_str("\n  Test how reliably your skill or agent behaves.\n  agc init → agc discover → agc review → agc carousel\n");
     }
-    if matches!(
-        path,
-        "agc init" | "agc discover" | "agc review" | "agc carousel"
-    ) {
+    if matches!(path, "agc init" | "agc discover" | "agc review") {
         out.push_str("\n  For directory workflow options, run agc carousel --mode all --help.\n");
     }
     section(&mut out, "Usage");
-    out.push_str("  ");
-    for token in usage.trim_start_matches("Usage: ").split_whitespace() {
-        if token != "agc" {
-            out.push(' ');
-        }
-        match token {
-            t if t.starts_with('<') => write!(out, "{BOLD}{t}{RESET}").unwrap(),
-            t if t.starts_with('-') || path.split_whitespace().skip(1).any(|s| s == t) => {
-                write!(out, "{NAME}{t}{RESET}").unwrap()
+    if path != "agc carousel" {
+        out.push_str("  ");
+        for token in usage.trim_start_matches("Usage: ").split_whitespace() {
+            if token != "agc" {
+                out.push(' ');
             }
-            t => out.push_str(t),
+            match token {
+                t if t.starts_with('<') => write!(out, "{BOLD}{t}{RESET}").unwrap(),
+                t if t.starts_with('-') || path.split_whitespace().skip(1).any(|s| s == t) => {
+                    write!(out, "{NAME}{t}{RESET}").unwrap()
+                }
+                t => out.push_str(t),
+            }
         }
+        out.push('\n');
+    } else {
+        out.push_str(&format!("  {NAME}agc carousel{RESET} [path] [options]\n  {NAME}agc run{RESET} [path] [options]\n"));
     }
-    out.push('\n');
     if let Some(long) = cmd.get_long_about() {
         for paragraph in long
             .to_string()
@@ -214,6 +215,8 @@ fn render(cmd: &mut Command) -> String {
                 .map(|s| {
                     let desc = if s.get_name() == "help" {
                         "Show help for a command".to_string()
+                    } else if s.get_name() == "carousel" {
+                        "Run your tests (alias: run)".to_string()
                     } else {
                         s.get_about().map(ToString::to_string).unwrap_or_default()
                     };
@@ -294,15 +297,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn eval_styles_values_and_aligns_long_flags() {
+    fn carousel_styles_values_and_aligns_long_flags() {
         let mut root = command();
-        let eval = root.find_subcommand_mut("eval").unwrap().render_help();
+        let eval = root.find_subcommand_mut("carousel").unwrap().render_help();
         let ansi = eval.ansi().to_string();
         for fragment in [
             "\x1b[33m<MODE>\x1b[0m",
-            "\x1b[2m[default: mock]\x1b[0m",
-            "\x1b[2m[possible values: mock, live, batch]\x1b[0m",
-            "\x1b[32magc\x1b[0m \x1b[1;36meval\x1b[0m",
+            "\x1b[2m[default: rules]\x1b[0m",
+            "\x1b[2m[possible values: instructions,",
+            "simulated, real, all]\x1b[0m",
+            "\x1b[32magc\x1b[0m \x1b[1;36mcarousel\x1b[0m",
         ] {
             assert!(ansi.contains(fragment), "{fragment:?}");
         }
@@ -327,8 +331,8 @@ mod tests {
             if cmd.get_name() == "agc" {
                 assert!(examples.contains("agc carousel"));
             }
-            if cmd.get_name() == "eval" {
-                assert!(examples.contains("agc eval --target local --runs 5"));
+            if cmd.get_name() == "carousel" {
+                assert!(examples.contains("agc carousel --target local --repeat 5"));
                 assert!(body.contains("--agent-cmd"));
             }
             assert!(!examples.contains("--agent-cmd"));

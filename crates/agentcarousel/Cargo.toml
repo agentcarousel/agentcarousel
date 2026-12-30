@@ -1,6 +1,6 @@
 [package]
 name = "agentcarousel"
-version = "0.19.1"
+version = "0.20.0"
 edition = "2021"
 rust-version = "1.95"
 description = "Test AI agents and skills, compare behavior across runs, and verify evidence of tool calls and outcomes."

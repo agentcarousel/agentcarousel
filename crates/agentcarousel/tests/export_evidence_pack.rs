@@ -878,14 +878,15 @@ cases:
         .current_dir(&root)
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "test",
+            "run",
+            "--offline",
             fixture.to_str().unwrap(),
             "--mock-dir",
             "mocks",
             "--json",
         ])
         .output()
-        .expect("agc test");
+        .expect("agc run --offline");
     let envelope: Value = serde_json::from_slice(&out.stdout).expect("test json");
     let run_id = envelope["data"]["id"].as_str().expect("run id").to_string();
 
@@ -966,17 +967,16 @@ cases:
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
             "--json",
-            "eval",
+            "run",
             fixture_dir.join("cases.yaml").to_str().unwrap(),
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--evaluator",
             "rules",
             "--run-id",
             &run_id,
         ])
         .output()
-        .expect("agc eval");
+        .expect("agc run --offline");
     assert!(!eval.status.success(), "the case fails its check");
     let agc = |args: &[&str]| {
         Command::cargo_bin("agc")
@@ -1133,14 +1133,15 @@ tool_calls_observed: false
         .current_dir(&root)
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "test",
+            "run",
+            "--offline",
             fixture_dir.to_str().unwrap(),
             "--mock-dir",
             "mocks",
             "--json",
         ])
         .output()
-        .expect("agc test");
+        .expect("agc run --offline");
     let envelope: Value = serde_json::from_slice(&out.stdout).expect("test json");
     let run_id = envelope["data"]["id"].as_str().expect("run id").to_string();
     assert_eq!(
@@ -1235,7 +1236,7 @@ cases:
     .expect("write mock");
 
     let root = workspace_root();
-    // `agc eval` scores rubric items; it reads mocks/ from the working directory.
+    // `agc run --offline` scores rubric items; it reads mocks/ from the working directory.
     let run_id = "REVIEWEXPORT1".to_string();
     let out = Command::cargo_bin("agc")
         .unwrap()
@@ -1243,17 +1244,16 @@ cases:
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
             "--json",
-            "eval",
+            "run",
             fixture_dir.join("cases.yaml").to_str().unwrap(),
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--evaluator",
             "rules",
             "--run-id",
             &run_id,
         ])
         .output()
-        .expect("agc eval");
+        .expect("agc run --offline");
     // A held case is not a pass, so eval exits non-zero.
     assert!(
         !out.status.success(),
@@ -1370,15 +1370,14 @@ cases:
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", dir.path().join("history.db"))
         .args([
-            "eval",
+            "run",
             fixture.to_str().unwrap(),
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--evaluator",
             "rules",
         ])
         .output()
-        .expect("agc eval");
+        .expect("agc run --offline");
     assert!(!out.status.success(), "a leftover fuzzy key must not run");
     let text = format!(
         "{}{}",
@@ -1414,14 +1413,15 @@ cases:
         .current_dir(workspace_root())
         .env("AGENTCAROUSEL_HISTORY_DB", history)
         .args([
-            "test",
+            "run",
+            "--offline",
             fixture_dir.to_str().unwrap(),
             "--mock-dir",
             "mocks",
             "--json",
         ])
         .output()
-        .expect("agc test");
+        .expect("agc run --offline");
     let envelope: Value = serde_json::from_slice(&out.stdout).expect("test json");
     envelope["data"]["id"].as_str().expect("run id").to_string()
 }

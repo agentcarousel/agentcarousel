@@ -26,7 +26,7 @@ fn reject(dir: &Path, args: &[&str], msg: &str) {
     );
 }
 const TRUST: &[&str] = &["trust", "--target", "local", "--show"];
-const EVAL: &[&str] = &["eval", "--target", "local"];
+const EVAL: &[&str] = &["run", "--target", "local"];
 #[test]
 fn preview_detects_without_importing_and_conflicts_are_non_destructive() {
     let d = tempfile::tempdir().unwrap();
@@ -108,7 +108,7 @@ fn authorization_is_independent_and_bound_to_the_integration() {
     reject(p, EVAL, "environment overrides");
     reject(
         p,
-        &["eval", "--target", "local", "--model", "mock"],
+        &["run", "--target", "local", "--model", "mock"],
         "cannot be used",
     );
 }

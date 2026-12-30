@@ -26,7 +26,8 @@ cases:
     Command::cargo_bin("agc")
         .unwrap()
         .args([
-            "test",
+            "run",
+            "--offline",
             fixture_path.to_str().expect("fixture path"),
             "--mock-dir",
             "mocks",
@@ -68,7 +69,13 @@ cases:
 fn agc_test(fixture: &std::path::Path, history: &std::path::Path, extra: &[&str]) -> Command {
     let mut cmd = Command::cargo_bin("agc").unwrap();
     cmd.env("AGENTCAROUSEL_HISTORY_DB", history.join("history.db"))
-        .args(["test", fixture.to_str().unwrap(), "--mock-dir", "mocks"])
+        .args([
+            "run",
+            "--offline",
+            fixture.to_str().unwrap(),
+            "--mock-dir",
+            "mocks",
+        ])
         .args(extra);
     cmd
 }

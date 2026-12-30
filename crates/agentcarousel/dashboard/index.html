@@ -157,7 +157,7 @@ async function load() {
 
   const tbody = qs('#runs-body');
   if (!runs.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="dim" style="text-align:center;padding:32px">No runs yet — run <code>agc eval</code> to get started.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="dim" style="text-align:center;padding:32px">No runs yet — run <code>agc run</code> to get started.</td></tr>';
     return;
   }
   tbody.innerHTML = runs.map(r => {

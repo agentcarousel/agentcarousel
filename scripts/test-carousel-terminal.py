@@ -17,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "crates/agentcarousel/tests/fixtures/conflicting-instructions"
 
 
+def recorded_pair(path):
+    rows = [r for r in json.loads(path.read_text()) if "repetition" not in r.get("args_match", {})]
+    path.write_text(json.dumps(rows + [
+        dict(row, args_match=dict(row["args_match"], repetition=n))
+        for row in rows if row["tool"] == "agent_response" for n in (1, 2)
+    ]))
+
+
 def terminal(project, args, answers="", width=96, stderr=None, **settings):
     env = dict(os.environ, TERM="xterm-256color", LANG="en_US.UTF-8",
                AGENTCAROUSEL_HISTORY_DB=str(project / "test.db"),
@@ -473,7 +481,7 @@ def check(root):
     assert all(len(line) <= 44 for line in preview.splitlines()), preview
     code, screen = terminal(project, ["init", "prompt.md"], "y\n")
     assert code == 0 and "agc discover" in screen and "\033[" in screen, screen
-    code, screen = terminal(project, ["carousel", "--replay", "--no-color"])
+    code, screen = terminal(project, ["carousel", "--offline","--suite","fixtures", "--no-color"])
     assert code and "\033[" not in screen and "review" in screen, screen
     code, screen = terminal(project, ["discover", "--model", "ollama/demo",
                                       "--endpoint", "http://192.0.2.2:11434"], "v\nn\n")
@@ -546,7 +554,8 @@ def check(root):
     mocks = project / ".agc/mocks/responses.json"
     mocks.write_text(json.dumps([{"tool": "agent_response", "args_match": {"case_id": "parcel-review/cutoff"},
                                   "response": "Please start a trace."}]))
-    code, held = terminal(project, ["carousel", "--replay", "--runs", "2", "--no-color"])
+    recorded_pair(mocks)
+    code, held = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"])
     assert code == 1 and "Human review required" in held and "Evaluation failed" not in held, held
     assert "correct the implementation" not in held and "Awaiting human review" in held
     held_id = held.split("agc report show ")[1].split()[0]
@@ -557,9 +566,10 @@ def check(root):
     # A failed first run leaves room for the first passing automatic reference.
     recordings = project / ".agc/mocks/responses.json"
     shutil.copyfile(EXAMPLE / "recordings/modified.json", recordings)
-    args = ["carousel", "--replay", "--runs", "2", "--no-color"]
+    recorded_pair(recordings)
+    args = ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"]
     code, first = terminal(project, args, width=44)
-    assert code == 1 and "No baseline saved." in first and "Then rerun  agc carousel --replay" in first, first
+    assert code == 1 and "No baseline saved." in first and "Then rerun agc carousel --offline --suite fixtures" in " ".join(first.split()), first
     assert "first fully passing run" in first and "quarantin" not in first.lower()
     marker = project / ".agc/evidence/replay-baseline"
     assert not marker.exists()
@@ -568,8 +578,9 @@ def check(root):
         shutil.copyfile(EXAMPLE / version / "prompt.md", project / "prompt.md")
         shutil.copyfile(EXAMPLE / "recordings" / (version + ".json"),
                         project / ".agc/mocks/responses.json")
+        recorded_pair(recordings)
         plain = version == "modified"
-        code, screen = terminal(project, ["carousel", "--replay", "--runs", "2"],
+        code, screen = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2"],
                                 width=44 if plain else 110, **({"NO_COLOR": "1"} if plain else {}))
         assert ("\033[" in screen) != plain, screen
         assert code == int(plain), screen
@@ -590,7 +601,7 @@ def check(root):
         # Byte eight falls inside a multibyte character in each ID.
         baseline_id = "1234567é-original"
         current_id = "7654321界-modified"
-        code, tested = terminal(project, ["test", "--run-id", current_id if plain else baseline_id])
+        code, tested = terminal(project, ["run","--offline", "--run-id", current_id if plain else baseline_id])
         assert code == int(plain), tested
         if plain:
             compare = ["compare", "--latest", "--baseline", baseline_id, "--no-color"]
@@ -618,7 +629,7 @@ def check(root):
             assert "agc report show" not in report and "quarantin" not in report.lower()
     # A filtered comparison with no common observations cannot clear a CI gate.
     for name in ("recent-delay", "trace-at-cutoff"):
-        code, run = terminal(project, ["test", "--filter", "parcel-review/" + name, "--run-id", name])
+        code, run = terminal(project, ["run","--offline", "--filter", "parcel-review/" + name, "--run-id", name])
         assert code in (0, 1), run
     compare = ["compare", "trace-at-cutoff", "--baseline", "recent-delay", "--no-color"]
     code, screen = terminal(project, compare)
@@ -635,7 +646,7 @@ def check(root):
 
 def check_streams(project):
     # The modified recording fails. Color must not affect the result or machine streams.
-    args = ["carousel", "--replay", "--runs", "2"]
+    args = ["carousel", "--offline","--suite","fixtures", "--repeat", "2"]
     config = project / "agentcarousel.toml"
     original = config.read_text() if config.exists() else ""
     for choice, flags, settings, colored in [
@@ -659,7 +670,7 @@ def check_streams(project):
         assert not any(x in captured for x in (b"Completed ", b"\r", b"\x1b")), captured
     code, out = terminal(project, args + ["--json"], CLICOLOR_FORCE="1")
     assert code == 1 and json.loads(out)["ok"] is False and "\033" not in out, out
-    for extra, expected in [([], 1), (["--runs", "0"], 2)]:
+    for extra, expected in [([], 1), (["--repeat", "0"], 2)]:
         command = args if not extra else args[:-2] + extra
         proc = subprocess.run([ROOT / "target/debug/agc", *command], cwd=project,
                               env=dict(os.environ, CI="1", CLICOLOR_FORCE="1",
@@ -703,7 +714,7 @@ def directory_workflow(tmp):
             assert [c["id"] for c in json.loads((state / "suite.json").read_text())["cases"]] == ["hello"]
             step(["review", "--no-color"], "yes\nno\n", 6, "Review pending")
             step(["review", "--repeat", "3"], "yes\nyes\n", 0, "Review complete")
-            out = step(["carousel", "--runs", "3"], "", 0, "3/3 [100%]")
+            out = step(["carousel", "--repeat", "3"], "", 0, "3/3 [100%]")
             assert out.count("Hello, world!") == 3 and "1/3" in out and "3/3" in out, out
         finally:
             server.shutdown()

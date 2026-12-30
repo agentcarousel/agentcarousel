@@ -1,7 +1,10 @@
 //! In judge mode, deterministic checks are necessary conditions: a failing output assertion
 //! fails the case and a failing `auto_check` zeroes its item, whatever the judge said. A
 //! passing `auto_check` does not skip the judge.
+#[path = "support/fixture_review.rs"]
+mod fixture_review;
 use assert_cmd::Command;
+use fixture_review::FixtureReview;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -125,10 +128,9 @@ fn judge_mode_enforces_deterministic_checks() {
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "eval",
+            "run",
             "fixtures/gate-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--judge-recordings",
             "--evaluator",
             "judge",
             "--judge",
@@ -138,6 +140,7 @@ fn judge_mode_enforces_deterministic_checks() {
             &format!("{}/v1/chat/completions", server.url()),
             "--json",
         ])
+        .reviewed_fixture()
         .assert()
         .code(1);
     judge.assert();

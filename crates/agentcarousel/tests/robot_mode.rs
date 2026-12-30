@@ -103,12 +103,7 @@ fn errors_distinguish_lookup_misses_invalid_input_and_unreadable_maps() {
         "agc robots commands robots lookup"
     );
     failure(&root, &["report"], 2, "invalid_args");
-    failure(
-        &root,
-        &["--json", "eval", "--bad-option"],
-        2,
-        "invalid_args",
-    );
+    failure(&root, &["--json", "run", "--bad-option"], 2, "invalid_args");
     let tmp = tempfile::tempdir().unwrap();
     failure(tmp.path(), &["robots", "map"], 4, "map_error");
 }
@@ -117,8 +112,9 @@ fn errors_distinguish_lookup_misses_invalid_input_and_unreadable_maps() {
 fn piped_workflows_keep_their_status_and_report_actionable_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    for cmd in ["test", "eval", "validate"] {
-        failure(dir, &[cmd, "missing.yaml"], 5, "not_found");
+    failure(dir, &["validate", "missing.yaml"], 5, "not_found");
+    for cmd in ["carousel", "run"] {
+        failure(dir, &[cmd, "--offline", "missing.yaml"], 5, "not_found");
     }
     failure(dir, &["review", "--json"], 4, "project_error");
     failure(dir, &["batch", "status", "absent"], 3, "config_error");
@@ -175,7 +171,11 @@ fn offline_run_can_be_inspected_even_when_promotion_cannot_write() {
         dir.join("mocks/responses.json"),
     )
     .unwrap();
-    let run = response(dir, &["test", "cases.yaml", "--mock-dir", "mocks"], 0);
+    let run = response(
+        dir,
+        &["run", "--offline", "cases.yaml", "--mock-dir", "mocks"],
+        0,
+    );
     let id = run["data"]["id"].as_str().unwrap();
     fs::write(dir.join("golden"), "occupied").unwrap();
     let err = failure(

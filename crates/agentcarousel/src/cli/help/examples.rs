@@ -55,9 +55,9 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Machine readable", "--json"),
         ],
         "agc carousel" => [
-            ("Run five rotations", "--runs 5"),
-            ("Use saved responses", "--replay"),
-            ("Compare with a tag", "--baseline stable"),
+            ("Preview a run", "--preview --repeat 1"),
+            ("Use saved responses", "--offline --example"),
+            ("Run a reviewed agent", "--target local --repeat 5"),
         ],
         "agc init" => [
             ("Preview skill setup", "--dry-run"),
@@ -89,19 +89,6 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Check one file", "fixtures/customer-support/cases.yaml"),
             ("Check a project", "examples/agents/parcel-desk"),
             ("Fail on warnings in CI", "fixtures/ --strict"),
-        ],
-        "agc test" => [
-            ("Run a skill project", "examples/skills/parcel-review"),
-            ("Select smoke tests", "fixtures/ --filter-tags smoke"),
-            ("Run four cases at a time", "fixtures/ --concurrency 4"),
-        ],
-        "agc eval" => [
-            ("Test an approved local agent", "--target local --runs 5"),
-            ("Replay a skill project", "examples/skills/parcel-review"),
-            (
-                "Test a hosted model (billable)",
-                "fixtures/ -x live --model gpt-4o-mini",
-            ),
         ],
         "agc batch" => [
             ("Check a submitted job", "status batch_123"),

@@ -35,12 +35,11 @@ mod safe_extract;
 mod scope;
 mod severity;
 mod subject;
-mod test;
 mod update;
 mod validate;
 mod verify;
 pub(crate) mod view;
-mod workflow;
+pub(crate) mod workflow;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -116,18 +115,15 @@ enum Command {
     Discover(framework::discover::DiscoverArgs),
     /// Review proposed tests and accept them into the suite
     Review(framework::review::ReviewArgs),
-    /// Repeat reviewed tests, compare results and verify evidence
-    Carousel(workflow::Args),
+    /// Run your tests and see where behavior changes.
+    #[command(visible_alias = "run")]
+    Carousel(Box<workflow::Args>),
     /// List skills and agents without changing files
     Scan(framework::ScanArgs),
     /// Inspect, authorize or revoke local application execution
     Trust(framework::trust::TrustArgs),
     /// Check suite files without running any tests
     Validate(validate::ValidateArgs),
-    /// Run a suite offline with recorded responses
-    Test(test::TestArgs),
-    /// Score a suite using mocks, a live model, or your own agent
-    Eval(eval::EvalArgs),
     /// Check a batch job or collect its results
     Batch(batch_cmd::BatchArgs),
     /// List past runs or show one in detail
@@ -162,9 +158,6 @@ enum Command {
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
-    if let Some(code) = authoring::offline::dispatch() {
-        return code;
-    }
     CompleteEnv::with_factory(Cli::command).complete();
     if let Some(code) = crate::runtime::project::run_project() {
         return code;
@@ -215,6 +208,13 @@ pub fn run() -> i32 {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);
     }
+    if let Command::Carousel(a) = &mut cli.command {
+        match a.route(json_mode, cli.no_color) {
+            Ok(Some(code)) => return code,
+            Ok(None) => (),
+            Err(message) => return workflow::invalid(json_mode, &message),
+        }
+    }
     crate::core::tls::set_allow_classical(cli.allow_classical_tls);
 
     if let Err(e) = project::prepare(&mut cli.command) {
@@ -225,8 +225,7 @@ pub fn run() -> i32 {
     }
     let config_path: Option<&std::path::Path> = match &cli.command {
         Command::Validate(a) => a.config.as_deref(),
-        Command::Test(a) => a.config.as_deref(),
-        Command::Eval(a) => a.config.as_deref(),
+        Command::Carousel(a) => a.engine.config.as_deref(),
         Command::Batch(a) => {
             if let batch_cmd::BatchCommand::Fetch { config, .. } = &a.command {
                 config.as_deref()
@@ -292,7 +291,7 @@ pub fn run() -> i32 {
             framework::inventory(a, json_mode, globals.verbose > 0),
             json_mode,
         ),
-        Command::Carousel(a) => workflow::run(a, &globals, &config),
+        Command::Carousel(a) => workflow::run(*a, &globals, &config),
         Command::Init(a) => framework::finish(
             framework::init(a, json_mode, globals.verbose > 0),
             json_mode,
@@ -301,8 +300,6 @@ pub fn run() -> i32 {
         Command::Review(a) => framework::review::run(a, json_mode),
         Command::Trust(a) => framework::finish(framework::trust::run(a, json_mode), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),
-        Command::Test(args) => test::run_test(args, &config, &globals),
-        Command::Eval(args) => eval::run_eval_command(args, &config, &globals),
         Command::Batch(args) => batch_cmd::run_batch_command(args, &config, &globals),
         Command::Report(args) => report::run_report(args, &config, &globals),
         #[cfg(feature = "dashboard")]
@@ -334,6 +331,56 @@ fn parse_error(error: clap::Error, stdout_is_tty: bool) -> i32 {
         .take_while(|a| a != "--")
         .collect();
     let json = args.iter().any(|a| a == "--json");
+    if args.iter().any(|a| a == "--no-color") || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled_stderr(false);
+    }
+    if !matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
+        if let Some(i) = args
+            .iter()
+            .position(|a| a == "--runs" || a.to_string_lossy().starts_with("--runs="))
+        {
+            let n = args[i]
+                .to_str()
+                .and_then(|v| v.split_once('=').map(|x| x.1))
+                .or_else(|| args.get(i + 1)?.to_str())
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(1);
+            let hint = format!("Use agc run --repeat {n}");
+            if json || !stdout_is_tty {
+                output::JsonOutput::err(
+                    "carousel",
+                    output::JsonError::new("invalid_args", "Unknown option “--runs”")
+                        .with_suggestions([hint]),
+                )
+                .print()
+            } else {
+                let ui = view::Layout::stderr();
+                eprintln!(
+                    "{}\n  {}",
+                    ui.status(
+                        view::Mark::Fail,
+                        if ui.ascii {
+                            "Unknown option \"--runs\""
+                        } else {
+                            "Unknown option “--runs”"
+                        }
+                    ),
+                    ui.command(&hint)
+                )
+            }
+            return 2;
+        }
+        if args.iter().any(|a| a == "--offline") {
+            return workflow::invalid(
+                json || !stdout_is_tty,
+                "Check offline options. Use agc run --offline --example.",
+            );
+        }
+    }
     let mut words = args
         .iter()
         .filter_map(|a| a.to_str())

@@ -201,11 +201,11 @@ fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
                 "required": a.is_required_set(),
                 "takes_value": a.get_action().takes_values(),
             });
-            if cmd.get_name() == "eval" {
+            if cmd.get_name() == "carousel" {
                 match a.get_long() {
                     Some("agent-cmd") => {
                         info["description"] = json!("Run a trusted local agc-agent/1 program over stdio. AGC needs no generator model. The program can use its own services.");
-                        info["requires"] = json!({"execution-mode":"live"});
+                        info["requires"] = json!({"offline":false,"approve-plan":"digest"});
                         info["related"] = json!(["mock-dir"]);
                     }
                     Some("mock-dir") => {

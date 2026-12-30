@@ -1,4 +1,4 @@
-//! Severity tallies and the `--fail-on-severity` gate for `agc eval` / `agc test`.
+//! Severity tallies and the `--fail-on-severity` gate for `agc run` / `agc run --offline`.
 
 use crate::core::{CaseResult, CaseStatus, Severity};
 

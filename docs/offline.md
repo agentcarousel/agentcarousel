@@ -38,7 +38,8 @@ supply partial traces as complete. An unavailable call stays inconclusive.
 
 ## Options and results
 
-Both names accept `--offline`, optional `--example` for the embedded pair,
+Both names accept `--offline`, `--preview` to check counts without scoring,
+optional `--example` for the embedded pair,
 `--filter` for a case-sensitive substring of ID or name, exact `--tag`,
 `--tools none`, `--ci`, `--json` and `--no-color`. Selection defaults to all.
 Tools stay disabled. CI never prompts. Use each selected original once by
@@ -53,8 +54,8 @@ model calls, agent executions and tool executions are zero. Each row in
 failed or inconclusive), tool origin (recorded or unavailable) and whether
 required calls were missing. Original assessments stay untouched.
 
-Exit 0 means all passed. Inspect failures on 1, restore missing observations
+For a completed replay, exit 0 means all passed. Inspect failures on 1, restore missing observations
 or widen an empty selection on 6. Failures take priority. For rejected input,
-read `exit` and `error.code`, `message` and `next`. Correct options, format or
+read `exit` and `error.code`, `message` and `next`. Parser errors use `invalid_args` with recovery suggestions. Correct options, format or
 counts on 2, restore trusted bytes on 4 and supply missing sources on 5.
 See the [Rust controls](../crates/agentcarousel/tests/offline.rs).

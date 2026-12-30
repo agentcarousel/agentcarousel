@@ -1,4 +1,4 @@
-//! Directory-based runtime commands. Existing projects retain their original parser.
+//! Parse setup commands and execute directory requests from the shared run command.
 use super::{catalog::*, design::*, protocol::Loopback, review::*, terminal};
 use crate::cli::planning::{Options, Plan, Source};
 use crate::{
@@ -15,8 +15,8 @@ use std::{
 
 #[derive(Debug, Parser)]
 #[command(name = "agc", about = "Test a skill or agent with a local model.")]
-pub(super) struct Args {
-    #[arg(value_parser=["init","discover","review","carousel"])]
+pub(crate) struct Args {
+    #[arg(value_parser=["init","discover","review"])]
     pub action: String,
     #[arg(default_value = ".")]
     pub dir: PathBuf,
@@ -66,9 +66,6 @@ pub(super) struct Args {
     /// Choose the test mode.
     #[arg(long,value_parser=["instructions","simulated","real","all"])]
     pub mode: Option<String>,
-    /// Set rotations per case and mode.
-    #[arg(long,conflicts_with="repeat",value_parser=clap::value_parser!(u32).range(1..=1000))]
-    pub runs: Option<u32>,
     /// List recorded directory runs.
     #[arg(long)]
     pub history: bool,
@@ -600,8 +597,7 @@ pub(super) async fn execute(a: &Args) -> Answer {
     )
     .map_err(error(2))?;
     let snapshot = fingerprint(&(&config, &policy, &suite, &c));
-    let mut opts = a.selection.clone();
-    opts.repeat = opts.repeat.or(a.runs);
+    let opts = a.selection.clone();
     if a.mode.is_some() && opts.tools.is_some() {
         return Err(invalid("choose one tool policy"));
     }
@@ -718,9 +714,7 @@ pub(super) async fn execute(a: &Args) -> Answer {
 
 pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
     let action = args.iter().skip(1).find(|s| !s.starts_with('-'))?;
-    if !matches!(action.as_str(), "init" | "discover" | "review" | "carousel")
-        || args.iter().any(|s| s.split('=').next() == Some("--replay"))
-    {
+    if !matches!(action.as_str(), "init" | "discover" | "review") {
         return None;
     }
     let parsed = Args::try_parse_from(args);
@@ -737,31 +731,11 @@ pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
                 | "--image"
         )
     });
-    if action == "carousel"
-        && args
-            .iter()
-            .any(|arg| arg.split('=').next() == Some("--approve-plan"))
-        && !explicit
-    {
-        return None;
-    }
     if explicit {
         return Some(parsed);
     }
     if let Ok(a) = &parsed {
         let dir = &a.dir;
-        if action == "carousel" && !a.history {
-            let project = dir.join(".agc/project.toml").exists();
-            let runtime = dir.join(".agc/runtime/config.json").is_file();
-            if a.suite.as_deref().is_some_and(|s| s != "suite.json")
-                || matches!(a.target.as_deref(), Some("local" | "skill" | "fixture"))
-            {
-                return None;
-            }
-            if project && runtime && a.suite.is_none() && a.target.is_none() {
-                return Some(Err(clap::Error::raw(clap::error::ErrorKind::ArgumentConflict,"Multiple projects found. Please choose --suite fixtures or --suite suite.json.")));
-            }
-        }
         if dir.join(".agc/runtime/config.json").is_file()
             || (!dir.join(".agc/project.toml").exists()
                 && (action == "init" || a.ci)
@@ -782,7 +756,7 @@ pub(super) fn parse(args: &[String]) -> Option<Result<Args, clap::Error>> {
 mod tests {
     use super::*;
     #[test]
-    fn legacy_directory_and_replay_keep_their_parser() {
+    fn setup_parser_never_handles_runs() {
         let tmp = tempfile::tempdir().unwrap();
         let mut args = vec![
             "agc".to_owned(),
@@ -802,7 +776,8 @@ mod tests {
         std::fs::write(tmp.path().join(".agc/project.toml"), "").unwrap();
         assert!(parse(&args).is_none());
         args[1] = "carousel".into();
-        args.push("--replay=one".into());
+        assert!(parse(&args).is_none());
+        args[1] = "run".into();
         assert!(parse(&args).is_none());
     }
 }

@@ -148,7 +148,7 @@ fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
 #[test]
 fn stdio_discovery_explains_transport_and_mocks_without_project_setup() {
     let dir = tempfile::tempdir().unwrap();
-    let metadata = call(dir.path(), &["commands", "eval"], true);
+    let metadata = call(dir.path(), &["commands", "carousel"], true);
     let arg = |name: &str| {
         metadata["arguments"]
             .as_array()
@@ -157,13 +157,13 @@ fn stdio_discovery_explains_transport_and_mocks_without_project_setup() {
             .find(|a| a["long"] == name)
             .unwrap()
     };
-    assert_eq!(arg("agent-cmd")["requires"]["execution-mode"], "live");
+    assert_eq!(arg("agent-cmd")["requires"]["approve-plan"], "digest");
     assert_eq!(arg("agent-cmd")["related"][0], "mock-dir");
     assert!(arg("mock-dir")["description"]
         .as_str()
         .unwrap()
         .contains("tool results"));
-    let brief = call(dir.path(), &["commands", "eval", "--brief"], true);
+    let brief = call(dir.path(), &["commands", "carousel", "--brief"], true);
     assert!(brief["arguments"]
         .as_array()
         .unwrap()

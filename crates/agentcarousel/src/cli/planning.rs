@@ -28,7 +28,7 @@ pub(crate) struct Options {
     #[arg(long)]
     pub repeat: Option<u32>,
     /// Set tool access independently of generation.
-    #[arg(long, value_parser=["none","simulated","real"])]
+    #[arg(long, value_parser=["none","disabled","simulated","real"])]
     pub tools: Option<String>,
     /// Show the ordered plan without requests.
     #[arg(long)]
@@ -123,7 +123,7 @@ impl Options {
         }
         if let Some(choice) = &self.tools {
             source.modes = vec![match choice.as_str() {
-                "none" => Mode::Instructions,
+                "none" | "disabled" => Mode::Instructions,
                 "simulated" => Mode::Simulated,
                 "real" => Mode::Real,
                 _ => return Err("Choose none, simulated or real tools.".into()),
@@ -194,12 +194,22 @@ impl Plan {
             l.identifier_field("Target", &s.target),
             l.identifier_field("Suite", &s.suite),
             l.field(
-                "Selected",
+                "Selected tests",
                 &l.rate(self.tests.len() as u64, self.total as u64),
                 None,
             ),
             l.field("Repetitions", &self.repeat.to_string(), None),
-            l.field("Response source", "Fresh agent execution", None),
+            l.field(
+                "Response source",
+                if s.target == "Local recordings"
+                    || s.destinations.iter().any(|d| d == "Local recordings")
+                {
+                    "Local recordings"
+                } else {
+                    "Fresh agent execution"
+                },
+                None,
+            ),
         ];
         if self.fail_fast {
             lines.push(l.field("Stop after", "First unsuccessful execution", None))
@@ -229,7 +239,11 @@ impl Plan {
         }
         lines.push(l.field(
             "Planned",
-            &format!("{} test executions", self.planned),
+            &format!(
+                "{} test execution{}",
+                self.planned,
+                if self.planned == 1 { "" } else { "s" }
+            ),
             None,
         ));
         lines.push(String::new());

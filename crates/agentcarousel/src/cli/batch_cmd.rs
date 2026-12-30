@@ -22,12 +22,12 @@ pub struct BatchArgs {
 pub enum BatchCommand {
     /// Show the current status of a batch job.
     Status {
-        /// Batch ID returned by `agc eval --execution-mode batch`.
+        /// Batch ID returned by `agc run --batch`.
         batch_id: String,
     },
     /// Wait for a batch to complete and run the eval pipeline on its results.
     Fetch {
-        /// Batch ID returned by `agc eval --execution-mode batch`.
+        /// Batch ID returned by `agc run --batch`.
         batch_id: String,
         /// Config file (defaults to ./agentcarousel.toml).
         #[arg(long)]
@@ -153,13 +153,21 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
     let state = match BatchStateStore::load(batch_id, &state_dir) {
         Ok(s) => s,
         Err(e) => {
-            return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, format!("could not load batch state for '{}': {}\n  hint: run this command from the same directory where you ran 'agc eval --execution-mode batch'",
+            return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, format!("could not load batch state for '{}': {}\n  hint: run this command from the same directory where you ran 'agc run --batch'",
                 batch_id, e));
         }
     };
 
+    if state.batch_id != batch_id || state.provider != "anthropic" {
+        return super::output::failure(
+            globals.json,
+            "batch fetch",
+            ExitCode::RuntimeError,
+            "Batch identity does not match saved state.".into(),
+        );
+    }
     if state.fixture_paths.is_empty() {
-        return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, "batch state has no fixture paths (was this batch submitted with an older version?)\n  hint: re-run 'agc eval --execution-mode batch' to generate a new batch".into());
+        return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, "batch state has no fixture paths (was this batch submitted with an older version?)\n  hint: re-run 'agc run --batch' to generate a new batch".into());
     }
 
     // Re-read fixtures from the stored paths.
@@ -179,12 +187,22 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         }
     }
 
-    if fixtures.is_empty() {
+    // Fetch only reviewed IDs, in submission order.
+    for f in &mut fixtures {
+        f.cases.retain(|c| state.case_ids.contains(&c.id.0));
+    }
+    if state.case_ids.is_empty()
+        || !fixtures
+            .iter()
+            .flat_map(|f| &f.cases)
+            .map(|c| &c.id.0)
+            .eq(&state.case_ids)
+    {
         return super::output::failure(
             globals.json,
             "batch fetch",
             ExitCode::RuntimeError,
-            "no fixture cases found in stored paths".into(),
+            "Batch cases do not match submitted test IDs".into(),
         );
     }
 

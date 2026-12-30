@@ -133,7 +133,7 @@ fn case_flags(matching: &[(&str, &crate::core::CaseResult)]) -> (Vec<CaseFlag>, 
             } else {
                 critical_items
             };
-            // Rubric scores merged across --runs come out of a hash map; sort so that
+            // Rubric scores merged across --repeat come out of a hash map; sort so that
             // reports and OSCAL text are stable from one export to the next.
             items.sort();
             critical.push(CaseFlag {

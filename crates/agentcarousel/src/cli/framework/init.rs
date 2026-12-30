@@ -652,17 +652,8 @@ fn show_skill(args: &InitArgs, skill: &scan::Skill, json: bool) -> Result<(), St
         add("Validate cases", vec!["validate", path])?;
         if skill.mocks.is_some() {
             add(
-                "Replay recorded answers offline (5 rotations)",
-                vec![
-                    "eval",
-                    path,
-                    "--execution-mode",
-                    "mock",
-                    "--mock-dir",
-                    "mocks",
-                    "--runs",
-                    "5",
-                ],
+                "Replay recorded answers offline",
+                vec!["run", path, "--offline", "--mock-dir", "mocks"],
             )?;
         }
     }

@@ -24,7 +24,7 @@ fn default_mode() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Builtin,
     GoogleAdk,
     Http,

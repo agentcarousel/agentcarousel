@@ -298,7 +298,13 @@ pub async fn submit_batch_only(
         max_tokens,
         judge_model,
     };
-    let _ = BatchStateStore::save(&rich_state, &std::path::PathBuf::from(".agc/batch_state"));
+    BatchStateStore::save(&rich_state, &std::path::PathBuf::from(".agc/batch_state")).map_err(
+        |_| {
+            super::batch::BatchError::Fatal(format!(
+                "Submitted {batch_id} but could not save recovery state"
+            ))
+        },
+    )?;
 
     Ok(batch_id)
 }
@@ -433,7 +439,7 @@ pub(super) async fn run_batch(
                     case.id,
                     case.input.messages,
                     case.tags,
-                    "--fail-fast is not supported with --execution-mode batch".to_string(),
+                    "--fail-fast is not supported with --batch".to_string(),
                 )
             })
             .collect();
@@ -726,11 +732,14 @@ impl Worker<'_> {
             );
         }
         run_case.seed = Some(base_seed.wrapping_add(run_index as u64));
+        let local_rules = resolve_evaluator_id(case, config) == "rules";
         let mut result = super::executor::run_case_unscored(
             run_case,
             mock_engine,
             &config.runner,
             Some(generator_unavailable.clone()),
+            (config.runs > 1 && config.runner.command == "carousel").then_some(run_index + 1),
+            local_rules,
             variants,
         )
         .await;
@@ -740,7 +749,12 @@ impl Worker<'_> {
         }
         if result.status == CaseStatus::Passed {
             match evaluate_case_result(case, &result, config, run_id, judge_cache).await {
-                Ok(scores) => apply_eval_scores(case, config, &mut result, scores),
+                Ok(mut scores) => {
+                    if local_rules {
+                        super::executor::scrub_rationales(&mut result, &mut scores);
+                    }
+                    apply_eval_scores(case, config, &mut result, scores)
+                }
                 Err(err) => {
                     if err.is_fatal_for_run() && !judge_unavailable.swap(true, Ordering::AcqRel) {
                         eprintln!(
@@ -754,6 +768,9 @@ impl Worker<'_> {
             }
         }
 
+        if local_rules {
+            super::tracer::scrub_case_results(std::slice::from_mut(&mut result));
+        }
         super::aggregation::apply_provider_error_metrics(&mut result);
 
         result
@@ -877,7 +894,7 @@ async fn evaluate_case_result(
 }
 
 /// Key for a cached judgement: the run, the case, and a digest of the output judged. Each
-/// `--runs` repetition with a different output gets its own judgement (and its own
+/// `--repeat` repetition with a different output gets its own judgement (and its own
 /// `auto_check` veto); only an identical output of the same case is judged once.
 fn judge_cache_key(run_id: &RunId, case: &Case, output: Option<&str>) -> String {
     let digest = Sha256::digest(output.unwrap_or_default().as_bytes());

@@ -215,7 +215,7 @@ fn resolve_current_run(
                 "compare",
                 "no_runs",
                 "No runs in history database.",
-                vec!["Run 'agc eval' first.".to_string()],
+                vec!["Run 'agc run' first.".to_string()],
             );
             ExitCode::NotFound.as_i32()
         })?;
