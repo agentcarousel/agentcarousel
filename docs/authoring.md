@@ -1,6 +1,6 @@
 # Write and review a suite
 
-Put an input and an expected reply in `tests/greetings.yaml`.
+Put an input and an expected response in `tests/greetings.yaml`.
 
 ```yaml
 name: Greetings
@@ -8,13 +8,13 @@ tests:
   - name: Greeting
     input: Say hello.
     expect:
-      reply: Hello!
+      response: Hello!
 ```
 
 The same test works in `tests/greetings.json`.
 
 ```json
-{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"reply":"Hello!"}}]}
+{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}
 ```
 
 ```sh
@@ -33,7 +33,7 @@ This test fails validation with exit 2. Change `contain` to `contains`.
 tests:
   - name: Confirm
     input: Cancel
-    expect: {reply: {contain: confirm}}
+    expect: {response: {contain: confirm}}
 ```
 
 ## Review in an initialized project
@@ -61,8 +61,8 @@ atomically. Check free text for secrets before saving or sharing output.
 | Context | Optional text `condition` and `requirement`. `author` and `origin` are claims. Origin defaults to authored. Generated tests require a requirement. |
 | Setup | Default any target and unbound setup. Use `direct-load` with target skill or `agent-session` with target agent. Loading cannot prove selection. |
 | Fixtures | Ordered `id` and literal `content` pairs. Golden references require nonblank content. No file lookup, interpolation or automatic forwarding. |
-| Checks | Require observations in `expect`. Prohibit matches in `forbid`. Use reply, tools, selection, script, files or state. Capabilities include these channels and judge. |
-| Reply | Text means exact equality. Or use one of equals, contains, matches (bounded regex), golden (fixture ID), equals_observation (script.stdout), field (key and equals), schema (string, integer or boolean fields), bounds (key, inclusive integer min and max), decision (value and allowed), satisfies (text or id, description, positive integer weight and critical flag). |
+| Checks | Require observations in `expect`. Prohibit matches in `forbid`. Use response, tools, selection, script, files or state. Capabilities include these channels and judge. |
+| Response | Text means exact equality. Or use one of equals, contains, matches (bounded regex), golden (fixture ID), equals_observation (script.stdout), field (key and equals), schema (string, integer or boolean fields), bounds (key, inclusive integer min and max), decision (value and allowed), satisfies (text or id, description, positive integer weight and critical flag). |
 | Tools | Require names, single name-to-arguments maps or tool records with optional args and order (subsequence by default, strict or unordered). Forbid names only. |
 | Other observations | Selection takes an ID. Files and state map logical IDs to text. Script accepts exit (0–255), stdout or both. No executable commands. |
 
@@ -93,14 +93,13 @@ binding alone. A changed fixture versions its test and suite.
 project-relative path, independently pinned source and suite digests, project
 ID and positive display version. It reopens the matching seal for the
 [developer view](developer-model.md). Only unconditional authored exact
-replies with any target, default severity and no additional obligations fit
+responses with any target, default severity and no additional obligations fit
 this view. Preserve the complete snapshot for richer evaluators. Discovery
 uses messages for local duplicate checks and binds its preview to source changes.
 
-Keep schema 1 case files on their original reader. Review refuses to seal
-them. To migrate, author a separate test and compare all inputs and assertions.
-Keep the original if mocks, permissions or scoring would change. Validation
-does not establish evaluator support or run a target.
+Start with fresh synthetic tests and generate new evidence for each format.
+Use `response` for the final answer. The old `reply` field is rejected.
+A suite seal alone does not establish evaluator support or run a target.
 
 [Run the examples and rejection checks](../crates/agentcarousel/tests/authored_suites.rs)
 with `cargo test --frozen -p agentcarousel --test authored_suites`.

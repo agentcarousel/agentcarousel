@@ -171,7 +171,7 @@ impl Preview {
         let n = tests.len();
         let count = tests
             .iter()
-            .filter(|t| t["expect"].get("reply").is_some())
+            .filter(|t| t["expect"].get("response").is_some())
             .count();
         let title = self.definition["name"].as_str().unwrap_or("Suite");
         println!(
@@ -187,7 +187,7 @@ impl Preview {
         );
         if count > 0 {
             println!(
-                "  {count} reply assertion{}",
+                "  {count} response assertion{}",
                 if count == 1 { "" } else { "s" }
             )
         }
@@ -316,6 +316,14 @@ fn parse(path: &Path, raw: &str) -> Result<Preview, Issue> {
 fn normalize(value: &Value) -> Result<Preview, Issue> {
     if let Some(tests) = value["tests"].as_array() {
         for (i, t) in tests.iter().enumerate() {
+            for group in ["expect", "forbid"] {
+                if t[group].get("reply").is_some() {
+                    return Err(Issue::new(
+                        &format!("tests[{i}].{group}.reply"),
+                        "Use response for the final answer.",
+                    ));
+                }
+            }
             for k in ["name", "input", "expect"] {
                 if t.get(k).is_none() {
                     return Err(Issue::new(
@@ -455,7 +463,7 @@ impl Authored {
         if caps.iter().any(|s| {
             !matches!(
                 s.as_str(),
-                "reply" | "tools" | "selection" | "files" | "state" | "script" | "judge"
+                "response" | "tools" | "selection" | "files" | "state" | "script" | "judge"
             )
         }) {
             return Err(Issue::new(

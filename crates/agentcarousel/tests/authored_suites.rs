@@ -16,8 +16,8 @@ fn run(root: &Path, args: &[&str], code: i32) -> Value {
     assert!(!o.stdout.contains(&27));
     serde_json::from_slice::<Value>(&o.stdout).unwrap()["data"].clone()
 }
-const YAML:&str="name: Greetings\ntests:\n  - name: Greeting\n    input: Say hello.\n    expect:\n      reply: Hello!\n";
-const JSON: &str = r#"{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"reply":"Hello!"}}]}"#;
+const YAML:&str="name: Greetings\ntests:\n  - name: Greeting\n    input: Say hello.\n    expect:\n      response: Hello!\n";
+const JSON: &str = r#"{"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}"#;
 
 #[test]
 fn paired_sources() {
@@ -35,7 +35,7 @@ fn paired_sources() {
     assert_eq!(rows[0]["definition"], rows[1]["definition"]);
     let t = &rows[0]["definition"]["tests"][0];
     assert_eq!(t["severity"], "moderate");
-    assert_eq!(t["expect"]["reply"]["equals"], "Hello!");
+    assert_eq!(t["expect"]["response"]["equals"], "Hello!");
     assert!(t.get("id").is_none());
     assert!(!p.join(".agc").exists());
     assert_eq!(fs::read_to_string(p.join("tests/a.yaml")).unwrap(), YAML);
@@ -60,7 +60,7 @@ tests:
         content: |
           Hello
           Zoë
-    expect: {reply: {golden: greeting}}
+    expect: {response: {golden: greeting}}
   - name: Confirm
     input: Look up
     condition: If available
@@ -94,21 +94,24 @@ fn reject_before_execution() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
     for bad in [
+        "tests: [{name: T, input: hi, expect: {reply: hi}}]",
+        "tests: [{name: T, input: hi, expect: {response: hi}, forbid: {reply: bye}}]",
+        "tests: [{name: T, input: hi, expect: {response: hi}, capabilities: [reply]}]",
         "tests: []\ntests: []",
         "tests: &a [*a]",
         "tests: !!str ok",
         "tests: []\n---\ntests: []",
-        "tests: [{name: T, expect: {reply: Hello}}]",
-        "tests: [{name: T, input: yes, expect: {reply: Hello}}]",
-        "tests: [{name: T, input: 2026-01-01, expect: {reply: Hello}}]",
-        "tests: [{name: T, input: hi, expect: {reply: {golden: absent}}}]",
-        "tests: [{name: T, input: hi, fixtures: [{id: ../file, content: x}], expect: {reply: hi}}]",
+        "tests: [{name: T, expect: {response: Hello}}]",
+        "tests: [{name: T, input: yes, expect: {response: Hello}}]",
+        "tests: [{name: T, input: 2026-01-01, expect: {response: Hello}}]",
+        "tests: [{name: T, input: hi, expect: {response: {golden: absent}}}]",
+        "tests: [{name: T, input: hi, fixtures: [{id: ../file, content: x}], expect: {response: hi}}]",
         "tests: [{name: T, input: hi, expect: {calls: [send]}}]",
         "tests: [{name: T, input: hi, expect: {tools: [send]}, forbid: {tools: [send]}}]",
         "tests: [{name: T, input: hi, expect: {script: {command: touch}}}]",
-        "tests: [{name: T, input: hi, severity: p1, expect: {reply: hi}}]",
-        "tests: [{name: T, input: Bearer synthetic, expect: {reply: hi}}]",
-        "version: 99\ntests: [{name: T, input: hi, expect: {reply: hi}}]",
+        "tests: [{name: T, input: hi, severity: p1, expect: {response: hi}}]",
+        "tests: [{name: T, input: Bearer synthetic, expect: {response: hi}}]",
+        "version: 99\ntests: [{name: T, input: hi, expect: {response: hi}}]",
     ] {
         fs::write(p.join("bad.yml"), bad).unwrap();
         let result = run(p, &["validate", "bad.yml"], 2);
@@ -123,10 +126,10 @@ fn reject_before_execution() {
         fs::write(p.join("bad.json"), bad).unwrap();
         run(p, &["validate", "bad.json"], 2);
     }
-    fs::write(p.join("bad.yml"),format!("{YAML}  - name: Require confirmation before cancellation\n    input: Cancel\n    expect: {{reply: {{contain: confirm}}}}")).unwrap();
+    fs::write(p.join("bad.yml"),format!("{YAML}  - name: Require confirmation before cancellation\n    input: Cancel\n    expect: {{response: {{contain: confirm}}}}")).unwrap();
     let err = run(p, &["validate", "bad.yml"], 2);
     let issue = &err["issues"]["bad.yml"];
-    assert_eq!(issue["field"], "tests[1].expect.reply");
+    assert_eq!(issue["field"], "tests[1].expect.response");
     assert_eq!(issue["line"], 9);
     assert!(issue["message"].as_str().unwrap().contains("contains"));
     assert!(!p.join(".agc").exists());

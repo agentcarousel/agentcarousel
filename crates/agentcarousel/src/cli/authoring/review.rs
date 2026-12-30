@@ -226,7 +226,7 @@ fn version(suite: &mut Value) {
 
 /// Reopen a sealed file at an independently pinned suite and source digest
 /// from the current project root. Host supplies scoped project and positive
-/// display version. Only unconditional exact replies with default severity
+/// display version. Only unconditional exact responses with default severity
 /// and no extra capabilities can enter the narrow selection view. On drift
 /// review again, on unsupported checks retain the full suite for a capable
 /// evaluator. No approval or execution is implied.
@@ -250,9 +250,9 @@ pub fn selection(
     let mut tests = vec![];
     for t in suite["tests"].as_array().unwrap() {
         let unsupported = || {
-            Issue::new("tests","Keep the complete suite. This selection view requires an unconditional exact reply.")
+            Issue::new("tests","Keep the complete suite. This selection view requires an unconditional exact response.")
         };
-        if t["capabilities"] != json!(["reply"])
+        if t["capabilities"] != json!(["response"])
             || t.get("forbid").is_some()
             || t.get("condition").is_some()
             || t["severity"] != "moderate"
@@ -262,13 +262,13 @@ pub fn selection(
         {
             return Err(unsupported());
         }
-        let reply = t["expect"]["reply"]["equals"]
+        let response = t["expect"]["response"]["equals"]
             .as_str()
             .ok_or_else(unsupported)?;
         let definition = Definition {
             name: t["name"].as_str().unwrap().into(),
             setup: Setup::Unbound,
-            assertions: vec![Assertion::Reply(reply.into())],
+            assertions: vec![Assertion::Reply(response.into())],
             messages: serde_json::from_value(t["messages"].clone()).map_err(|_| storage())?,
             fixtures: t["fixtures"]
                 .as_array()

@@ -6,7 +6,7 @@ use super::*;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Checks {
-    reply: Option<Value>,
+    response: Option<Value>,
     tools: Option<Vec<Value>>,
     selection: Option<String>,
     files: Option<BTreeMap<String, String>>,
@@ -41,25 +41,26 @@ impl Checks {
         if fields.is_empty() {
             return Err(Issue::new(
                 group,
-                "Add an observable assertion such as reply.",
+                "Add an observable assertion such as response.",
             ));
         }
         caps.extend(fields.keys().cloned());
-        if let Some(reply) = &self.reply {
-            if reply.get("contain").is_some() {
+        if let Some(response) = &self.response {
+            if response.get("contain").is_some() {
                 return Err(Issue::new(
-                    &format!("{group}.reply"),
+                    &format!("{group}.response"),
                     "Unknown assertion “contain”.\nUse “contains” for a literal substring.",
                 ));
             }
-            let normalized = normalize_reply(reply, fixtures).ok_or_else(|| error("reply"))?;
+            let normalized =
+                normalize_response(response, fixtures).ok_or_else(|| error("response"))?;
             if normalized.get("satisfies").is_some() {
                 caps.insert("judge".into());
             }
             if normalized.get("equals_observation").is_some() {
                 caps.insert("script".into());
             }
-            out["reply"] = normalized;
+            out["response"] = normalized;
         }
         if let Some(tools) = &self.tools {
             if tools.is_empty() {
@@ -124,7 +125,7 @@ fn step(v: &Value) -> Option<Value> {
     matches!(s["order"].as_str()?, "subsequence" | "strict" | "unordered").then_some(s)
 }
 
-fn normalize_reply(v: &Value, fixtures: &[Value]) -> Option<Value> {
+fn normalize_response(v: &Value, fixtures: &[Value]) -> Option<Value> {
     let text = |x: &Value| x.as_str().is_some_and(|s| !s.trim().is_empty());
     if text(v) {
         return Some(json!({"equals":v}));
