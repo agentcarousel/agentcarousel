@@ -2,7 +2,9 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-const README: &str = include_str!("../../../README.md");
+const SETUP: &str = include_str!("../../../docs/first-visit.md");
+const AUTHORING: &str = include_str!("../../../docs/authoring.md");
+const RESULTS: &str = include_str!("../../../docs/results.md");
 
 fn cli(root: &Path, command: &str, code: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_agc"))
@@ -18,8 +20,8 @@ fn cli(root: &Path, command: &str, code: i32) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn block(language: &str) -> &'static str {
-    README
+fn block(guide: &'static str, language: &str) -> &'static str {
+    guide
         .split_once(&format!("```{language}\n"))
         .unwrap()
         .1
@@ -32,14 +34,14 @@ fn block(language: &str) -> &'static str {
 fn written_test() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
-    fs::write(p.join("SKILL.md"), block("markdown")).unwrap();
+    fs::write(p.join("SKILL.md"), block(SETUP, "markdown")).unwrap();
     cli(p, "agc init --dry-run", 0);
     cli(p, "agc init --yes", 0);
     fs::create_dir_all(p.join("tests")).unwrap();
     let mut digests = vec![];
     for format in ["yaml", "json"] {
         let file = format!("tests/greetings.{format}");
-        fs::write(p.join(&file), block(format)).unwrap();
+        fs::write(p.join(&file), block(AUTHORING, format)).unwrap();
         let data = cli(p, &format!("agc validate {file}"), 0);
         let suites = data["data"]["suites"].as_object().unwrap();
         let suite = suites.values().next().unwrap();
@@ -54,7 +56,7 @@ fn written_test() {
     assert_eq!(digests[0], digests[1]);
     fs::write(
         p.join("tests/old.yaml"),
-        block("yaml").replace("response:", "reply:"),
+        block(AUTHORING, "yaml").replace("response:", "reply:"),
     )
     .unwrap();
     cli(p, "agc validate tests/old.yaml", 2);
@@ -78,7 +80,7 @@ fn greeting_repair() {
         }
         fs::copy(source.join("suite.yaml"), p.join("suite.yaml")).unwrap();
         let step = |line: &str, code| {
-            assert!(README.lines().any(|s| s == line), "{line}");
+            assert!(RESULTS.lines().any(|s| s == line), "{line}");
             let cmd = if !swap {
                 line.to_string()
             } else if line.starts_with("agc carousel ") {
@@ -174,7 +176,8 @@ fn active_examples() {
             }
         }
         for command in text.lines().filter(|l| l.starts_with("agc ")) {
-            if let Err(error) = Cli::try_parse_from(command.split_whitespace()) {
+            let args = command.split_whitespace().take_while(|word| *word != "#");
+            if let Err(error) = Cli::try_parse_from(args) {
                 assert!(
                     matches!(
                         error.kind(),
