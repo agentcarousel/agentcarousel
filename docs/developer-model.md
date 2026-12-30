@@ -2,6 +2,8 @@
 
 A **Project** holds configuration and history. Its **Target** is a skill, agent or system. A **Suite** orders **Tests**. A **Run** executes the selection. Each **Result** describes one test execution and its evidence.
 
+See the [local SQLite data model](data-model.md) for tables, keys and relationships.
+
 ## Carouseling in Proving Grounds
 
 Carouseling repeats the same tests under comparable conditions. Proving Grounds is the evaluation workspace.

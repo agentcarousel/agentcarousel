@@ -2,6 +2,8 @@
 
 A **carousel** is a reusable test setup. Its **track** orders the selected tests. A **spin** is one run of the approved plan. Each **rotation** goes around the track once in every selected mode. A **trial** is one test at one position in one rotation and one mode.
 
+See the [local SQLite data model](data-model.md) for tables, keys and relationships.
+
 For example, a spin with four tests, three rotations and one mode plans twelve trials. A retry adds an attempt to the same trial. A trial can involve several model calls. A discovery request can occur outside a spin.
 
 ## Reserve a run ID

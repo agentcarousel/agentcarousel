@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1260" width="1100" height="1260" role="img" aria-labelledby="title desc"><title id="title">AgentCarousel local SQLite schema</title><desc id="desc">Saved runs and optional measurement grids share a reservation within a store. Each selected position has planned trials. A call can reference a trial and a job.</desc>
+<rect width="1100" height="1260" fill="#f4f7fb"/>
+<text x="44" y="51" font-family="sans-serif" font-size="32" fill="#142c42" font-weight="700">AgentCarousel  /  Local SQLite schema</text>
+<text x="45" y="88" font-family="sans-serif" font-size="16" fill="#142c42" font-weight="400">PK   Primary key</text>
+<path d="M220 82h46" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="277" y="88" font-family="sans-serif" font-size="16" fill="#142c42" font-weight="400">Foreign key</text>
+<path d="M420 82h46" fill="none" stroke="#435d72" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="477" y="88" font-family="sans-serif" font-size="16" fill="#142c42" font-weight="400">Application link</text>
+<text x="690" y="88" font-family="sans-serif" font-size="16" fill="#142c42" font-weight="400">?   Nullable field or group</text>
+<text x="85" y="137" font-family="sans-serif" font-size="23" fill="#23549b" font-weight="700">01   Saved history</text>
+<text x="600" y="137" font-family="sans-serif" font-size="23" fill="#00685d" font-weight="700">02   Optional measurements</text>
+<g transform="translate(85 160)">
+<rect width="460" height="134" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">spin_reservations_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">owner</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">?</text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">archive_sha256</text>
+</g>
+<path d="M545 224H600" fill="none" stroke="#435d72" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path d="M315 294V350" fill="none" stroke="#435d72" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="327" y="327" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or 1 saved run</text>
+<g transform="translate(85 350)">
+<rect width="460" height="134" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">runs</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">started_at</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_json</text>
+</g>
+<path d="M315 484V540" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="327" y="517" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or 1 label</text>
+<g transform="translate(85 540)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">run_labels_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">started_at, workload</text>
+</g>
+<path d="M85 414H48V929H85 M48 790H85" fill="none" stroke="#435d72" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="85" y="688" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or more tags per run</text>
+<g transform="translate(85 700)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">run_tags</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">name</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id</text>
+</g>
+<text x="85" y="853" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or 1 recovery receipt per run</text>
+<g transform="translate(85 865)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">history_recoveries_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">archive_sha256, workload</text>
+</g>
+<g transform="translate(600 160)">
+<rect width="460" height="134" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_plans_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">plan_sha256</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">planned, repetitions, filtered</text>
+</g>
+<path d="M830 294V340" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="842" y="323" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">1 or more positions</text>
+<g transform="translate(600 340)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_tests_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id, position</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">test_id_sha256</text>
+</g>
+<path d="M830 448V494" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="842" y="477" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">1 or more trials</text>
+<g transform="translate(600 494)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_trials_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id, position,</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">repetition, mode</text>
+</g>
+<path d="M830 602V648" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="842" y="631" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or more calls</text>
+<g transform="translate(600 648)">
+<rect width="460" height="238" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_calls_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">call_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">run_id, position, repetition,</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">mode, attempt</text>
+<text x="15" y="144" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="144" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">job_id</text>
+<text x="15" y="170" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="170" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">stage, workload, source, outcome</text>
+<text x="15" y="196" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="196" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">cli_version, started_utc</text>
+<text x="15" y="222" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="222" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">model, settings, timing, usage*</text>
+</g>
+<path d="M830 886V932" fill="none" stroke="#435d72" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="842" y="915" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or 1 job per call</text>
+<g transform="translate(600 932)">
+<rect width="460" height="160" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_jobs_v2</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">job_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">workload, started_unix_ns</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">command_elapsed_ns</text>
+<text x="15" y="144" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="144" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">exit_code</text>
+</g>
+<text x="85" y="1020" font-family="sans-serif" font-size="17" fill="#435d72" font-weight="400">A reservation can have 0 or 1 plan.</text>
+<text x="85" y="1050" font-family="sans-serif" font-size="17" fill="#435d72" font-weight="400">A call can have 0 or 1 trial.</text>
+<g transform="translate(85 1100)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">history_origins_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">VIEW</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">runs + matching labels</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">workload and execution origin</text>
+</g>
+<g transform="translate(600 1100)">
+<rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">carousel_trials_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">VIEW</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">trials + matching calls</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">call and token coverage</text>
+</g>
+<text x="85" y="1240" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">* Optional call fields are grouped. Both views set operational_eligible to 0.</text>
+</svg>
