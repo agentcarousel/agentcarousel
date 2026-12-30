@@ -8,13 +8,16 @@ use std::path::{Path, PathBuf};
 
 use super::config::{resolve_schema_path, ResolvedConfig};
 use super::exit_codes::ExitCode;
-use super::fixture_utils::{collect_fixture_paths_with_ignore, is_kebab_case};
 use super::output::{JsonError, JsonOutput};
 use super::GlobalOptions;
+use super::{
+    authoring,
+    fixture_utils::{collect_fixture_paths_with_ignore, is_kebab_case},
+};
 
 const AGENTCAROUSEL_IGNORE: &str = ".agentcarousel-ignore";
 
-/// Check fixture files for schema errors without executing any tests.
+/// Check authored YAML and JSON suites or legacy fixtures without running tests.
 ///
 /// agc validate reads your YAML fixture files and reports any structural problems — missing required fields, invalid values, unknown keys. Nothing is executed, so no API keys are needed. Run it in CI to catch broken fixtures before they block a test run.
 #[derive(Debug, Parser)]
@@ -77,6 +80,10 @@ struct AtfSummary {
 
 #[derive(Debug, Serialize)]
 struct ValidateJsonBody<'a> {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    suites: &'a BTreeMap<String, authoring::Preview>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    issues: &'a BTreeMap<String, authoring::Issue>,
     messages: Vec<OutputMessage>,
     /// Heuristic map from existing fixture fields only (schema + optional bundle metadata).
     atf_summary: &'a AtfSummary,
@@ -112,12 +119,49 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     let mut atf_rows = Vec::new();
     // Directories whose scope.yaml (if any) is checked after the fixtures.
     let mut scope_dirs = std::collections::BTreeSet::new();
-    for path in collect_fixture_paths_with_ignore(&inputs, ignore_file) {
+    let mut suites = BTreeMap::new();
+    let mut issues = BTreeMap::new();
+    let mut files = collect_fixture_paths_with_ignore(&inputs, ignore_file);
+    for root in &inputs {
+        let tests = if root.ends_with("tests") {
+            root.clone()
+        } else {
+            root.join("tests")
+        };
+        if root.is_dir() {
+            match authoring::files(&tests) {
+                Ok(paths) => files.extend(paths),
+                Err(issue) => {
+                    has_errors = true;
+                    issues.insert(tests.display().to_string(), issue);
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    for path in files {
+        if super::scope::is_scope_file(&path) {
+            if let Some(dir) = path.parent() {
+                scope_dirs.insert(dir.to_path_buf());
+            }
+            continue;
+        }
+        if let Some(result) = authoring::candidate(&path) {
+            let file = path.display().to_string();
+            match result {
+                Ok(preview) => {
+                    suites.insert(file, preview);
+                }
+                Err(issue) => {
+                    has_errors = true;
+                    issues.insert(file, issue);
+                }
+            }
+            continue;
+        }
         if let Some(dir) = path.parent() {
             scope_dirs.insert(dir.to_path_buf());
-        }
-        if super::scope::is_scope_file(&path) {
-            continue;
         }
         match validate_path(&path, args.schema.as_deref(), config) {
             Ok((report, hints)) => {
@@ -146,22 +190,30 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     }
 
     let atf_summary = summarize_atf(&atf_rows);
-    if globals.json {
-        let messages = collect_messages(&reports);
+    if globals.json || format == "json" && (!suites.is_empty() || !issues.is_empty()) {
+        let mut messages = collect_messages(&reports);
+        for (file, e) in &issues {
+            messages.push(OutputMessage {
+                file: file.clone(),
+                line: e.line.unwrap_or_default() as u32,
+                col: e.column.unwrap_or_default() as u32,
+                level: "ERROR".into(),
+                message: format!("{} · {}", e.field, e.message),
+            });
+        }
         let body = ValidateJsonBody {
+            suites: &suites,
+            issues: &issues,
             messages,
             atf_summary: &atf_summary,
         };
         if has_errors || (strict && has_warnings) {
             let mut result = JsonOutput::err(
                 "validate",
-                JsonError::new(
-                    "validation_failed",
-                    "One or more fixtures failed validation.",
-                )
-                .with_suggestions([
-                    "Correct the files listed in data.messages and rerun agc validate.".into(),
-                ]),
+                JsonError::new("validation_failed", "One or more files failed validation.")
+                    .with_suggestions([
+                        "Correct the files listed in data.messages and rerun agc validate.".into(),
+                    ]),
             );
             result.data = Some(serde_json::json!(body));
             result.print();
@@ -172,7 +224,15 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     }
 
     if !globals.quiet {
-        output_reports(&format, &reports, &atf_summary);
+        for suite in suites.values() {
+            suite.show()
+        }
+        for (path, e) in &issues {
+            e.show(path)
+        }
+        if !reports.is_empty() || suites.is_empty() && issues.is_empty() {
+            output_reports(&format, &reports, &atf_summary);
+        }
     }
 
     if has_errors || (strict && has_warnings) {
@@ -668,6 +728,8 @@ fn output_reports(format: &str, reports: &[ValidationReport], atf_summary: &AtfS
         "json" => {
             let messages = collect_messages(reports);
             let body = ValidateJsonBody {
+                suites: &BTreeMap::new(),
+                issues: &BTreeMap::new(),
                 messages,
                 atf_summary,
             };

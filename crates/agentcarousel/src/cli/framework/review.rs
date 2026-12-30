@@ -17,6 +17,15 @@ use std::{
 
 #[derive(Debug, clap::Args)]
 pub struct ReviewArgs {
+    /// Preview an authored suite relative to the project root.
+    #[arg(long,conflicts_with_all=["accept","reject","list","resolve","clarify","discovery"])]
+    suite: Option<PathBuf>,
+    /// Confirm the exact review digest and save this suite locally.
+    #[arg(long, requires = "suite")]
+    seal: Option<String>,
+    /// Explicit IDs in suite,test,... order for a revised file.
+    #[arg(long, requires = "suite")]
+    bind: Option<String>,
     /// Confirm the interpretation and inferred checks for a requirement ID (repeatable).
     #[arg(long, requires = "accept")]
     confirm: Vec<String>,
@@ -1183,6 +1192,14 @@ pub(super) fn load_pending() -> Result<Vec<Pending>, String> {
 }
 
 pub fn run(args: ReviewArgs, json_mode: bool) -> i32 {
+    if let Some(path) = args.suite {
+        return super::super::authoring::review(
+            &path,
+            args.bind.as_deref(),
+            args.seal.as_deref(),
+            json_mode,
+        );
+    }
     let accepting = !args.accept.is_empty();
     let result = review(args, json_mode);
     if let Err(message) = &result {

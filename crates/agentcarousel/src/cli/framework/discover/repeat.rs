@@ -70,6 +70,22 @@ impl Scenario {
         }
     }
 
+    // A temporary label for local diagnostics only, never a persistent ID.
+    pub fn authored(test: &Value, index: usize) -> Self {
+        let mut expected = json!({});
+        if let Some(reply) = test["expect"]["reply"]["equals"].as_str() {
+            expected["output"] = json!([{"kind":"equals","value":reply}]);
+        }
+        Self::new(
+            format!("authored-{}", index + 1),
+            test["id"].as_str().map(str::to_owned),
+            "authored",
+            test["messages"].clone(),
+            json!([]),
+            expected,
+        )
+    }
+
     pub fn reviewed(
         path: &Path,
         digest: &str,

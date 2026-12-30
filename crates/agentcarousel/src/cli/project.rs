@@ -154,7 +154,15 @@ pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
         );
     }
     *paths = vec![".agc/fixtures".into()];
-    env::set_current_dir(root).map_err(|e| e.to_string())?;
+    env::set_current_dir(&root).map_err(|e| e.to_string())?;
+    if matches!(command, Command::Validate(_))
+        && Path::new("tests").try_exists().map_err(|e| e.to_string())?
+    {
+        framework::checked_under(&root, Path::new("tests"))?;
+        if let Command::Validate(args) = command {
+            args.paths.push("tests".into());
+        }
+    }
     let inspecting = matches!(command, Command::Validate(_) | Command::Promote(_));
     match load()? {
         Project::Skill(prompt) => {

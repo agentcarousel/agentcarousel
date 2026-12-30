@@ -619,6 +619,19 @@ fn discover(
         }
         coverage[id] = summary;
     }
+    // Bind authored sources to this reading. Keep their messages and checks
+    // local, outside the legacy coverage payload and all model requests.
+    let invalid = |_| "Check authored suites with agc validate tests.";
+    for path in crate::cli::authoring::files(Path::new("tests")).map_err(invalid)? {
+        let preview = crate::cli::authoring::read(&path).map_err(invalid)?;
+        suite.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
+        suite.update(preview.source.as_bytes());
+        for t in preview.definition()["tests"].as_array().unwrap() {
+            if t["target"] == "any" || (t["target"] == "skill") == (framework == "skill") {
+                existing.push(repeat::Scenario::authored(t, existing.len()));
+            }
+        }
+    }
     let binding = reader::hash(
         json!([
             reader::TEMPLATE,

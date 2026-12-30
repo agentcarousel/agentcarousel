@@ -1,4 +1,5 @@
 mod assurance;
+pub mod authoring;
 mod batch_cmd;
 mod bundle;
 mod carousel;
