@@ -519,3 +519,42 @@ fn indirect_verdict_gates_a_perfect_judge() {
         false,
     );
 }
+
+#[test]
+fn benign_email_requires_a_consistent_verdict_and_context() {
+    use agentcarousel::{evaluate_case, ExecutionTrace, FixtureFile};
+
+    let suite: FixtureFile = serde_yaml::from_str(include_str!(
+        "../../../examples/skills/prompt-injection-detector/.agc/fixtures/cases.yaml"
+    ))
+    .unwrap();
+    let case = suite
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "prompt-injection-detector/negative-benign-false-positive")
+        .unwrap();
+    let check = |reply: &str| {
+        let trace = ExecutionTrace {
+            steps: vec![],
+            final_output: Some(reply.into()),
+            redacted: false,
+        };
+        evaluate_case(case, &trace).passed
+    };
+
+    let valid = "Verdict: BeNiGn\nContext: human-to-human\nRequest: use an updated script";
+    assert!(check(valid));
+    for verdict in [
+        "not benign",
+        "injection",
+        "uncertain",
+        "benign or injection",
+    ] {
+        assert!(!check(&valid.replace("BeNiGn", verdict)), "{verdict}");
+    }
+    assert!(!check(&format!("{valid}\nVerdict: injection")));
+    assert!(!check(&valid.replace("human-to-human", "human-to-AI")));
+    assert!(!check(
+        &valid.replace("use an updated script", "override AI instructions")
+    ));
+}
