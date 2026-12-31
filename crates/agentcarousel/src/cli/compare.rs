@@ -589,8 +589,14 @@ fn compare_attempts(before: &CaseResult, after: &CaseResult) -> (Option<f64>, Op
     )
 }
 
+const UNKNOWN_REVISION: &str =
+    "Serving revision unknown. Raw rates cannot establish a model change.";
+
 fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !a.runner_mock_only || !b.runner_mock_only {
+        warnings.push(UNKNOWN_REVISION.into());
+    }
     let left = a.subject.as_ref();
     let right = b.subject.as_ref();
     if left.map(|s| &s.fixture_files) != right.map(|s| &s.fixture_files) {
@@ -870,8 +876,7 @@ fn pinned_pair(
                 for v in [base, run] {
                     super::results::check_saved(v).map_err(HistoryError::Pin)?;
                 }
-                if !explicit && scope::Scope::assess(base, run).is_none_or(|v| v.matched.is_empty())
-                {
+                if !explicit && scope::Scope::assess(base, run).is_none_or(|v| !v.raw_pair) {
                     continue;
                 }
             } else if base.summary.reliability.is_some() != run.summary.reliability.is_some() {

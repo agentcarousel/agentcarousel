@@ -4,6 +4,7 @@ use rusqlite::{Connection, Error::InvalidQuery, Result};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 pub(super) const CALLS: &str = include_str!("inference.sql");
+pub(super) const IDENTITY: &str = include_str!("identity.sql");
 pub(super) const ORIGINS: &str = include_str!("origins.sql");
 pub(super) const JOBS: &str = "CREATE TABLE IF NOT EXISTS inference_jobs_v2 (
                         job_id TEXT PRIMARY KEY NOT NULL,
@@ -31,8 +32,8 @@ fn objects(db: &Connection) -> Result<Objects> {
     Ok(result)
 }
 
-fn layouts() -> Result<&'static [Objects; 3]> {
-    static EXPECTED: OnceLock<[Objects; 3]> = OnceLock::new();
+fn layouts() -> Result<&'static [Objects; 4]> {
+    static EXPECTED: OnceLock<[Objects; 4]> = OnceLock::new();
     if let Some(layouts) = EXPECTED.get() {
         return Ok(layouts);
     }
@@ -41,7 +42,12 @@ fn layouts() -> Result<&'static [Objects; 3]> {
         db.execute_batch(sql)?;
         objects(&db)
     };
-    let layouts = [reference(CALLS)?, reference(ORIGINS)?, reference(JOBS)?];
+    let layouts = [
+        reference(CALLS)?,
+        reference(ORIGINS)?,
+        reference(JOBS)?,
+        reference(IDENTITY)?,
+    ];
     Ok(EXPECTED.get_or_init(|| layouts))
 }
 

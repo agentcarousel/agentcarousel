@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1260" width="1100" height="1260" role="img" aria-labelledby="title desc"><title id="title">AgentCarousel local SQLite schema</title><desc id="desc">Saved runs and optional measurement grids share a reservation within a store. Each selected position has planned trials. A call can reference a trial and a job.</desc>
-<rect width="1100" height="1260" fill="#f4f7fb"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1480" width="1100" height="1480" role="img" aria-labelledby="title desc"><title id="title">AgentCarousel local SQLite schema</title><desc id="desc">Saved runs and optional measurement grids share a reservation within a store. Each selected position has planned trials. A call can reference a trial and a job.</desc>
+<rect width="1100" height="1480" fill="#f4f7fb"/>
 <text x="44" y="51" font-family="sans-serif" font-size="32" fill="#142c42" font-weight="700">AgentCarousel  /  Local SQLite schema</text>
 <text x="45" y="88" font-family="sans-serif" font-size="16" fill="#142c42" font-weight="400">PK   Primary key</text>
 <path d="M220 82h46" fill="none" stroke="#00685d" stroke-width="2.5" />
@@ -137,7 +137,22 @@
 </g>
 <text x="85" y="1020" font-family="sans-serif" font-size="17" fill="#435d72" font-weight="400">A reservation can have 0 or 1 plan.</text>
 <text x="85" y="1050" font-family="sans-serif" font-size="17" fill="#435d72" font-weight="400">A call can have 0 or 1 trial.</text>
-<g transform="translate(85 1100)">
+<path d="M1060 775H1080V1180H1060" fill="none" stroke="#00685d" stroke-width="2.5" />
+<text x="610" y="1120" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">0 or 1 identity record per call</text>
+<g transform="translate(600 1134)">
+<rect width="460" height="160" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
+<text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">inference_identity_v1</text>
+<text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">TABLE</text>
+<text x="15" y="66" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">PK</text>
+<text x="79" y="66" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">call_id</text>
+<text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">requested_sha256, returned_sha256</text>
+<text x="15" y="118" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
+<text x="79" y="118" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">postflight</text>
+<text x="15" y="144" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700">?</text>
+<text x="79" y="144" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">checked_digest</text>
+</g>
+<g transform="translate(85 1320)">
 <rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#23549b"/>
 <text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">history_origins_v1</text>
 <text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">VIEW</text>
@@ -146,7 +161,7 @@
 <text x="15" y="92" font-family="sans-serif" font-size="14" fill="#23549b" font-weight="700"></text>
 <text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">workload and execution origin</text>
 </g>
-<g transform="translate(600 1100)">
+<g transform="translate(600 1320)">
 <rect width="460" height="108" rx="9" stroke="#bbccdb" fill="white"/><path d="M0 40V9Q0 0 9 0H451Q460 0 460 9V40Z" fill="#00685d"/>
 <text x="15" y="27" font-family="monospace" font-size="19" fill="white" font-weight="700">carousel_trials_v1</text>
 <text x="388" y="26" font-family="sans-serif" font-size="14" fill="white" font-weight="700">VIEW</text>
@@ -155,5 +170,5 @@
 <text x="15" y="92" font-family="sans-serif" font-size="14" fill="#00685d" font-weight="700"></text>
 <text x="79" y="92" font-family="monospace" font-size="16" fill="#142c42" font-weight="400">call and token coverage</text>
 </g>
-<text x="85" y="1240" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">* Optional call fields are grouped. Both views set operational_eligible to 0.</text>
+<text x="85" y="1460" font-family="sans-serif" font-size="16" fill="#435d72" font-weight="400">* Optional call fields are grouped. Both views set operational_eligible to 0.</text>
 </svg>

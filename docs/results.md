@@ -43,6 +43,8 @@ agc verify after.tar.gz
 
 ## Compare a repair
 
+Check both raw rates first. In comparison JSON, `scope.conditions.model_name` compares declared generator names. The same tag can point to different revisions. For fresh or recorded observations, `scope.conditions.model` stays `unknown` because saved runs lack complete [serving evidence](inference-history.md#check-a-model-revision). The CLI keeps the raw regression gate and counts, leaves `matched` empty and sets `full` to false. Fixture comparisons use `not_applicable` and can still match tests. Recompute older comparisons before relying on them. Original verdicts stay unchanged.
+
 Replace AFTER and BEFORE with the two full run IDs. Skip the debug run.
 
 ```sh

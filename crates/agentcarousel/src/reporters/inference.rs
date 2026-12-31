@@ -178,6 +178,8 @@ struct Recording {
     slot: Option<(Arc<Grid>, Trial)>,
     stage: &'static str,
     model_hash: Option<String>,
+    returned_hash: Option<String>,
+    postflight: &'static str,
     pin: Option<String>,
     source: &'static str,
     started: String,
@@ -201,11 +203,41 @@ impl Call {
             record.finish(status)
         }
     }
+    pub(crate) fn catalog_postflight(&mut self, matched: bool) {
+        if let Some(record) = &mut self.0 {
+            record.postflight = if matched { "matched" } else { "failed" };
+            if !matched {
+                record.finish("failed");
+            }
+        }
+    }
     pub(crate) fn response(&mut self, v: &Value, valid: bool) {
         if let Some(record) = &mut self.0 {
             record.observe_response(v, valid)
         }
     }
+}
+
+// Only a native before/after catalog check can corroborate a pin. A job
+// link scopes this observation but cannot establish job completion.
+fn checked_catalog_pin<'a>(
+    source: &str,
+    outcome: &str,
+    postflight: &str,
+    requested: Option<&str>,
+    returned: Option<&str>,
+    pin: Option<&'a str>,
+    job: Option<&str>,
+) -> Option<&'a str> {
+    if source != "reserved"
+        || outcome != "response"
+        || postflight != "matched"
+        || requested? != returned?
+        || job.is_none()
+    {
+        return None;
+    }
+    pin
 }
 
 impl Recording {
@@ -253,6 +285,8 @@ impl Recording {
                 .flatten(),
             grant,
             stage,
+            returned_hash: None,
+            postflight: "unchecked",
             model_hash: model.map(|s| digest(s.as_bytes())),
             pin: pin.map(str::to_owned).or(reservation),
             source,
@@ -292,6 +326,12 @@ impl Recording {
             return;
         }
         self.usage = Usage::read(v, self.ollama, self.grant.allows(Field::Tokens));
+        if self.grant.allows(Field::Identity) {
+            self.returned_hash = v["model"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| digest(s.as_bytes()));
+        }
         let mismatch = v["model"]
             .as_str()
             .zip(self.model_hash.as_deref())
@@ -302,7 +342,7 @@ impl Recording {
             } else {
                 "unverified"
             };
-            self.pin = None;
+            // Keep the declared pin as intent even on a mismatch.
         }
         self.finish(if mismatch {
             "model_mismatch"
@@ -377,6 +417,30 @@ impl Recording {
                 measured(u.decode),
             ],
         )?;
+        if self.grant.allows(Field::Identity) {
+            super::schema::install(&tx, super::schema::IDENTITY)?;
+            let checked = checked_catalog_pin(
+                self.source,
+                self.outcome,
+                self.postflight,
+                self.model_hash.as_deref(),
+                self.returned_hash.as_deref(),
+                self.pin.as_deref(),
+                job.as_deref(),
+            );
+            tx.execute(
+                "INSERT INTO inference_identity_v1
+                (call_id,requested_sha256,returned_sha256,postflight,checked_digest)
+                VALUES (?1,?2,?3,?4,?5)",
+                params![
+                    call_id,
+                    self.model_hash,
+                    self.returned_hash,
+                    self.postflight,
+                    checked
+                ],
+            )?;
+        }
         validate_measurements(
             &tx,
             self.slot.as_ref().map(|(g, _)| g.as_ref()),
@@ -458,6 +522,110 @@ mod tests {
                 []
             )
             .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn catalog_evidence() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = tmp.path().join("calls.db");
+        let name = "example:7";
+        let request = json!({"model":name});
+        let pin = format!("sha256:{}", "a".repeat(64));
+        let changed = format!("sha256:{}", "b".repeat(64));
+        for (model, matched) in [
+            (Some(name), false),
+            (Some(name), true),
+            (None, true),
+            (Some("other:7"), true),
+        ] {
+            let grant = serde_json::from_value(json!({
+                "purpose":"local-diagnostics","destination":path,
+                "fields":["timing","digest","identity","tokens"],"expires_unix":i64::MAX
+            }))
+            .unwrap();
+            let mut record = Recording::new(
+                grant,
+                "runtime",
+                "http://example.invalid/api/chat",
+                &request,
+                Some(&pin),
+            );
+            record.source = "mock";
+            let mut call = Call(Some(record));
+            call.response(&json!({"model":model,"eval_count":3}), false);
+            if model.is_some() {
+                call.catalog_postflight(matched);
+            }
+            if matched && model == Some(name) {
+                call.finish("response");
+            }
+        }
+        let db = Connection::open(&path).unwrap();
+        let count = |condition: &str| {
+            db.query_row(
+                &format!(
+                    "SELECT count(*) FROM inference_calls_v1
+            JOIN inference_identity_v1 USING(call_id) WHERE {condition}"
+                ),
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            count("model_digest IS NOT NULL AND checked_digest IS NULL AND output_tokens=3"),
+            4
+        );
+        assert_eq!(
+            count("outcome='failed' AND postflight='failed' AND requested_sha256=returned_sha256"),
+            1
+        );
+        assert_eq!(
+            count("outcome='model_mismatch' AND requested_sha256<>returned_sha256"),
+            1
+        );
+        assert_eq!(
+            count("returned_sha256 IS NULL AND postflight='unchecked'"),
+            1
+        );
+        assert_eq!(
+            count("postflight='matched' AND outcome='response' AND source='mock'"),
+            1
+        );
+        validate_measurements(&db, None, None).unwrap();
+        db.execute("UPDATE inference_identity_v1 SET checked_digest=?1", [&pin])
+            .unwrap();
+        assert!(validate_measurements(&db, None, None).is_err());
+        let hash = digest(name.as_bytes());
+        let h = Some(hash.as_str());
+        let job_id = "1".repeat(32);
+        let job = Some(job_id.as_str());
+        for revision in [&pin, &changed] {
+            let d = Some(revision.as_str());
+            assert_eq!(
+                checked_catalog_pin("reserved", "response", "matched", h, h, d, job),
+                d
+            );
+            assert_eq!(
+                checked_catalog_pin("reserved", "response", "matched", h, h, d, None),
+                None
+            );
+            assert_eq!(
+                checked_catalog_pin("reserved", "response", "matched", h, None, d, job),
+                None
+            );
+            assert_eq!(
+                checked_catalog_pin("reserved", "failed", "failed", h, h, d, job),
+                None
+            );
+            assert_eq!(
+                checked_catalog_pin("mock", "response", "matched", h, h, d, job),
+                None
+            );
+        }
     }
 
     #[cfg(unix)]

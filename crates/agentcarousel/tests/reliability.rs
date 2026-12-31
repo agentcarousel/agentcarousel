@@ -527,6 +527,32 @@ fn comparison_scope() {
     {
         execution["origin"] = json!("observed");
     }
+    fresh["summary"]["generator_model"] = json!("example:7");
+    save(fresh.clone(), "fresh-a");
+    save(fresh.clone(), "fresh-b");
+    let args = ["compare", "fresh-b", "--baseline", "fresh-a"];
+    let raw = json_cli(root, &args, 0);
+    let scoped = &raw["data"]["scope"];
+    assert_eq!(scoped["conditions"]["model_name"], "same");
+    assert_eq!(scoped["conditions"]["model"], "unknown");
+    assert_eq!(scoped["full"], false);
+    assert_eq!(scoped["matched"], json!({}));
+    for key in ["previous", "latest"] {
+        assert_eq!(scoped[key]["passed"], 80);
+        assert_eq!(scoped[key]["planned"], 80);
+    }
+    assert!(cli(root, &args, 0).contains("Serving revision unknown"));
+    fresh["subject"]["conditions"]["evaluator"] = json!("e".repeat(64));
+    save(fresh.clone(), "changed-evaluator");
+    let changed = json_cli(
+        root,
+        &["compare", "changed-evaluator", "--baseline", "fresh-a"],
+        2,
+    );
+    assert_eq!(
+        changed["data"]["scope"]["conditions"]["evaluator"],
+        "changed"
+    );
     save(fresh, "different-source");
     let mixed = compare("different-source", 2);
     assert_eq!(mixed["data"]["scope"]["conditions"]["origin"], "changed");

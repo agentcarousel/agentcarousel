@@ -98,6 +98,8 @@ Use a trusted local launcher to set `AGENTCAROUSEL_CALL_GRANT` for the approved 
 
 Add only permitted groups to the array. Use `tokens` for both usage counts, `settings` for temperature, seed and context and generation limits, `digest` for a canonical model pin or reservation digest, `job` for an opaque job link and `grid` for the run ID, plan, test hashes, positions, modes, repetitions and attempts. Approve identifiers before linking. Withheld and unavailable measurements both appear as SQL null. Keep permission records separately. A job writer needs its own permission.
 
+See [model revision checks](#check-a-model-revision) before adding the optional `identity` field.
+
 For a synthetic example, assume permission for five minutes of local timing and grid collection in a disposable Unix directory. Run this setup in a fresh subshell for the approved command. Exit the subshell afterwards.
 
 ```sh
@@ -124,7 +126,7 @@ The internal [admission check](../crates/agentcarousel/src/reporters/inference/a
 
 | Contract | Accepted values |
 |---|---|
-| Component versions | SQLite `user_version` 0, call index v1, history origins v1 and optional job timing v2. The accepted call writer is CLI 0.20.0. Review compatibility before adding another writer. |
+| Component versions | SQLite `user_version` 0, call index v1, history origins v1, optional call identity v1 and optional job timing v2. The accepted call writer is CLI 0.20.0. Review compatibility before adding another writer. |
 | Schema | Exact SQLite definitions from the [frozen layouts](../crates/agentcarousel/src/reporters/schema.rs), including indexes and views. A component may be absent. A partial layout, an extra column, a stale view or an unknown version blocks admission. Even equivalent SQL spelled differently may require review. |
 | Identity | Nonblank run ID without control characters, canonical uppercase ULID call ID, optional 32 lowercase hex job ID, lowercase 64-hex plan and test digests. Model pins use `sha256:` followed by 64 lowercase hex digits. |
 | Grid | INTEGER planned size 1 through 4096. Filtered count is a nonnegative integer. Positions and rotations start at 1. Attempt is a positive 32-bit unsigned integer. All trial coordinates and attempt are null together for unlinked calls. |
@@ -236,3 +238,20 @@ For a synthetic example, suppose the three newest runs belong to `demo`, `other`
 ```
 
 JSON output reports `ok: false` and `error.code: "history_error"`. No partial report is produced. Preserve the original database and check an authorized copy. A readable empty window can still have no coverage for the configured model. Use `--all-models` on compliance commands to inspect coverage across models.
+
+## Check a model revision
+
+A model name can point to different revisions over time. Keep the pin requested by the caller separate from the name returned by the server and the catalog check after the request.
+
+With explicit permission for `["timing","digest","identity","job"]`, the writer can add one row per call to `inference_identity_v1`. Join on `call_id` within the same authorized database. Name hashes can identify a model by guessing its name. Treat them as private. A grant with `identity` and no `digest` is invalid. Older grants collect no new fields. Older databases can lack the entire table. An older writer with a frozen schema can reject the new table. On rollback, preserve the database and disable optional writes.
+
+| Field | Meaning |
+| --- | --- |
+| `inference_calls_v1.model_digest` | Optional text. The intended pin or reservation, even if verification failed. |
+| `requested_sha256`, `returned_sha256` | Optional text. SHA-256 over each exact UTF-8 model name, in 64 lowercase hex digits. Missing names stay null. |
+| `postflight` | Text. Native Ollama checked the catalog again after the response and found the expected pin (`matched`), could not confirm it (`failed`), or did not complete the check (`unchecked`). |
+| `checked_digest` | Optional text. The intended `sha256:` plus 64 lowercase hex digits, corroborated by native checks before and after a successful response with matching names, reserved source and a job ID. |
+
+For example, two calls to `example:7` can have identical name hashes and different checked digests. Keep them separate. If the second catalog check fails, keep the failure, usage and intended pin. Reject a non-null checked digest on a failed call, a mock, a name mismatch or a missing job link.
+
+A job ID alone cannot establish a completed job. Even matching catalog snapshots cannot rule out a change between checks. Never attribute a run to a serving revision from this table. Current workloads are synthetic or unknown. Both remain excluded from operational analysis.

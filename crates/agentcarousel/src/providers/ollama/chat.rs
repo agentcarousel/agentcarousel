@@ -142,7 +142,8 @@ impl<'a> Chat<'a> {
         self.server
             .verify_pin(pin)
             .await
-            .inspect_err(|_| measurement.finish("failed"))?;
+            .inspect_err(|_| measurement.catalog_postflight(false))?;
+        measurement.catalog_postflight(true);
         if response.model != pin.id {
             return Err(Error::Changed);
         }
@@ -264,6 +265,42 @@ mod tests {
             },
         }
     }
+    #[tokio::test]
+    async fn changed_catalog_after_chat() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut server = Server::new_async().await;
+        let replied = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = replied.clone();
+        let tags = server
+            .mock("GET", "/api/tags")
+            .with_body_from_request(move |_| {
+                let hex = if flag.load(Ordering::SeqCst) {
+                    "b"
+                } else {
+                    "a"
+                };
+                json!({"models":[{"name":"example:7","digest":hex.repeat(64)}]})
+                    .to_string()
+                    .into_bytes()
+            })
+            .expect(2)
+            .create_async()
+            .await;
+        let post = server.mock("POST", "/api/chat").with_body_from_request(move |_| {
+            replied.store(true, Ordering::SeqCst);
+            json!({"model":"example:7","done":true,"message":{"role":"assistant","content":"ok"},"eval_count":3}).to_string().into_bytes()
+        }).expect(1).create_async().await;
+        let api = Ollama::new(&server.url(), Duration::from_secs(3)).unwrap();
+        let checked = model();
+        let mut session = Chat::new(&api, &checked, false);
+        assert!(matches!(
+            session.send(json!({"model":"example:7"})).await,
+            Err(Error::Changed)
+        ));
+        tags.assert_async().await;
+        post.assert_async().await;
+    }
+
     #[tokio::test]
     async fn native_parallel_calls_and_tool_history() {
         let mut server = Server::new_async().await;

@@ -25,6 +25,8 @@ pub(super) struct Scope {
     incomparable: Vec<String>,
     previous_inconsistent: Vec<String>,
     latest_inconsistent: Vec<String>,
+    #[serde(skip)]
+    pub(super) raw_pair: bool,
     pub(super) full: bool,
     execution_delta_pp: f64,
     perfect_delta_pp: f64,
@@ -114,21 +116,21 @@ impl Scope {
                     && l.map(|s| &s.judge) == r.map(|s| &s.judge),
             ),
         );
-        factors.insert(
-            "model",
-            if a.summary.generator_model != b.summary.generator_model {
-                "changed"
-            } else if x.source == Source::Fresh
-                && a.summary
-                    .generator_model
-                    .as_deref()
-                    .is_none_or(|v| v.is_empty() || v == "unknown")
+        // Run summaries preserve declarations only. Optional calls can be
+        // absent or partial and cannot prove the revision for a whole run.
+        let fixture = x.source == Source::Fixture && y.source == Source::Fixture;
+        let declared = match (&a.summary.generator_model, &b.summary.generator_model) {
+            (Some(p), Some(q))
+                if [p, q]
+                    .iter()
+                    .all(|v| !v.trim().is_empty() && v.trim() != "unknown") =>
             {
-                "unknown"
-            } else {
-                "same"
-            },
-        );
+                state(p == q)
+            }
+            _ => "unknown",
+        };
+        factors.insert("model_name", declared);
+        factors.insert("model", if fixture { "not_applicable" } else { "unknown" });
         factors.insert(
             "grant",
             settings.map_or("unknown", |(p, q)| {
@@ -155,10 +157,14 @@ impl Scope {
             }),
         );
         let compatible = same_target
-            && factors
-                .iter()
-                .all(|(k, v)| matches!(*k, "suite" | "target") || *v == "same");
+            && factors.iter().all(|(k, v)| {
+                matches!(*k, "suite" | "target" | "model")
+                    || (*k == "model_name"
+                        && a.summary.generator_model == b.summary.generator_model)
+                    || matches!(*v, "same" | "not_applicable")
+            });
         let (old, new) = (index(&x.tests), index(&y.tests));
+        let mut raw_pair = false;
         let mut matched = BTreeMap::new();
         let (mut added, mut changed, mut incomparable) = (vec![], vec![], vec![]);
         let mut additional_executions = 0;
@@ -182,7 +188,14 @@ impl Scope {
             } else if !compatible || pair.is_none() || !complete(t) || !complete(prev) {
                 incomparable.push(id.clone())
             } else {
-                matched.insert(id.clone(), [(*prev).clone(), t.clone()]);
+                // Automatic history selection still offers a descriptive
+                // pair when only the serving revision lacks evidence.
+                raw_pair = true;
+                if fixture {
+                    matched.insert(id.clone(), [(*prev).clone(), t.clone()]);
+                } else {
+                    incomparable.push(id.clone());
+                }
             }
         }
         for (k, v) in ["inputs", "rubric", "seeds"].into_iter().zip(revisions) {
@@ -219,6 +232,7 @@ impl Scope {
             incomparable,
             previous_inconsistent: inconsistent(&x.tests),
             latest_inconsistent: inconsistent(&y.tests),
+            raw_pair,
             full,
             execution_delta_pp: 100.
                 * super::fraction_delta((p.passed, p.planned), (q.passed, q.planned)),
@@ -236,12 +250,12 @@ impl Scope {
             "judge",
             "evaluator",
             "grant",
-            "model",
+            "model_name",
             "generation",
         ]
         .iter()
         .any(|k| self.conditions[k] == "changed")
-            || (!self.changed.is_empty() && self.matched.is_empty())
+            || (!self.changed.is_empty() && !self.raw_pair)
     }
 
     pub(super) fn print(&self, result: &super::CompareResult) {
@@ -305,6 +319,9 @@ impl Scope {
                     Some(&a.to_string())
                 )
             )
+        }
+        if self.source != [Source::Fixture; 2] {
+            println!("{}", ui.status(Mark::Warn, super::UNKNOWN_REVISION));
         }
         if !self.full {
             println!(

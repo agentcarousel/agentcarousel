@@ -127,6 +127,7 @@ fn calls(db: &Connection, run: Option<&str>, call_id: Option<&str>) -> Result<()
         None => stmt.query([run])?,
     };
     let inspect_jobs = call_id.is_none() && db.table_exists(None, "inference_jobs_v2")?;
+    let identity = db.table_exists(None, "inference_identity_v1")?;
     let mut found = false;
     while let Some(r) = rows.next()? {
         found = true;
@@ -139,6 +140,9 @@ fn calls(db: &Connection, run: Option<&str>, call_id: Option<&str>) -> Result<()
             if let Some(id) = r.get::<_, Option<String>>(1)? {
                 job(db, &id)?;
             }
+        }
+        if identity {
+            validate_identity(db, r)?;
         }
         let utc: String = r.get(3)?;
         require(
@@ -195,6 +199,39 @@ fn calls(db: &Connection, run: Option<&str>, call_id: Option<&str>) -> Result<()
         )?;
     }
     require(call_id.is_none() || found)
+}
+
+fn validate_identity(db: &Connection, call: &rusqlite::Row<'_>) -> Result<()> {
+    let mut stmt = db.prepare(
+        "SELECT requested_sha256,returned_sha256,postflight,checked_digest
+        FROM inference_identity_v1 WHERE call_id=?1",
+    )?;
+    let mut rows = stmt.query([call.get::<_, String>(0)?])?;
+    let Some(row) = rows.next()? else {
+        return Ok(());
+    };
+    let requested = row.get::<_, Option<String>>(0)?;
+    let returned = row.get::<_, Option<String>>(1)?;
+    let postflight = row.get::<_, String>(2)?;
+    let checked = row.get::<_, Option<String>>(3)?;
+    let pin = call.get::<_, Option<String>>(5)?;
+    let outcome = call.get::<_, String>(24)?;
+    require(
+        requested.as_deref().is_none_or(canonical_hash)
+            && returned.as_deref().is_none_or(canonical_hash)
+            && matches!(postflight.as_str(), "unchecked" | "failed" | "matched")
+            && (postflight != "failed" || outcome == "failed")
+            && checked.as_deref()
+                == super::checked_catalog_pin(
+                    &call.get::<_, String>(23)?,
+                    &outcome,
+                    &postflight,
+                    requested.as_deref(),
+                    returned.as_deref(),
+                    pin.as_deref(),
+                    call.get::<_, Option<String>>(1)?.as_deref(),
+                ),
+    )
 }
 
 // The job can finish after its calls. An absent receipt remains unknown.

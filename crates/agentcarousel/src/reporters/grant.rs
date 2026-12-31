@@ -13,6 +13,7 @@ pub(super) enum Field {
     Settings,
     Grid,
     Digest,
+    Identity,
     Job,
 }
 
@@ -70,6 +71,7 @@ impl Grant {
     fn valid(&self, path: &Path) -> bool {
         self.purpose == "local-diagnostics"
             && self.allows(Field::Timing)
+            && (!self.allows(Field::Identity) || self.allows(Field::Digest))
             && self.destination == path
             && self.current()
             && env::var_os("AGENTCAROUSEL_PRIVATE_ROOT")
