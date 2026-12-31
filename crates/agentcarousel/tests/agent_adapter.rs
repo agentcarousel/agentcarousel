@@ -1885,7 +1885,15 @@ fn parcel_repair() {
     let pair = query(&["compare"], 0);
     assert_eq!(pair, query(&["compare", latest, "--baseline", id], 0));
     let scope = &pair["data"]["scope"];
-    assert_eq!(scope["full"], true, "{scope}");
+    // The fresh adapter runs preserve raw outcomes without proving which
+    // model revision served every attempt.
+    assert_eq!(scope["conditions"]["model_name"], "same");
+    assert_eq!(scope["conditions"]["model"], "unknown");
+    assert_eq!(scope["full"], false, "{scope}");
+    assert_eq!(scope["matched"], json!({}));
+    let incomparable = scope["incomparable"].as_array().unwrap();
+    assert_eq!(incomparable.len(), 12);
+    assert!(incomparable.contains(&json!("delayed-shipment")));
     assert_eq!(scope["conditions"]["target"], "changed");
     assert_eq!(scope["previous_inconsistent"], json!(["delayed-shipment"]));
     for (side, passed, perfect) in [("previous", 59, 11), ("latest", 60, 12)] {
