@@ -28,6 +28,7 @@ fn shared_client() -> &'static reqwest::Client {
 fn shared_custom_client() -> &'static reqwest::Client {
     CUSTOM_ASYNC_CLIENT.get_or_init(|| {
         crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("reqwest custom async client")
     })

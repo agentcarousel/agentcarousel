@@ -139,24 +139,38 @@ pub(super) fn resolve(
     }
     Ok(result)
 }
+/// Resolve the HTTP request URL. A missing profile uses loopback. A root
+/// such as http://localhost:11434/ selects generate. Reject ambiguous paths
+/// (for example /x/../api/chat) before URL parsing can erase them.
 pub(super) fn ollama(raw: Option<&str>) -> Result<String, String> {
-    let mut url = reqwest::Url::parse(raw.unwrap_or("http://127.0.0.1:11434"))
+    request_url(raw.unwrap_or("http://127.0.0.1:11434")).map(Into::into)
+}
+
+/// Validate the original spelling before choosing a protocol and request path.
+pub(super) fn request_url(raw: &str) -> Result<reqwest::Url, String> {
+    let mut url = reqwest::Url::parse(raw)
         .map_err(|_| "Enter an Ollama URL including http:// or https://")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.username().is_empty()
-        || url.password().is_some()
+    let authority = raw
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or_default();
+    if authority.is_empty()
+        || authority.starts_with('/')
+        || raw.contains(['@', '\\'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+        || url.port() == Some(0)
+        || !matches!(url.scheme(), "http" | "https")
         || url.fragment().is_some()
         || url.query().is_some()
     {
         return Err("Use an HTTP(S) Ollama URL without credentials, query or fragment".into());
     }
-    match url.path().trim_end_matches('/') {
-        "" => url.set_path("/api/generate"),
-        "/api/generate" => url.set_path("/api/generate"),
-        "/api/chat" => url.set_path("/api/chat"),
+    match authority.split_once('/').map(|(_, path)| path) {
+        None | Some("" | "api/generate" | "api/generate/") => url.set_path("/api/generate"),
+        Some("api/chat" | "api/chat/") => url.set_path("/api/chat"),
         _ => return Err("Use the Ollama server URL, /api/generate or /api/chat".into()),
     }
-    Ok(url.to_string())
+    Ok(url)
 }
 pub(super) fn remote(url: &str) -> bool {
     !reqwest::Url::parse(url)

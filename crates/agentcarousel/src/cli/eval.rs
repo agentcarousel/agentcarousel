@@ -90,10 +90,10 @@ pub(super) struct EvalArgs {
         value_delimiter = ','
     )]
     pub(super) filter_tags: Option<Vec<String>>,
-    /// Base URL for a custom generator endpoint (required when --model is 'custom' or 'ollama/<name>').
+    /// Custom generator URL or local Ollama base (defaults to /api/generate). Use /api/chat for chat.
     #[arg(help_heading = "Generation", long, value_name = "URL")]
     pub(super) generator_endpoint: Option<String>,
-    /// Base URL for a custom judge endpoint (required when --judge-model is 'custom' or 'ollama/<name>').
+    /// Custom judge URL or local Ollama base (defaults to /api/generate). Use /api/chat for chat.
     /// Falls back to `[judge] endpoint` in agentcarousel.toml or agentcarousel.local.toml.
     #[arg(help_heading = "Judge", long, value_name = "URL")]
     pub(super) judge_endpoint: Option<String>,
@@ -249,6 +249,39 @@ fn input_digest(paths: &[PathBuf], mocks: &std::path::Path) -> Result<[u8; 32], 
     Ok(hash.finalize().into())
 }
 
+/// Bind the selected fixture role to one local Ollama request before hashing.
+/// Explicit flags override settings. A fixture must name its server. Custom
+/// providers retain their own URLs and only expose the origin in previews.
+fn fixture_endpoint(
+    model: &str,
+    flag: &mut Option<String>,
+    configured: Option<&str>,
+    role: &str,
+) -> Result<(), String> {
+    let Some((provider, name)) = model.split_once('/') else {
+        return Ok(());
+    };
+    if !provider.eq_ignore_ascii_case("ollama") {
+        return Ok(());
+    }
+    if provider != "ollama" || name.trim().is_empty() || crate::providers::ollama::cloud_name(name)
+    {
+        return Err(format!("Use ollama/<local-model> for the {role}."));
+    }
+    let raw = flag
+        .as_deref()
+        .or(configured)
+        .ok_or_else(|| format!("Supply --{role}-endpoint http://localhost:11434"))?;
+    let url = super::profile::request_url(raw)?;
+    if !crate::providers::ollama::local_host(&url) {
+        return Err(format!(
+            "Use localhost or a private IP for --{role}-endpoint."
+        ));
+    }
+    *flag = Some(url.into());
+    Ok(())
+}
+
 /// Bind explicit adapter, judge and batch requests to the effective inputs.
 /// A local mock score has no external destination and needs no grant.
 fn review_fixtures(
@@ -294,39 +327,36 @@ fn review_fixtures(
             .map(|v| v.origin().ascii_serialization())
             .unwrap_or_else(|_| "Configured endpoint".into())
     };
+    let role = |model: &str, endpoint: Option<&String>| {
+        let mut values = vec![model.to_owned()];
+        if let Some(url) = endpoint {
+            values.push(if model.starts_with("ollama/") {
+                url.clone()
+            } else {
+                origin(url)
+            });
+        }
+        values
+    };
     if let Some(url) = &args.agent_url {
         destinations.push(origin(url))
     } else if args.agent_cmd.is_some() {
         destinations.push("Specified local command".into())
     } else if args.execution_mode != GenerationMode::MockOnly {
-        destinations.push(
-            args.model
+        destinations.extend(role(
+            args.model.as_ref().unwrap_or(&config.generator.model),
+            args.generator_endpoint
                 .as_ref()
-                .unwrap_or(&config.generator.model)
-                .clone(),
-        );
-        if let Some(url) = args
-            .generator_endpoint
-            .as_ref()
-            .or(config.generator.endpoint.as_ref())
-        {
-            destinations.push(origin(url))
-        }
+                .or(config.generator.endpoint.as_ref()),
+        ));
     }
     if args.judge {
-        destinations.push(
-            args.judge_model
+        destinations.extend(role(
+            args.judge_model.as_ref().unwrap_or(&config.judge.model),
+            args.judge_endpoint
                 .as_ref()
-                .unwrap_or(&config.judge.model)
-                .clone(),
-        );
-        if let Some(url) = args
-            .judge_endpoint
-            .as_ref()
-            .or(config.judge.endpoint.as_ref())
-        {
-            destinations.push(origin(url))
-        }
+                .or(config.judge.endpoint.as_ref()),
+        ));
     }
     let permissions = if offline {
         vec![]
@@ -570,6 +600,16 @@ pub(super) fn evaluate(
         .judge_model
         .clone()
         .unwrap_or_else(|| config.judge.model.clone());
+    if args.judge {
+        if let Err(e) = fixture_endpoint(
+            &judge_model,
+            &mut args.judge_endpoint,
+            config.judge.endpoint.as_deref(),
+            "judge",
+        ) {
+            return super::workflow::invalid(globals.json, &e);
+        }
+    }
     let judge_provider = judge_provider_from_model(&judge_model);
     if judge_selected
         && !matches!(judge_provider, JudgeProvider::Custom)
@@ -650,6 +690,19 @@ pub(super) fn evaluate(
         .model
         .clone()
         .unwrap_or_else(|| config.generator.model.clone());
+    if request.is_some()
+        && args.execution_mode != GenerationMode::MockOnly
+        && agent_adapter.is_none()
+    {
+        if let Err(e) = fixture_endpoint(
+            &generator_model,
+            &mut args.generator_endpoint,
+            config.generator.endpoint.as_deref(),
+            "generator",
+        ) {
+            return super::workflow::invalid(globals.json, &e);
+        }
+    }
     let generator_provider = GeneratorProvider::from_model(&generator_model);
     if args.disable_max_tokens
         && (matches!(generator_provider, GeneratorProvider::Anthropic)

@@ -30,6 +30,18 @@ Use `agc config --show` to inspect project settings. Project profiles honor an a
 - `--timeout` uses seconds. `--concurrency` limits parallel single passes. Repeated and fail-fast runs follow plan order.
 - Preview batch generation with `agc run PATH --batch --repeat 1 --preview`. Each repetition submits a job on approval. Check each returned ID with `agc batch status ID` before retrying. Collect with `agc batch fetch ID`.
 
+### Ollama fixture URLs
+
+For `ollama/<model>`, set `--generator-endpoint` and, when judging, `--judge-endpoint`. Each flag overrides the corresponding `[generator]` or `[judge]` endpoint string. Supply each active server explicitly in flags or configuration.
+
+| Example | POST body |
+| --- | --- |
+| `http://localhost:11434` or `http://localhost:11434/` | `/api/generate` with a prompt |
+| `http://localhost:11434/api/generate` | Same prompt request |
+| `http://localhost:11434/api/chat` | `/api/chat` with messages |
+
+One trailing slash is optional. Use HTTP(S) with localhost, loopback or a private IP. Remove credentials, queries, fragments and other paths such as `/api`. Review both resolved URLs with `--preview` and approve the new digest after changing routes. For `custom/<model>`, keep the full provider request URL. Redirects are disabled for both roles. Native discovery still takes a server base.
+
 ## Exit codes
 
 | Exit | Action |

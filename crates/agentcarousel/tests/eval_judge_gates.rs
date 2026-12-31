@@ -269,3 +269,184 @@ fn judge_mode_enforces_deterministic_checks() {
         "{judge_only:?}"
     );
 }
+
+fn live_fixture(root: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("agc").unwrap();
+    cmd.current_dir(root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_INFERENCE_SOURCE", "mock")
+        .args([
+            "carousel",
+            "fixtures/gate-demo/cases.yaml",
+            "--filter",
+            "output-assertion-fails",
+            "--repeat",
+            "1",
+            "--judge",
+            "--evaluator",
+            "judge",
+            "--model",
+            "ollama/writer:tiny",
+            "--judge-model",
+            "ollama/reviewer:tiny",
+            "--json",
+        ]);
+    cmd
+}
+
+fn ollama_reply(route: &str, body: &str) -> Vec<u8> {
+    let value: Value = serde_json::from_str(body).unwrap();
+    let judge = value["model"] == "reviewer:tiny";
+    let mut expected = serde_json::json!({
+        "stream":false, "keep_alive":"10m",
+        "model": if judge {"reviewer:tiny"} else {"writer:tiny"},
+        "options":{"num_predict": if judge {1536} else {1024}}
+    });
+    let input = "Document the chest pain visit.";
+    if route == "/api/chat" {
+        expected["messages"] = if judge {
+            let messages = &value["messages"];
+            assert_eq!(messages[0]["role"], "system");
+            assert_eq!(messages[1]["role"], "user");
+            assert_eq!(messages.as_array().unwrap().len(), 2);
+            messages.clone()
+        } else {
+            serde_json::json!([{"role":"user","content":input}])
+        };
+    } else {
+        expected["think"] = false.into();
+        expected["prompt"] = if judge {
+            value["prompt"].as_str().unwrap().into()
+        } else {
+            format!("You are an AI assistant. Respond with the best answer for the task.\n\n[user] {input}\n\n").into()
+        };
+    }
+    assert_eq!(value, expected);
+    let reply = if judge {
+        assert!(body.contains("ESCALATION observed") && body.contains("note-quality"));
+        serde_json::from_str::<Value>(&judge_reply(body)).unwrap()["choices"][0]["message"]
+            ["content"]
+            .clone()
+    } else {
+        "ESCALATION observed".into()
+    };
+    let response = if route == "/api/chat" {
+        serde_json::json!({"message":{"content":reply}})
+    } else {
+        serde_json::json!({"response":reply})
+    };
+    response.to_string().into_bytes()
+}
+
+#[test]
+fn ollama_fixture_routes() {
+    for (suffix, route) in [
+        ("", "/api/generate"),
+        ("/", "/api/generate"),
+        ("/api/generate", "/api/generate"),
+        ("/api/generate/", "/api/generate"),
+        ("/api/chat", "/api/chat"),
+        ("/api/chat/", "/api/chat"),
+    ] {
+        let mut server = mockito::Server::new();
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture(dir.path());
+        let endpoint = format!("{}{suffix}", server.url());
+        let mut cmd = live_fixture(dir.path());
+        if suffix.ends_with('/') {
+            fs::write(
+                dir.path().join("agentcarousel.toml"),
+                format!("[generator]\nendpoint='{endpoint}'\n[judge]\nendpoint='{endpoint}'\n"),
+            )
+            .unwrap();
+        } else {
+            cmd.args([
+                "--generator-endpoint",
+                &endpoint,
+                "--judge-endpoint",
+                &endpoint,
+            ]);
+        }
+        let mock = server
+            .mock("POST", route)
+            .with_body_from_request(move |req| ollama_reply(route, &req.utf8_lossy_body().unwrap()))
+            .expect(2)
+            .create();
+        let result = cmd.reviewed_fixture().assert().success();
+        mock.assert();
+        let run: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        assert_eq!(
+            rubric(&run["data"]["cases"][0], "note-quality")["score"],
+            1.0
+        );
+    }
+}
+
+#[test]
+fn reject_unsafe_or_changed_route() {
+    let server = mockito::Server::new();
+    let dir = tempfile::tempdir().unwrap();
+    write_fixture(dir.path());
+    let base = server.url();
+    let preview = live_fixture(dir.path())
+        .args([
+            "--generator-endpoint",
+            &base,
+            "--judge-endpoint",
+            &base,
+            "--preview",
+        ])
+        .assert()
+        .success();
+    let plan: Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
+    let url = format!("{base}/api/generate");
+    assert_eq!(
+        plan["plan"]["source"]["destinations"],
+        serde_json::json!(["ollama/writer:tiny", url, "ollama/reviewer:tiny", url])
+    );
+    for flag in ["--judge-endpoint", "--generator-endpoint"] {
+        let other = if flag == "--judge-endpoint" {
+            "--generator-endpoint"
+        } else {
+            "--judge-endpoint"
+        };
+        for suffix in [
+            "?secret",
+            "#secret",
+            "/api",
+            "//",
+            "/private/../api/chat",
+            "/api/chat/extra",
+        ] {
+            let output = live_fixture(dir.path())
+                .args([flag, &format!("{base}{suffix}"), other, &base, "--preview"])
+                .assert()
+                .code(2);
+            assert!(!String::from_utf8_lossy(&output.get_output().stdout).contains("secret"));
+        }
+        live_fixture(dir.path())
+            .args([
+                flag,
+                &format!("{base}/api/chat"),
+                other,
+                &base,
+                "--approve-plan",
+                plan["sha256"].as_str().unwrap(),
+            ])
+            .assert()
+            .code(6);
+        for url in [
+            "ftp://localhost",
+            "http://user:secret@localhost",
+            "https://example.org",
+            "http://localhost:0",
+        ] {
+            live_fixture(dir.path())
+                .args([flag, url, other, &base, "--preview"])
+                .assert()
+                .code(2);
+        }
+    }
+    assert!(!dir.path().join("history.db").exists());
+}

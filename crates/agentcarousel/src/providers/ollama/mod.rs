@@ -65,7 +65,7 @@ fn transport(error: reqwest::Error) -> Error {
 }
 
 // Accept explicit private addresses without resolving arbitrary DNS names.
-fn local_host(url: &Url) -> bool {
+pub(crate) fn local_host(url: &Url) -> bool {
     match url.host_str().unwrap_or_default() {
         "localhost" => true,
         host => match host.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -157,7 +157,7 @@ fn canonical_digest(digest: String) -> String {
     }
 }
 
-fn cloud_name(id: &str) -> bool {
+pub(crate) fn cloud_name(id: &str) -> bool {
     id.to_ascii_lowercase().contains("cloud")
 }
 

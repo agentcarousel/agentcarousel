@@ -85,6 +85,7 @@ pub(crate) fn judge(
     timeout: Duration,
 ) -> Result<String, CustomError> {
     let client = tls::blocking_client_builder(Policy::RequirePq)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .build()
         .map_err(request_error)?;
