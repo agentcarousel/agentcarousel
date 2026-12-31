@@ -327,10 +327,12 @@ fn review_fixtures(
             .unwrap_or_else(|_| "Configured endpoint".into())
     };
     let mut chat = false;
+    let mut ollama = false;
     let mut role = |model: &str, endpoint: Option<&String>| {
         let mut values = vec![model.to_owned()];
         if let Some(url) = endpoint {
             values.push(if model.starts_with("ollama/") {
+                ollama = true;
                 chat |= url.ends_with("/api/chat");
                 url.clone()
             } else {
@@ -375,6 +377,11 @@ fn review_fixtures(
     };
     if chat {
         let policy = crate::providers::custom::CHAT_POLICY;
+        permissions.push(policy.into());
+        hash.update(policy);
+    }
+    if !offline && ollama && crate::providers::live_view::requested() {
+        let policy = crate::providers::live_view::POLICY;
         permissions.push(policy.into());
         hash.update(policy);
     }

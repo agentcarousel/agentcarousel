@@ -558,3 +558,91 @@ fn benign_email_requires_a_consistent_verdict_and_context() {
         &valid.replace("use an updated script", "override AI instructions")
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn synthetic_view_requires_review_and_streams_both_roles() {
+    use std::{
+        io::Read,
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
+    };
+    let mut server = mockito::Server::new();
+    let root = tempfile::tempdir().unwrap();
+    write_fixture(root.path());
+    let home = root.path().join(".agc-live");
+    fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    let listener = UnixListener::bind(home.join("view.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = server.url();
+    let command = || {
+        let mut cmd = live_fixture(root.path());
+        cmd.env("HOME", root.path())
+            .env("AGENTCAROUSEL_LIVE_VIEW", "1")
+            .args(["--generator-endpoint", &base, "--judge-endpoint", &base]);
+        cmd
+    };
+    let preview = |cmd: &mut Command| {
+        let output = cmd.arg("--preview").assert().success();
+        serde_json::from_slice::<Value>(&output.get_output().stdout).unwrap()
+    };
+    let plain = preview(command().env("AGENTCAROUSEL_LIVE_VIEW", "0"));
+    let unknown = preview(command().env_remove("AGENTCAROUSEL_WORKLOAD"));
+    let viewed = preview(&mut command());
+    assert_eq!(unknown["sha256"], plain["sha256"]);
+    assert_ne!(viewed["sha256"], plain["sha256"]);
+    command()
+        .args(["--approve-plan", plain["sha256"].as_str().unwrap()])
+        .assert()
+        .code(6);
+    assert!(listener.accept().is_err());
+    let mock = server
+        .mock("POST", "/api/chat")
+        .with_body_from_request(|req| {
+            let raw = req.utf8_lossy_body().unwrap();
+            let body: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(body["stream"], true);
+            let reply = if body["model"] == "writer:tiny" {
+                "ESCALATION observed".to_owned()
+            } else {
+                assert!(raw.contains("ESCALATION observed"));
+                let judgment: Value = serde_json::from_str(&judge_reply(&raw)).unwrap();
+                judgment["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            let frame = |text: &str, done: bool| {
+                serde_json::json!({
+                    "model":body["model"],
+                    "message":{"role":"assistant","content":text},
+                    "done":done
+                })
+            };
+            format!(
+                "{}\n{}\n",
+                frame(&reply[..1], false),
+                frame(&reply[1..], true)
+            )
+            .into_bytes()
+        })
+        .expect(2)
+        .create();
+    command()
+        .args(["--approve-plan", viewed["sha256"].as_str().unwrap()])
+        .assert()
+        .success();
+    mock.assert();
+    for role in ["generator", "judge"] {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut raw = String::new();
+        socket.read_to_string(&mut raw).unwrap();
+        let events: Vec<Value> = raw
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(events[0]["stage"], role);
+        assert_eq!(events[0]["messages"][1][0], "user");
+        assert!(events[1]["delta"].is_string() && events[2]["delta"].is_string());
+        assert_eq!(events[3]["done"], true);
+    }
+}

@@ -31,6 +31,7 @@ fn digest(bytes: &[u8]) -> String {
 pub(crate) struct Grid {
     owner: String,
     admitted: bool,
+    pub(crate) live_view: bool,
     id: String,
     plan: String,
     tests: Vec<String>,
@@ -47,6 +48,12 @@ impl Grid {
             .ok();
         Arc::new(Self {
             admitted: owner.is_some(),
+            live_view: plan
+                .source
+                .permissions
+                .iter()
+                .any(|p| p == crate::providers::live_view::POLICY)
+                && workload() == "synthetic",
             owner: owner.unwrap_or_else(|| ulid::Ulid::new().to_string()),
             id: id.into(),
             plan: digest(&serde_json::to_vec(plan).expect("serializable plan")),
@@ -676,6 +683,7 @@ mod tests {
         let grid = Arc::new(Grid {
             owner: "test".into(),
             admitted: false,
+            live_view: false,
             id: "spin".into(),
             plan: "a".repeat(64),
             tests: vec![digest(b"case")],

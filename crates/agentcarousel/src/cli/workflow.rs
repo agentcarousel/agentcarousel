@@ -815,6 +815,12 @@ fn execute(
     {
         permissions.push(crate::providers::custom::CHAT_POLICY.into());
     }
+    if !a.offline
+        && model.as_deref().is_some_and(|m| m.starts_with("ollama/"))
+        && crate::providers::live_view::requested()
+    {
+        permissions.push(crate::providers::live_view::POLICY.into());
+    }
     if a.capture_responses {
         permissions.push("Save additional responses in local history".into());
     }

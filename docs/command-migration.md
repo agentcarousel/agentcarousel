@@ -57,3 +57,13 @@ One trailing slash is optional. Use HTTP(S) with localhost, loopback or a privat
 | 4 | Check permissions, runtime errors, evidence or output paths. |
 | 5 | Supply missing inputs or an unambiguous run ID. |
 | 6 | Complete review or supply missing observations. |
+
+## Watch a synthetic fixture run
+
+On Unix, run `cargo run --locked -p agentcarousel --example live_view` in a second terminal. For a public synthetic fixture, set `AGENTCAROUSEL_WORKLOAD=synthetic` and `AGENTCAROUSEL_LIVE_VIEW=1` before preview and execution. A reserved job with both `AGC_TEST_HOST` and `AGC_TEST_MODEL` already proposes the open viewer. Set `AGENTCAROUSEL_LIVE_VIEW=0` to disable it.
+
+Review the display permission in `agc carousel --preview` before approving the plan. A digest for a different display setting is rejected. The pane displays the latest Ollama fixture generation or judge call, including system messages and judge guidance. Never use it for secrets, private cases or held-out evaluations. Native discovery, tools and offline replay do not publish here.
+
+Use ↑/↓ to scroll, f to follow, p to pause the display, c to clear and q to quit. Pausing or closing the pane leaves evaluation running. The viewer clears a disconnected call after 60 seconds and writes no transcript. Terminal capture and ordinary run history are separate.
+
+The local Unix socket at `~/.agc-live/view.sock` requires a private directory owned by the user. Each connection carries one call as newline-delimited JSON. The first record identifies the stage, model, trial (position, repetition, attempt) and ordered role/text pairs. Each text fragment arrives as `{"delta":"Hello"}`. Only `{"done":true}` marks completion. A broken connection means the display was interrupted. Check the actual run result for the verdict. A slow pane or oversized message can lose display data. The evaluator still requires a complete model response.

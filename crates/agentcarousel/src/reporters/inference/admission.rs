@@ -264,6 +264,7 @@ mod tests {
         let g = Grid {
             owner: "owner".into(),
             admitted: false,
+            live_view: false,
             id: "spin".into(),
             plan: "a".repeat(64),
             tests: vec!["b".repeat(64), "c".repeat(64)],

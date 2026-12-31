@@ -35,7 +35,7 @@ pub(crate) fn request_body(
     }
     if is_generate || is_chat {
         body["keep_alive"] = json!("10m");
-        body["stream"] = json!(false);
+        body["stream"] = json!(ollama && super::live_view::approved());
         if let Some(tokens) = max_tokens {
             body["options"] = json!({ "num_predict": tokens });
         }
@@ -60,6 +60,7 @@ pub(crate) async fn generate(
     timeout: Duration,
 ) -> Result<String, CustomError> {
     let mut call = Call::start("generator", endpoint, body, None);
+    let mut stream = super::live_view::Stream::start("generator", body);
     let result = async {
         let mut response = client
             .post(endpoint)
@@ -71,9 +72,17 @@ pub(crate) async fn generate(
         check_status(response.status())?;
         check_size(response.content_length())?;
         let mut bytes = Vec::new();
+        let mut total = 0;
         while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-            check_size(Some((bytes.len() + chunk.len()) as u64))?;
-            bytes.extend_from_slice(&chunk);
+            total += chunk.len();
+            check_size(Some(total as u64))?;
+            match &mut stream {
+                Some(s) => s.push(&chunk)?,
+                None => bytes.extend_from_slice(&chunk),
+            }
+        }
+        if let Some(s) = stream {
+            return s.finish(&mut call);
         }
         parse_output(&bytes, &mut call)
     }
@@ -99,14 +108,30 @@ pub(crate) fn judge(
         .build()
         .map_err(request_error)?;
     let mut call = Call::start("judge", endpoint, body, None);
+    let stream = super::live_view::Stream::start("judge", body);
     let result = (|| {
-        let response = client
+        let mut response = client
             .post(endpoint)
             .json(body)
             .send()
             .map_err(request_error)?;
         check_status(response.status())?;
         check_size(response.content_length())?;
+        if let Some(mut s) = stream {
+            let mut buf = [0; 8192];
+            let mut total = 0;
+            loop {
+                let n = response
+                    .read(&mut buf)
+                    .map_err(|_| CustomError::InvalidOutput("Ollama stream read failed".into()))?;
+                if n == 0 {
+                    return s.finish(&mut call);
+                }
+                total += n;
+                check_size(Some(total as u64))?;
+                s.push(&buf[..n])?;
+            }
+        }
         let mut bytes = Vec::new();
         response
             .take(MAX_RESPONSE_BYTES as u64 + 1)
