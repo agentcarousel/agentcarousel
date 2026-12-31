@@ -56,26 +56,23 @@ impl View {
                     t[1].as_u64()?,
                     t[2].as_u64()?
                 ),
-                prompt: v["messages"]
-                    .as_array()?
-                    .iter()
-                    .map(|m| Some((safe(m[0].as_str()?).to_uppercase(), safe(m[1].as_str()?))))
-                    .collect::<Option<_>>()?,
+                prompt: super::readable::prompt(v["messages"].as_array()?, stage == "judge")
+                    .into_iter()
+                    .map(|(role, text)| (safe(&role), safe(&text)))
+                    .collect(),
                 state: "Waiting",
                 ..Self::default()
             };
         } else if self.stage.is_empty() {
             return None;
-        } else if let Some(delta) = v["delta"].as_str() {
-            if self.answer.len() + delta.len() > 128 * 1024 {
-                return None;
-            }
-            self.answer.push_str(delta);
-            self.state = "Streaming";
-        } else if v["done"] == true {
-            self.state = "Complete"
         } else {
-            return None;
+            let answer = v["answer"].as_str()?;
+            self.answer = if self.stage == "Judge" {
+                super::readable::judgment(answer)
+            } else {
+                super::readable::text(answer)
+            };
+            self.state = "Complete"
         }
         Some(())
     }
@@ -117,10 +114,11 @@ impl View {
                 if judge { "1;33" } else { "1;32" },
                 if judge { "JUDGE" } else { "ASSISTANT" }.into(),
             ));
-            let mut text = safe(&self.answer);
-            if matches!(self.state, "Waiting" | "Streaming") {
-                text.push('▌')
-            }
+            let text = if self.state == "Waiting" {
+                "Waiting for the model…".to_owned()
+            } else {
+                safe(&self.answer)
+            };
             wrap(&text, w, &mut body, if judge { "33" } else { "32" });
             let start = body.len().saturating_sub(h + self.offset);
             for (color, text) in body.into_iter().skip(start).take(h) {
@@ -285,10 +283,7 @@ fn renders_safe_progress_and_completion() {
     let waiting = view.paint(12, 52, false);
     assert!(view.paint(12, 52, true).contains("Paused"));
     assert!(waiting.contains("Waiting") && !waiting.contains("\x1b[2J"));
-    view.event(br#"{"delta":"first "}"#).unwrap();
-    assert!(view.paint(12, 52, false).contains("first ▌"));
-    view.event(br#"{"delta":"reply"}"#).unwrap();
-    view.event(br#"{"done":true}"#).unwrap();
+    view.event(br#"{"answer":"first reply"}"#).unwrap();
     let done = view.paint(12, 52, false);
     assert!(done.contains("first reply") && done.contains("Complete") && !done.contains('▌'));
     assert!(!safe("Bearer abcdefghijklmnop").contains("abcdef"));

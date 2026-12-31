@@ -2,6 +2,8 @@
 #[cfg(unix)]
 mod pane;
 #[cfg(unix)]
+mod readable;
+#[cfg(unix)]
 #[path = "../../src/providers/view_socket.rs"]
 mod view_socket;
 

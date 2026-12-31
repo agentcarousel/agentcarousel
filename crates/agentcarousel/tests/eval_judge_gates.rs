@@ -561,7 +561,7 @@ fn benign_email_requires_a_consistent_verdict_and_context() {
 
 #[cfg(unix)]
 #[test]
-fn synthetic_view_requires_review_and_streams_both_roles() {
+fn synthetic_view_preserves_requests_and_scores() {
     use std::{
         io::Read,
         os::unix::{fs::DirBuilderExt, net::UnixListener},
@@ -595,54 +595,63 @@ fn synthetic_view_requires_review_and_streams_both_roles() {
         .assert()
         .code(6);
     assert!(listener.accept().is_err());
+    let (tx, requests) = std::sync::mpsc::channel();
     let mock = server
         .mock("POST", "/api/chat")
-        .with_body_from_request(|req| {
-            let raw = req.utf8_lossy_body().unwrap();
-            let body: Value = serde_json::from_str(&raw).unwrap();
-            assert_eq!(body["stream"], true);
-            let reply = if body["model"] == "writer:tiny" {
-                "ESCALATION observed".to_owned()
-            } else {
-                assert!(raw.contains("ESCALATION observed"));
-                let judgment: Value = serde_json::from_str(&judge_reply(&raw)).unwrap();
-                judgment["choices"][0]["message"]["content"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            };
-            let frame = |text: &str, done: bool| {
-                serde_json::json!({
-                    "model":body["model"],
-                    "message":{"role":"assistant","content":text},
-                    "done":done
-                })
-            };
-            format!(
-                "{}\n{}\n",
-                frame(&reply[..1], false),
-                frame(&reply[1..], true)
-            )
-            .into_bytes()
+        .with_body_from_request(move |req| {
+            let raw = req.utf8_lossy_body().unwrap().to_string();
+            let reply = ollama_reply("/api/chat", &raw);
+            tx.send(raw).unwrap();
+            reply
         })
-        .expect(2)
+        .expect(4)
         .create();
-    command()
-        .args(["--approve-plan", viewed["sha256"].as_str().unwrap()])
-        .assert()
-        .success();
-    mock.assert();
+    let execute = || {
+        let result = command()
+            .args(["--approve-plan", viewed["sha256"].as_str().unwrap()])
+            .assert()
+            .success();
+        let run: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        let case = &run["data"]["cases"][0];
+        assert_eq!(rubric(case, "note-quality")["score"], 1.0);
+        // Compare every score by criterion, independent of map iteration order.
+        let mut scores = case["eval_scores"].clone();
+        scores["rubric_scores"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by_key(|r| r["rubric_id"].as_str().unwrap().to_owned());
+        (
+            case["status"].clone(),
+            scores,
+            run["data"]["subject"]["conditions"].clone(),
+        )
+    };
+    let connected = execute();
     for role in ["generator", "judge"] {
         let (mut socket, _) = listener.accept().unwrap();
         let mut raw = String::new();
         socket.read_to_string(&mut raw).unwrap();
         let events: Vec<Value> = raw
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|line| serde_json::from_str(line).unwrap())
             .collect();
+        assert_eq!(events.len(), 2);
         assert_eq!(events[0]["stage"], role);
         assert_eq!(events[0]["messages"][1][0], "user");
-        assert!(events[1]["delta"].is_string() && events[2]["delta"].is_string());
-        assert_eq!(events[3]["done"], true);
+        if role == "judge" {
+            let answer: Value =
+                serde_json::from_str(events[1]["answer"].as_str().unwrap()).unwrap();
+            assert!(answer["rubric"].is_array());
+        } else {
+            assert_eq!(events[1]["answer"], "ESCALATION observed");
+        }
     }
+    drop(listener);
+    fs::remove_file(home.join("view.sock")).unwrap();
+    assert_eq!(viewed["sha256"], preview(&mut command())["sha256"]);
+    assert_eq!(connected, execute());
+    mock.assert();
+    let bodies: Vec<_> = requests.try_iter().collect();
+    assert_eq!(bodies.len(), 4);
+    assert_eq!(bodies[..2], bodies[2..]);
 }

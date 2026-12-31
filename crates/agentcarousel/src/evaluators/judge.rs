@@ -772,6 +772,7 @@ fn call_custom_judge_blocking(
         ]),
         || format!("{system_prompt}\n\n{user_prompt}"),
     );
+    let viewer = crate::providers::live_view::Viewer::start("judge", model, &body);
     let text = custom::judge(endpoint, &body, Duration::from_secs(timeout_secs)).map_err(
         |err| match err {
             CustomError::Connection(message) | CustomError::TlsPolicy(message) => {
@@ -781,6 +782,9 @@ fn call_custom_judge_blocking(
             CustomError::InvalidOutput(message) => EvaluatorError::InvalidOutput(message),
         },
     )?;
+    if let Some(viewer) = viewer {
+        viewer.complete(&text);
+    }
 
     Ok(JudgeCallOutput {
         text,

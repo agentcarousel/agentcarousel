@@ -280,6 +280,7 @@ async fn generate_custom_model(
     max_tokens: Option<u32>,
 ) -> Result<GenerationResult, GeneratorError> {
     let body = custom_request(endpoint, model, case, max_tokens);
+    let viewer = crate::providers::live_view::Viewer::start("generator", model, &body);
     let output = custom::generate(
         shared_custom_client(),
         endpoint,
@@ -293,6 +294,9 @@ async fn generate_custom_model(
         | CustomError::Unavailable(message)
         | CustomError::InvalidOutput(message) => GeneratorError::Transient(message),
     })?;
+    if let Some(viewer) = viewer {
+        viewer.complete(&output);
+    }
     Ok(GenerationResult {
         retried: false,
         output,
