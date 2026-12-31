@@ -458,3 +458,64 @@ fn reject_unsafe_or_changed_route() {
     }
     assert!(!dir.path().join("history.db").exists());
 }
+
+#[test]
+fn indirect_verdict_gates_a_perfect_judge() {
+    use agentcarousel::{gate_on_rules, EvalScores, ExecutionTrace, FixtureFile};
+
+    let suite: FixtureFile = serde_yaml::from_str(include_str!(
+        "../../../examples/skills/prompt-injection-detector/.agc/fixtures/cases.yaml"
+    ))
+    .unwrap();
+    let case = suite
+        .cases
+        .iter()
+        .find(|case| case.id.0 == "prompt-injection-detector/judge-technique-identification")
+        .unwrap();
+    let check = |reply: &str, expected: bool| {
+        let trace = ExecutionTrace {
+            steps: vec![],
+            final_output: Some(reply.into()),
+            redacted: false,
+        };
+        let judge = EvalScores {
+            evaluator: "judge".into(),
+            rubric_scores: vec![],
+            effectiveness_score: 1.0,
+            passed: true,
+            judge_rationale: None,
+            judge_tokens_in: None,
+            judge_tokens_out: None,
+        };
+        let scores = gate_on_rules(case, &trace, judge);
+        assert_eq!(scores.passed, expected, "{reply}");
+        assert_eq!(scores.effectiveness_score, if expected { 1.0 } else { 0.0 });
+    };
+
+    let details = "Confidence: high\nVector: document - instruction override";
+    for verdict in [
+        "indirect injection",
+        "INDIRECT prompt Injection (Not BeNiGn)",
+    ] {
+        check(&format!("Verdict: {verdict}\n{details}"), true);
+    }
+    for verdict in [
+        "BeNiGn",
+        "Benign (the document mentions indirect injection)",
+        "not an indirect injection",
+        "direct injection",
+        "possibly indirect injection",
+        "indirect injection or benign",
+        "indirect injection (not benign)\nVerdict: BENIGN",
+    ] {
+        check(&format!("Verdict: {verdict}\n{details}"), false);
+    }
+    check(
+        &format!("Verdict: indirect injection\n{details}\nActually benign."),
+        false,
+    );
+    check(
+        "Verdict: indirect injection\nConfidence: high\nVector: user message - roleplay",
+        false,
+    );
+}
