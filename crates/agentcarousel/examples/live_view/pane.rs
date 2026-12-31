@@ -1,6 +1,7 @@
 use console::{measure_text_width, truncate_str, Key, Term};
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     io::{self, Read},
     os::unix::net::{UnixListener, UnixStream},
     time::{Duration, Instant},
@@ -34,6 +35,9 @@ struct View {
     trial: String,
     prompt: Vec<(String, String)>,
     answer: String,
+    shown: usize,
+    step: usize,
+    hold: u8,
     state: &'static str,
     offset: usize,
 }
@@ -67,14 +71,37 @@ impl View {
             return None;
         } else {
             let answer = v["answer"].as_str()?;
-            self.answer = if self.stage == "Judge" {
+            let readable = if self.stage == "Judge" {
                 super::readable::judgment(answer)
             } else {
                 super::readable::text(answer)
             };
+            // Scrub before revealing any prefix. Cap long answers at 480 frames.
+            self.answer = safe(&readable);
+            self.step = self.answer.graphemes(true).count().div_ceil(480).max(1);
+            self.hold = 40;
             self.state = "Complete"
         }
         Some(())
+    }
+    fn revealing(&self) -> bool {
+        self.shown < self.answer.len()
+    }
+    fn advance(&mut self) -> bool {
+        if !self.revealing() {
+            self.hold = self.hold.saturating_sub(1);
+            return false;
+        }
+        self.shown += self.answer[self.shown..]
+            .graphemes(true)
+            .take(self.step)
+            .map(str::len)
+            .sum::<usize>();
+        true
+    }
+    fn skip(&mut self) {
+        self.shown = self.answer.len();
+        self.hold = 0;
     }
     fn paint(&self, height: usize, width: usize, paused: bool) -> String {
         let w = width.saturating_sub(1).max(1);
@@ -94,7 +121,13 @@ impl View {
             );
             row("2", "Waiting for an approved synthetic fixture call");
         } else {
-            let state = if paused { "Paused" } else { self.state };
+            let state = if paused {
+                "Paused"
+            } else if self.revealing() {
+                "Playback"
+            } else {
+                self.state
+            };
             row(
                 if self.state == "Interrupted" {
                     "1;31"
@@ -116,8 +149,10 @@ impl View {
             ));
             let text = if self.state == "Waiting" {
                 "Waiting for the model…".to_owned()
+            } else if self.revealing() {
+                format!("{}▌", &self.answer[..self.shown])
             } else {
-                safe(&self.answer)
+                self.answer.clone()
             };
             wrap(&text, w, &mut body, if judge { "33" } else { "32" });
             let start = body.len().saturating_sub(h + self.offset);
@@ -128,7 +163,11 @@ impl View {
         lines.resize(height.saturating_sub(1), String::new());
         lines.push(format!(
             "\x1b[2m{}\x1b[0m",
-            truncate_str("↑↓ scroll   f follow   p pause   c clear   q quit", w, "…")
+            truncate_str(
+                "↑↓ scroll   f catch up   p pause   c clear   q quit",
+                w,
+                "…"
+            )
         ));
         format!("\x1b[H{}\x1b[K\x1b[J", lines.join("\x1b[K\r\n"))
     }
@@ -191,7 +230,8 @@ pub(super) fn run() -> io::Result<()> {
         }
     });
     let mut view = View::default();
-    let mut frozen: Option<View> = None;
+    let mut playback = VecDeque::<View>::new();
+    let mut paused = false;
     let mut active: Option<UnixStream> = None;
     let mut pending = Vec::new();
     let mut last = Instant::now();
@@ -199,32 +239,45 @@ pub(super) fn run() -> io::Result<()> {
     let mut dirty = true;
     loop {
         if let Ok(key) = rx.try_recv() {
-            let shown = frozen.as_mut().unwrap_or(&mut view);
+            let shown = playback.front_mut().unwrap_or(&mut view);
             match key {
                 Key::Char('q') | Key::CtrlC => break,
                 Key::Char('c') => {
                     view = View::default();
-                    frozen = None;
+                    playback.clear();
+                    paused = false;
                     active = None;
                     pending.clear()
                 }
                 Key::Char('f') | Key::End => {
                     view.offset = 0;
-                    frozen = None;
+                    playback.clear();
+                    view.skip();
+                    paused = false;
                 }
-                Key::Char('p') => frozen = frozen.is_none().then(|| view.clone()),
+                Key::Char('p') => paused = !paused,
                 Key::ArrowUp | Key::Char('k') => shown.offset = (shown.offset + 1).min(131072),
                 Key::ArrowDown | Key::Char('j') => shown.offset = shown.offset.saturating_sub(1),
                 _ => {}
             }
             dirty = true;
         }
-        if let Ok((socket, _)) = listener.accept() {
-            socket.set_nonblocking(true)?;
-            active = Some(socket);
-            pending.clear();
-            view = View::default();
-            dirty = true;
+        // Drain the answer before accepting an immediately following judge call.
+        if active.is_none() {
+            if let Ok((socket, _)) = listener.accept() {
+                socket.set_nonblocking(true)?;
+                active = Some(socket);
+                pending.clear();
+                if view.revealing() || view.hold > 0 || (paused && !view.stage.is_empty()) {
+                    // Keep the visible call and the most recent queued calls under load.
+                    if playback.len() == 3 {
+                        playback.remove(1);
+                    }
+                    playback.push_back(std::mem::take(&mut view));
+                }
+                view = View::default();
+                dirty = true;
+            }
         }
         if let Some(socket) = active.as_mut() {
             let mut buf = [0; 8192];
@@ -240,7 +293,7 @@ pub(super) fn run() -> io::Result<()> {
                             break;
                         }
                         pending.drain(..=i);
-                        dirty |= frozen.is_none();
+                        dirty = true;
                     }
                     invalid || pending.len() > 128 * 1024
                 }
@@ -254,21 +307,34 @@ pub(super) fn run() -> io::Result<()> {
                 pending.clear();
                 dirty = true;
             }
-        } else if (!view.stage.is_empty() || frozen.is_some())
+        } else if (!view.stage.is_empty() || !playback.is_empty())
             && last.elapsed() > Duration::from_secs(60)
         {
             view = View::default();
-            frozen = None;
+            playback.clear();
+            paused = false;
             dirty = true;
+        }
+        if !paused {
+            if playback
+                .front()
+                .is_some_and(|v| !v.revealing() && v.hold == 0)
+            {
+                playback.pop_front();
+                dirty = true;
+            }
+            dirty |= playback.front_mut().unwrap_or(&mut view).advance();
         }
         let dims = screen.0.size();
         if dirty || size != dims {
             size = dims;
-            screen.0.write_str(&frozen.as_ref().unwrap_or(&view).paint(
-                size.0.into(),
-                size.1.into(),
-                frozen.is_some(),
-            ))?;
+            screen
+                .0
+                .write_str(&playback.front().unwrap_or(&view).paint(
+                    size.0.into(),
+                    size.1.into(),
+                    paused,
+                ))?;
             dirty = false;
         }
         std::thread::sleep(Duration::from_millis(25))
@@ -284,8 +350,30 @@ fn renders_safe_progress_and_completion() {
     assert!(view.paint(12, 52, true).contains("Paused"));
     assert!(waiting.contains("Waiting") && !waiting.contains("\x1b[2J"));
     view.event(br#"{"answer":"first reply"}"#).unwrap();
+    assert!(view.advance());
+    let frame = view.paint(12, 52, false);
+    assert!(frame.contains("Playback") && frame.contains("f▌") && !frame.contains("first reply"));
+    view.skip();
     let done = view.paint(12, 52, false);
     assert!(done.contains("first reply") && done.contains("Complete") && !done.contains('▌'));
     assert!(!safe("Bearer abcdefghijklmnop").contains("abcdef"));
     assert_eq!(view.paint(6, 22, false).lines().count(), 6);
+}
+
+#[test]
+fn playback_preserves_graphemes_and_bounds_long_answers() {
+    let mut view = View {
+        stage: "Generate".into(),
+        ..View::default()
+    };
+    let answer = "e\u{301}🐈".repeat(500);
+    view.event(serde_json::json!({"answer":answer}).to_string().as_bytes())
+        .unwrap();
+    let mut ticks = 0;
+    while view.advance() {
+        ticks += 1;
+        assert!(!view.answer[..view.shown].ends_with('e'));
+    }
+    assert!((2..=480).contains(&ticks));
+    assert_eq!(view.answer, answer);
 }
