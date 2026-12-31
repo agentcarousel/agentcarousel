@@ -217,7 +217,7 @@ Tokens
 | `summary.mean_tokens_per_judged_case` | Historical field name for complete generator input plus output divided by executed cases, rounded down. |
 | `gen_cost_usd`, `judge_cost_usd`, `total_cost_usd` | Optional floating-point estimates in US dollars. Each role needs both directions and a model price. A combined estimate requires every applicable role. |
 
-A summary with one observed output for two expected records and a claimed output total of zero is invalid. The typed reader rejects that combination. A saved summary without `usage_v1` may contain partial sums or zeros supplied by older writers. The reader withholds those summary counts, means and costs in memory and leaves the original file unchanged. Separate permissions govern the [inference index](#query-a-spins-inference-measurements).
+A summary with one observed output for two expected records and a claimed output total of zero is invalid. The typed reader rejects that combination. A saved summary without `usage_v1` may contain partial sums or zeros supplied by older writers. The reader withholds those summary counts, means and costs in memory and leaves the original file unchanged. Separate permissions govern the [inference index](#collect-local-measurements).
 
 ## Check a history window
 
