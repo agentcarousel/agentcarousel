@@ -137,14 +137,7 @@ fn load_runs(
         Some(s) => list_full_runs_by_skill(s, limit),
         None => list_full_runs(limit),
     };
-    result.map_err(|e| {
-        if globals.json {
-            JsonOutput::err("compliance", JsonError::new("history_error", e.to_string())).print();
-        } else {
-            eprintln!("error reading run history: {e}");
-        }
-        ExitCode::RuntimeError.as_i32()
-    })
+    result.map_err(|e| super::output::history_read_error("compliance", globals.json, e))
 }
 
 fn filter_label(model_filter: Option<&str>, skill: Option<&str>) -> String {

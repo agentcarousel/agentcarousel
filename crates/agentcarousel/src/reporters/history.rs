@@ -15,6 +15,8 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("History incomplete · at least 1 unreadable run. {0}")]
+    Incomplete(&'static str),
     #[error("History unavailable. Check current exclusions and recovery permission.")]
     Withheld,
     #[error("History destination conflicts with private storage. Check settings and permissions.")]
@@ -136,54 +138,55 @@ fn listings(conn: &Connection, limit: usize) -> Result<Vec<RunListing>, HistoryE
 }
 
 pub fn list_full_runs(limit: usize) -> Result<Vec<Run>, HistoryError> {
-    let conn = open_connection()?;
-    ensure_runs_table(&conn)?;
-    let mut stmt = conn
-        .prepare("SELECT id,run_json FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let rows = stmt
-        .query_map([limit as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|source| HistoryError::QueryError { source })?;
-    checked_rows(&conn, rows)
+    history_window(None, limit)
 }
 
-fn checked_rows(
-    conn: &Connection,
-    rows: impl Iterator<Item = rusqlite::Result<(String, String)>>,
-) -> Result<Vec<Run>, HistoryError> {
-    let policy = policy::Policy::load()?;
-    rows.map(|row| {
-        let (id, json) = row?;
-        policy.stored(conn, &id)?;
-        let run = parse_stored_run(&json)?;
-        if run.id.0 != id {
-            return Err(HistoryError::MismatchedId(id));
-        }
-        Ok(run)
-    })
-    .collect()
-}
-
-/// Like `list_full_runs` but filters to a specific skill before applying the limit,
-/// so `limit` means "most recent N runs for this skill" rather than "N global runs that happen to match".
+/// The limit counts matching runs. Validate each candidate before filtering.
 pub fn list_full_runs_by_skill(skill: &str, limit: usize) -> Result<Vec<Run>, HistoryError> {
+    history_window(Some(skill), limit)
+}
+
+fn history_window(skill: Option<&str>, limit: usize) -> Result<Vec<Run>, HistoryError> {
+    use HistoryError::Incomplete;
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id,run_json FROM runs \
-             WHERE json_extract(run_json, '$.skill_or_agent') = ?1 \
-             ORDER BY started_at DESC, rowid DESC LIMIT ?2",
-        )
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let rows = stmt
-        .query_map(params![skill, limit as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|source| HistoryError::QueryError { source })?;
-    checked_rows(&conn, rows)
+    let policy = policy::Policy::load()?;
+    // Sort only keys, then read payloads in the same SQLite snapshot.
+    let mut stmt = conn.prepare(
+        "SELECT rowid, id, started_at FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1",
+    )?;
+    let mut payload = conn.prepare("SELECT run_json FROM runs WHERE rowid = ?1")?;
+    let bound = if skill.is_some() {
+        -1
+    } else {
+        i64::try_from(limit).unwrap_or(-1)
+    };
+    let mut rows = stmt.query([bound])?;
+    let mut runs = Vec::new();
+    while runs.len() < limit {
+        let Some(row) = rows.next()? else { break };
+        let id: String = row.get(1).map_err(|_| Incomplete("Invalid history key."))?;
+        policy.stored(&conn, &id)?;
+        let time: String = row.get(2).map_err(|_| Incomplete("Invalid start time."))?;
+        DateTime::parse_from_rfc3339(&time).map_err(|_| Incomplete("Invalid start time."))?;
+        let json: String = payload
+            .query_row([row.get::<_, i64>(0)?], |r| r.get(0))
+            .map_err(|e| match e {
+                rusqlite::Error::InvalidColumnType(..)
+                | rusqlite::Error::FromSqlConversionFailure(..) => {
+                    Incomplete("Invalid run storage type or encoding.")
+                }
+                other => other.into(),
+            })?;
+        let run = parse_stored_run(&json).map_err(|_| Incomplete("Invalid run JSON."))?;
+        if run.id.0 != id || id.trim().is_empty() || id.chars().any(char::is_control) {
+            return Err(Incomplete("Invalid or conflicting run ID."));
+        }
+        if skill.is_none() || run.skill_or_agent.as_deref() == skill {
+            runs.push(run);
+        }
+    }
+    Ok(runs)
 }
 
 /// Returns the most recent run for `skill_or_agent` that is older than `before_run_id`.

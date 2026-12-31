@@ -216,3 +216,23 @@ Tokens
 | `gen_cost_usd`, `judge_cost_usd`, `total_cost_usd` | Optional floating-point estimates in US dollars. Each role needs both directions and a model price. A combined estimate requires every applicable role. |
 
 A summary with one observed output for two expected records and a claimed output total of zero is invalid. The typed reader rejects that combination. A saved summary without `usage_v1` may contain partial sums or zeros supplied by older writers. The reader withholds those summary counts, means and costs in memory and leaves the original file unchanged. Separate permissions govern the [inference index](#query-a-spins-inference-measurements).
+
+## Check a history window
+
+`agc metrics`, `agc compliance report` and `agc compliance gaps` read saved runs newest first. For a skill filter, the reader checks each candidate before comparing its skill. It stops after `--limit` matching runs or the end of history. A small window cannot establish that older records are readable.
+
+| Field | Required representation |
+| --- | --- |
+| `runs.id` | Nonblank SQLite TEXT without control characters. Must exactly match the JSON run ID. |
+| `runs.started_at` | RFC 3339 timestamp stored as TEXT. The query orders by stored text, then row ID, both descending. |
+| `runs.run_json` | UTF-8 SQLite TEXT that decodes as a Run. A BLOB containing the same bytes fails validation. |
+| `skill_or_agent` | Optional string in the run. An absent skill cannot match a named skill. |
+| `data.analysis_window_runs` | Count of selected runs in successful metrics JSON. Zero means the window is empty. A read error omits the entire data object. |
+
+For a synthetic example, suppose the three newest runs belong to `demo`, `other` and `demo`, in that order. With the demo fixtures installed, `agc metrics --skill demo --limit 2` includes both demo runs. If the middle record has a conflicting ID, the command exits 4 and stops at the first error.
+
+```text
+⚠ History incomplete · at least 1 unreadable run. Invalid or conflicting run ID.
+```
+
+JSON output reports `ok: false` and `error.code: "history_error"`. No partial report is produced. Preserve the original database and check an authorized copy. A readable empty window can still have no coverage for the configured model. Use `--all-models` on compliance commands to inspect coverage across models.

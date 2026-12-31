@@ -600,3 +600,110 @@ fn dashboard_uses_project_gate() {
     assert_eq!(result.unwrap().json::<Value>().unwrap(), expected["data"]);
     assert_eq!(disjoint.unwrap().status().as_u16(), 422);
 }
+
+fn history_cli(dir: &Path, args: &[&str], code: i32) -> Value {
+    let result = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_HISTORY_DB", dir.join("history.db"))
+        .args(args)
+        .arg("--json")
+        .assert()
+        .code(code);
+    let output = result.get_output();
+    assert!(!output.stdout.contains(&27) && !output.stderr.contains(&27));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn history_window_rejects_damage_before_filtering() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir_all(dir.join("fixtures/demo")).unwrap();
+    std::fs::write(
+        dir.join("fixtures/demo/cases.yaml"),
+        "schema_version: 1
+skill_or_agent: demo
+cases:
+- id: demo/check
+  input:
+    messages:
+    - role: user
+      content: hello
+  expected:
+    output:
+    - kind: equals
+      value: done
+",
+    )
+    .unwrap();
+    let commands: &[&[&str]] = &[
+        &["metrics"],
+        &["metrics", "--skill", "demo"],
+        &["compliance", "report", "--all-models", "--skill", "demo"],
+        &["compliance", "gaps", "--all-models"],
+    ];
+    for args in commands {
+        let empty = history_cli(dir, args, 0);
+        assert_eq!(empty["ok"], true);
+        if args[0] == "metrics" {
+            assert_eq!(empty["data"]["analysis_window_runs"], 0);
+        }
+    }
+    save(dir, "older", &[case("a", "passed")]);
+    save(dir, "candidate", &[case("a", "passed")]);
+    save(dir, "newer", &[case("a", "failed")]);
+    let db = Connection::open(dir.join("history.db")).unwrap();
+    db.execute("UPDATE runs SET run_json=json_set(run_json,'$.skill_or_agent','other') WHERE id='candidate'",[]).unwrap();
+    for (args, expected) in [(commands[0], 3), (commands[1], 2)] {
+        assert_eq!(
+            history_cli(dir, args, 0)["data"]["analysis_window_runs"],
+            expected
+        );
+    }
+    let original: String = db
+        .query_row("SELECT run_json FROM runs WHERE id='candidate'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    for (expression, reason) in [
+        (
+            "json_set(?1,'$.id','private-other-id')",
+            "conflicting run ID",
+        ),
+        ("CAST(?1 AS BLOB)", "storage type"),
+        ("substr(?1,1,4)", "Invalid run JSON"),
+        ("json_remove(?1,'$.summary')", "Invalid run JSON"),
+    ] {
+        db.execute(
+            &format!("UPDATE runs SET run_json={expression} WHERE id='candidate'"),
+            [&original],
+        )
+        .unwrap();
+        let snapshot = || {
+            db.query_row(
+                "SELECT typeof(run_json),hex(run_json) FROM runs WHERE id='candidate'",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .unwrap()
+        };
+        let before = snapshot();
+        for args in commands {
+            let error = history_cli(dir, args, 4);
+            assert_eq!(error["error"]["code"], "history_error");
+            assert!(
+                error["error"]["message"].as_str().unwrap().contains(reason),
+                "{error}"
+            );
+            assert!(error.get("data").is_none());
+            assert!(!error.to_string().contains("private-other-id"));
+        }
+        let limited = history_cli(dir, &["metrics", "--skill", "demo", "--limit", "1"], 0);
+        assert_eq!(limited["data"]["analysis_window_runs"], 1);
+        assert_eq!(snapshot(), before);
+    }
+}

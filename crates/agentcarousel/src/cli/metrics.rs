@@ -283,14 +283,7 @@ pub fn run_metrics(args: MetricsArgs, globals: &GlobalOptions) -> i32 {
     };
     let runs = match fetch_result {
         Ok(r) => r,
-        Err(e) => {
-            if globals.json {
-                JsonOutput::err("metrics", JsonError::new("history_error", e.to_string())).print();
-            } else {
-                eprintln!("error reading run history: {e}");
-            }
-            return ExitCode::RuntimeError.as_i32();
-        }
+        Err(e) => return super::output::history_read_error("metrics", globals.json, e),
     };
 
     let all_metrics = collect_metrics(&runs, &ctx.fixtures, args.domain.as_deref());
