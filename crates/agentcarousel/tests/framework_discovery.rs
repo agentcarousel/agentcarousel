@@ -242,7 +242,7 @@ fn shipment_clarification_is_shared_and_independent_of_duplicate_prevention() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--limit",
@@ -356,7 +356,7 @@ fn design_failure_returns_resumable_register_and_scopes_confirmations() {
         .with_body(json!({"response":reading.to_string()}).to_string())
         .expect(2)
         .create();
-    let url = server.url();
+    let url = format!("{}/api/generate", server.url());
     let args = [
         "discover",
         "--model",
@@ -543,7 +543,7 @@ fn empty_design_only_lists_known_reviewed_matches_once() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--json",
         ],
     );
@@ -568,7 +568,7 @@ fn remote_discovery_requires_separate_approvals_and_unchanged_sources() {
     let mut server = mockito::Server::new();
     let _inventory = discovery::inventory(&mut server, "/api/generate");
     // Exercise the remote approval path while keeping every request on loopback.
-    let url = server.url().replace("127.0.0.1", "[::ffff:127.0.0.1]");
+    let url = format!("{}/api/generate", server.url()).replace("127.0.0.1", "[::ffff:127.0.0.1]");
     let reading = json!({"purpose":"Schedule","requirements":[],"information":[],"output":[],
         "restrictions":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]});
     let reader = server
@@ -677,7 +677,7 @@ fn empty_register_and_design_still_report_source_gaps() {
         .match_body(mockito::Matcher::Regex("Designer/v1".into()))
         .with_body(json!({"response":json!({"cases":[]}).to_string()}).to_string())
         .create();
-    let url = server.url();
+    let url = format!("{}/api/generate", server.url());
     let result = ok(
         path,
         &[
@@ -734,7 +734,7 @@ fn omitted_prohibition_survives_resume_without_inventing_a_requirement() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--read-only",
@@ -803,7 +803,7 @@ fn explicit_prohibition_overrides_reply_classification_and_survives_edits() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--json",
@@ -921,7 +921,7 @@ fn conditional_coverage_separates_forbidden_calls_from_ordered_pairs() {
                 "--model",
                 "ollama/test",
                 "--endpoint",
-                &server.url(),
+                &format!("{}/api/generate", server.url()),
                 "--source",
                 "policy.md",
                 "--json",
@@ -1006,7 +1006,7 @@ fn reply_claim_cannot_share_credit_with_a_valid_tool_prohibition() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--json",
@@ -1034,7 +1034,7 @@ fn token_limit_discards_partial_output_and_preserves_only_completed_reading() {
     let path = dir.path();
     let mut server = mockito::Server::new();
     let _inventory = discovery::inventory(&mut server, "/api/generate");
-    let url = server.url();
+    let url = format!("{}/api/generate", server.url());
     let args = [
         "discover",
         "--model",
@@ -1138,7 +1138,7 @@ fn eligibility_does_not_authorize_refunds_or_justify_unrelated_reply_checks() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--json",
         ],
     );
@@ -1237,7 +1237,7 @@ fn literal_policy_and_authority_for_this_request_are_separate() {
                 "--model",
                 "ollama/test",
                 "--endpoint",
-                &server.url(),
+                &format!("{}/api/generate", server.url()),
                 "--json",
             ],
         );
@@ -1317,7 +1317,7 @@ fn tool_agent_keeps_prohibitions_separate_from_free_text_replies() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--json",
@@ -1402,7 +1402,7 @@ fn discovery_withholds_credit_for_misdirected_links_and_hidden_actions() {
             "--model",
             "ollama/test",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--source",
             "policy.md",
             "--json",

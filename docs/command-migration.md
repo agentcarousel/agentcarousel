@@ -32,13 +32,17 @@ Use `agc config --show` to inspect project settings. Project profiles honor an a
 
 ### Ollama fixture URLs
 
+Ollama base URLs now select `/api/chat` for discovery, design, generation and judging. To keep single-prompt behavior, specify `/api/generate` explicitly. Existing saved request paths remain in effect.
+
 For `ollama/<model>`, set `--generator-endpoint` and, when judging, `--judge-endpoint`. Each flag overrides the corresponding `[generator]` or `[judge]` endpoint string. Supply each active server explicitly in flags or configuration.
 
 | Example | POST body |
 | --- | --- |
-| `http://localhost:11434` or `http://localhost:11434/` | `/api/generate` with a prompt |
-| `http://localhost:11434/api/generate` | Same prompt request |
+| `http://localhost:11434` or `http://localhost:11434/` | `/api/chat` with messages |
+| `http://localhost:11434/api/generate` | `/api/generate` with a prompt |
 | `http://localhost:11434/api/chat` | `/api/chat` with messages |
+
+Chat preserves message roles. Ollama generation and judging request `think: false` to reserve the token budget for the answer. The generator supplies missing system instructions and appends fixture context to the last user turn, adding a user turn if needed. The judge separates its instructions from the material being scored. Changing either protocol changes the comparison conditions.
 
 One trailing slash is optional. Use HTTP(S) with localhost, loopback or a private IP. Remove credentials, queries, fragments and other paths such as `/api`. Review both resolved URLs with `--preview` and approve the new digest after changing routes. For `custom/<model>`, keep the full provider request URL. Redirects are disabled for both roles. Native discovery still takes a server base.
 

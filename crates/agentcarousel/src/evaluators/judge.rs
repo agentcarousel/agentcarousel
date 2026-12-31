@@ -764,6 +764,7 @@ fn call_custom_judge_blocking(
     let body = custom::request_body(
         endpoint,
         Some(model_name),
+        model.starts_with("ollama/"),
         max_tokens,
         serde_json::json!([
             {"role": "system", "content": system_prompt},

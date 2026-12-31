@@ -90,10 +90,10 @@ pub(super) struct EvalArgs {
         value_delimiter = ','
     )]
     pub(super) filter_tags: Option<Vec<String>>,
-    /// Custom generator URL or local Ollama base (defaults to /api/generate). Use /api/chat for chat.
+    /// Custom generator URL or local Ollama base (defaults to /api/chat). Use /api/generate for a single prompt.
     #[arg(help_heading = "Generation", long, value_name = "URL")]
     pub(super) generator_endpoint: Option<String>,
-    /// Custom judge URL or local Ollama base (defaults to /api/generate). Use /api/chat for chat.
+    /// Custom judge URL or local Ollama base (defaults to /api/chat). Use /api/generate for a single prompt.
     /// Falls back to `[judge] endpoint` in agentcarousel.toml or agentcarousel.local.toml.
     #[arg(help_heading = "Judge", long, value_name = "URL")]
     pub(super) judge_endpoint: Option<String>,
@@ -314,7 +314,6 @@ fn review_fixtures(
         paths,
         &config.runner.resolve_mock_dir(args.mock_dir.as_deref()),
     )?);
-    let binding = crate::core::hex_util::hex_lower(&hash.finalize());
     let adapter = args.agent_cmd.is_some() || args.agent_url.is_some();
     let mode = if adapter {
         Mode::Simulated
@@ -327,10 +326,12 @@ fn review_fixtures(
             .map(|v| v.origin().ascii_serialization())
             .unwrap_or_else(|_| "Configured endpoint".into())
     };
-    let role = |model: &str, endpoint: Option<&String>| {
+    let mut chat = false;
+    let mut role = |model: &str, endpoint: Option<&String>| {
         let mut values = vec![model.to_owned()];
         if let Some(url) = endpoint {
             values.push(if model.starts_with("ollama/") {
+                chat |= url.ends_with("/api/chat");
                 url.clone()
             } else {
                 origin(url)
@@ -358,7 +359,7 @@ fn review_fixtures(
                 .or(config.judge.endpoint.as_ref()),
         ));
     }
-    let permissions = if offline {
+    let mut permissions = if offline {
         vec![]
     } else {
         vec![format!(
@@ -372,6 +373,12 @@ fn review_fixtures(
             args.timeout.unwrap_or(config.runner.timeout_secs)
         )]
     };
+    if chat {
+        let policy = crate::providers::custom::CHAT_POLICY;
+        permissions.push(policy.into());
+        hash.update(policy);
+    }
+    let binding = crate::core::hex_util::hex_lower(&hash.finalize());
     let source = Source {
         project: "Fixtures".into(),
         target: if offline {

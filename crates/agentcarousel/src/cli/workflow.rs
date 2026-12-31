@@ -808,6 +808,13 @@ fn execute(
             Some(resolved.runs),
         )
     };
+    if endpoint
+        .as_deref()
+        .is_some_and(|url| url.ends_with("/api/chat"))
+        && model.as_deref().is_some_and(|m| m.starts_with("ollama/"))
+    {
+        permissions.push(crate::providers::custom::CHAT_POLICY.into());
+    }
     if a.capture_responses {
         permissions.push("Save additional responses in local history".into());
     }

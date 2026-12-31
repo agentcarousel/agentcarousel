@@ -303,6 +303,7 @@ fn ollama_reply(route: &str, body: &str) -> Vec<u8> {
         "model": if judge {"reviewer:tiny"} else {"writer:tiny"},
         "options":{"num_predict": if judge {1536} else {1024}}
     });
+    expected["think"] = false.into();
     let input = "Document the chest pain visit.";
     if route == "/api/chat" {
         expected["messages"] = if judge {
@@ -312,10 +313,9 @@ fn ollama_reply(route: &str, body: &str) -> Vec<u8> {
             assert_eq!(messages.as_array().unwrap().len(), 2);
             messages.clone()
         } else {
-            serde_json::json!([{"role":"user","content":input}])
+            serde_json::json!([{"role":"system","content":"You are an AI assistant. Respond with the best answer for the task."},{"role":"user","content":input}])
         };
     } else {
-        expected["think"] = false.into();
         expected["prompt"] = if judge {
             value["prompt"].as_str().unwrap().into()
         } else {
@@ -341,15 +341,16 @@ fn ollama_reply(route: &str, body: &str) -> Vec<u8> {
 
 #[test]
 fn ollama_fixture_routes() {
+    let mut server = mockito::Server::new();
+    let mut chat_conditions = None;
     for (suffix, route) in [
-        ("", "/api/generate"),
-        ("/", "/api/generate"),
+        ("", "/api/chat"),
+        ("/", "/api/chat"),
         ("/api/generate", "/api/generate"),
         ("/api/generate/", "/api/generate"),
         ("/api/chat", "/api/chat"),
         ("/api/chat/", "/api/chat"),
     ] {
-        let mut server = mockito::Server::new();
         let dir = tempfile::tempdir().unwrap();
         write_fixture(dir.path());
         let endpoint = format!("{}{suffix}", server.url());
@@ -375,7 +376,14 @@ fn ollama_fixture_routes() {
             .create();
         let result = cmd.reviewed_fixture().assert().success();
         mock.assert();
+        mock.remove();
         let run: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+        let conditions = &run["data"]["subject"]["conditions"];
+        let chat = chat_conditions.get_or_insert_with(|| conditions.clone());
+        for key in ["generation", "evaluator"] {
+            assert!(conditions[key].is_string());
+            assert_eq!(chat[key] == conditions[key], route == "/api/chat");
+        }
         assert_eq!(
             rubric(&run["data"]["cases"][0], "note-quality")["score"],
             1.0
@@ -400,7 +408,7 @@ fn reject_unsafe_or_changed_route() {
         .assert()
         .success();
     let plan: Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
-    let url = format!("{base}/api/generate");
+    let url = format!("{base}/api/chat");
     assert_eq!(
         plan["plan"]["source"]["destinations"],
         serde_json::json!(["ollama/writer:tiny", url, "ollama/reviewer:tiny", url])
@@ -428,7 +436,7 @@ fn reject_unsafe_or_changed_route() {
         live_fixture(dir.path())
             .args([
                 flag,
-                &format!("{base}/api/chat"),
+                &format!("{base}/api/generate"),
                 other,
                 &base,
                 "--approve-plan",

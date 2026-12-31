@@ -156,7 +156,7 @@ fn live_generation_uses_the_recorded_file_and_respects_inline_system_messages() 
                 "--model",
                 "ollama/test",
                 "--generator-endpoint",
-                &format!("{}/api/chat", server.url()),
+                &server.url(),
             ],
         );
         mock.assert();
@@ -267,7 +267,7 @@ fn first_use_skill_review_and_server_profiles() {
     let preview = call(&["discover", "--preview"]);
     assert_eq!(
         preview["request"]["destination"],
-        "http://192.0.2.1:11434/api/generate"
+        "http://192.0.2.1:11434/api/chat"
     );
     assert!(preview.to_string().contains("delivery status"));
     call(&[
@@ -627,7 +627,7 @@ fn shared_output_conflict_blocks_acceptance_until_resolved() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
         ],
     );
     let drafts = ok(&dir, &["review", "--list"]);
@@ -742,7 +742,7 @@ Return the routing code."#,
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
         ],
     );
     assert_eq!(
@@ -891,7 +891,7 @@ fn conditional_codes_reject_prose_without_closing_the_vocabulary() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--limit",
             &replies.len().to_string(),
         ],
@@ -995,7 +995,7 @@ fn explicit_labels_offer_a_pending_decision_without_rewriting_output() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--limit",
             &replies.len().to_string(),
         ],
@@ -1265,7 +1265,7 @@ fn discovered_behavior_is_held_while_decisions_remain_deterministic() {
         "--model",
         "ollama/demo",
         "--endpoint",
-        &server.url(),
+        &format!("{}/api/generate", server.url()),
     ];
     let reading = ok(&dir, &[&args[..], &["--read-only"]].concat());
     let args = [
@@ -1366,7 +1366,7 @@ fn five_different_explanations_pass_the_same_field_checks() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
         ],
     );
     let pending = ok(&dir, &["review", "--list"]);
@@ -1561,7 +1561,7 @@ fn prose_design_and_review_guard_against_evaluator_metadata_as_output() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
             "--read-only",
         ],
     );
@@ -1649,7 +1649,7 @@ fn prompt_and_skill_design_keep_unobservable_authority_uncovered() {
                 "--model",
                 "ollama/demo",
                 "--endpoint",
-                &server.url(),
+                &format!("{}/api/generate", server.url()),
                 "--read-only",
             ],
         );
@@ -1715,7 +1715,7 @@ fn repeat_discovery_separates_exact_matches_from_possible_overlap() {
                 "--model",
                 "ollama/demo",
                 "--endpoint",
-                &server.url(),
+                &format!("{}/api/generate", server.url()),
                 "--limit",
                 "10",
             ],
@@ -1805,7 +1805,7 @@ fn repeat_summary_counts_reviewed_matches_once_and_filters_unknown_ids() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
         ],
     );
     assert_eq!(
@@ -1850,7 +1850,7 @@ fn prefixed_record_keeps_its_conflict_after_field_rename() {
             "--model",
             "ollama/demo",
             "--endpoint",
-            &server.url(),
+            &format!("{}/api/generate", server.url()),
         ],
     );
     let conflicts = &result["rule_conflicts"]["prefixed"];

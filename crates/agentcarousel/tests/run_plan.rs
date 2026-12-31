@@ -93,8 +93,8 @@ fn approved_skill() {
     fs::write(root.join(".agc/fixtures/cases.yaml"), suite()).unwrap();
     let mut server = mockito::Server::new();
     let request = server
-        .mock("POST", "/api/generate")
-        .with_body(r#"{"response":"Hello!","done":true,"prompt_eval_count":0,"total_duration":1234,"load_duration":34,"eval_duration":456,"prompt_eval_duration":744}"#)
+        .mock("POST", "/api/chat")
+        .with_body(r#"{"message":{"content":"Hello!"},"done":true,"prompt_eval_count":0,"total_duration":1234,"load_duration":34,"eval_duration":456,"prompt_eval_duration":744}"#)
         .expect(6)
         .create();
     let url = server.url();
@@ -242,8 +242,8 @@ fn fixture_stops_early() {
     fs::write(root.join("cases.yaml"), suite()).unwrap();
     let mut server = mockito::Server::new();
     let request = server
-        .mock("POST", "/api/generate")
-        .with_body(r#"{"response":"Wrong","done":true}"#)
+        .mock("POST", "/api/chat")
+        .with_body(r#"{"message":{"content":"Wrong"},"done":true}"#)
         .expect(1)
         .create();
     let url = server.url();
@@ -492,8 +492,8 @@ fn storage_failure_preserves_verdict() {
     fs::write(root.join("cases.yaml"), suite()).unwrap();
     let mut server = mockito::Server::new();
     let request = server
-        .mock("POST", "/api/generate")
-        .with_body(r#"{"response":"Hello!","done":true}"#)
+        .mock("POST", "/api/chat")
+        .with_body(r#"{"message":{"content":"Hello!"},"done":true}"#)
         .expect(1)
         .create();
     let url = server.url();
@@ -581,9 +581,9 @@ fn scoped_measurements() {
     fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("cases.yaml"), suite()).unwrap();
     let mut server = mockito::Server::new();
-    let request=server.mock("POST","/api/generate")
+    let request=server.mock("POST","/api/chat")
         .match_body(mockito::Matcher::PartialJson(json!({"model":"example:small"})))
-        .with_body(r#"{"response":"Hello!","done":true,"eval_count":776,"prompt_eval_count":123,"total_duration":42}"#)
+        .with_body(r#"{"message":{"content":"Hello!"},"done":true,"eval_count":776,"prompt_eval_count":123,"total_duration":42}"#)
         .expect(10).create();
     let url = server.url();
     let args = [

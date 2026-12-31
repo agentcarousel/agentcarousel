@@ -118,15 +118,16 @@ fn complete_coverage() {
         let grant = preview["sha256"].as_str().unwrap();
         let approved = [&args[..], &["--approve-sha256", grant]].concat();
         let designer = server
-            .mock("POST", "/api/generate")
+            .mock("POST", "/api/chat")
             .match_body(mockito::Matcher::Regex("Designer/v1".into()))
             .expect(0)
             .create();
-        let reader=server.mock("POST","/api/generate").match_body(mockito::Matcher::Regex("Reader/v1".into())).expect(1)
+        let reader=server.mock("POST","/api/chat").match_body(mockito::Matcher::Regex("Reader/v1".into())).expect(1)
             .with_body(json!({"response":json!({"purpose":"Say hello","requirements":[],"information":[],"output":[],"restrictions":[],"assumptions":[],"questions":[],"conflicts":[],"limitations":[]}).to_string()}).to_string()).create();
         let mut mocks = vec![];
         for (i, page) in pages.iter().enumerate() {
-            let tests: Vec<Value> = serde_json::from_str(page["prompt"].as_str().unwrap()).unwrap();
+            let tests: Vec<Value> =
+                serde_json::from_str(page["messages"][1]["content"].as_str().unwrap()).unwrap();
             assert!(tests
                 .iter()
                 .all(|t| t["definition"]["expect"]["response"]["equals"] == "Private answer"));
@@ -136,7 +137,7 @@ fn complete_coverage() {
                 .collect::<Vec<_>>();
             if count == 9 && i == 1 {
                 let bad = server
-                    .mock("POST", "/api/generate")
+                    .mock("POST", "/api/chat")
                     .match_body(mockito::Matcher::Json(page.clone()))
                     .with_body(r#"{"response":"{\"coverage\":[]}"}"#)
                     .create();
@@ -149,7 +150,7 @@ fn complete_coverage() {
             }
             mocks.push(
                 server
-                    .mock("POST", "/api/generate")
+                    .mock("POST", "/api/chat")
                     .match_body(mockito::Matcher::Json(page.clone()))
                     .with_body(json!({"response":json!({"coverage":rows}).to_string()}).to_string())
                     .create(),
@@ -186,7 +187,7 @@ fn complete_coverage() {
         }
         designer.remove();
         let no_op = server
-            .mock("POST", "/api/generate")
+            .mock("POST", "/api/chat")
             .match_body(mockito::Matcher::Json(design["request"]["body"].clone()))
             .with_body(r#"{"response":"{\"cases\":[]}"}"#)
             .create();

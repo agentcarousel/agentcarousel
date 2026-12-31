@@ -835,7 +835,7 @@ mod tests {
         for endpoint in ["/api/chat", "/api/generate", "/v1/chat/completions"] {
             requests.push(crate::runner::generator::custom_request(
                 endpoint,
-                Some("demo"),
+                "ollama/demo",
                 &case,
                 Some(100),
             ));

@@ -140,7 +140,7 @@ pub(super) fn resolve(
     Ok(result)
 }
 /// Resolve the HTTP request URL. A missing profile uses loopback. A root
-/// such as http://localhost:11434/ selects generate. Reject ambiguous paths
+/// such as http://localhost:11434/ selects chat. Reject ambiguous paths
 /// (for example /x/../api/chat) before URL parsing can erase them.
 pub(super) fn ollama(raw: Option<&str>) -> Result<String, String> {
     request_url(raw.unwrap_or("http://127.0.0.1:11434")).map(Into::into)
@@ -166,8 +166,8 @@ pub(super) fn request_url(raw: &str) -> Result<reqwest::Url, String> {
         return Err("Use an HTTP(S) Ollama URL without credentials, query or fragment".into());
     }
     match authority.split_once('/').map(|(_, path)| path) {
-        None | Some("" | "api/generate" | "api/generate/") => url.set_path("/api/generate"),
-        Some("api/chat" | "api/chat/") => url.set_path("/api/chat"),
+        Some("api/generate" | "api/generate/") => url.set_path("/api/generate"),
+        None | Some("" | "api/chat" | "api/chat/") => url.set_path("/api/chat"),
         _ => return Err("Use the Ollama server URL, /api/generate or /api/chat".into()),
     }
     Ok(url)

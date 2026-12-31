@@ -7,9 +7,15 @@ use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
+/// Include this policy in approvals when a local Ollama chat role is active.
+pub(crate) const CHAT_POLICY: &str = "Ollama chat uses role messages and think=false";
+
+/// The Ollama chat protocol requests a final answer within the token budget.
+/// Custom servers keep their own thinking defaults.
 pub(crate) fn request_body(
     endpoint: &str,
     model: Option<&str>,
+    ollama: bool,
     max_tokens: Option<u32>,
     messages: Value,
     generate_prompt: impl FnOnce() -> String,
@@ -23,6 +29,9 @@ pub(crate) fn request_body(
     };
     if let Some(model) = model {
         body["model"] = json!(model);
+    }
+    if ollama && is_chat {
+        body["think"] = json!(false);
     }
     if is_generate || is_chat {
         body["keep_alive"] = json!("10m");
