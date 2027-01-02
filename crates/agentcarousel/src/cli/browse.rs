@@ -1,4 +1,4 @@
-//! Read-only projections for history and show. See docs/results.md.
+//! Read-only projections for history and show. See docs/reference.md#compare-runs.
 use super::{
     output::{JsonError, JsonOutput},
     view::{Layout, Mark},

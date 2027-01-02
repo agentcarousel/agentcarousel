@@ -19,7 +19,7 @@ use std::{
 
 /// One request for both spellings. With no path resolve the nearest project.
 /// Review fresh execution before dispatch. Offline requests never grant
-/// generation authority. See docs/run-planning.md for accepted shapes.
+/// generation authority. See docs/reference.md#run-options for accepted shapes.
 #[derive(Debug, clap::Args)]
 pub struct Args {
     #[command(flatten)]

@@ -4,7 +4,7 @@ Use `agc history` and `agc show RUN_ID` for results. The optional [SQLite index]
 
 ## Reserve a run ID
 
-Let AGC assign IDs. Name a baseline with `agc compare tag RUN_ID --name stable`. For a direct fixture run, you can supply an unused, nonblank ID without control characters. In the [isolated greeting example](results.md#find-the-failure-and-check-the-fix), try this twice.
+Let AGC assign IDs. Name a baseline with `agc compare tag RUN_ID --name stable`. For a direct fixture run, you can supply an unused, nonblank ID without control characters. In the [isolated greeting example](../README.md#find-the-failure-and-check-the-fix), try this twice.
 
 ```sh
 agc carousel suite.yaml --offline --mock-dir before --repeat 5 --run-id demo-first

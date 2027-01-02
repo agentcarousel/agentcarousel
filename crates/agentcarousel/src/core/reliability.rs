@@ -1,4 +1,4 @@
-//! One immutable projection per selection and source. See docs/results.md.
+//! One immutable projection per selection and source. See docs/reference.md#compare-runs.
 use serde::{Deserialize, Serialize};
 
 /// Counts in executions except selected, perfect, inconsistent and filtered

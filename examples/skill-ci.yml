@@ -1,0 +1,40 @@
+name: Check skill
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    env:
+      AGENTCAROUSEL_WORKLOAD: synthetic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install AGC
+        run: |
+          cargo install --locked --git https://github.com/agentcarousel/agentcarousel \
+            --rev 6b6d753750f94f87da67db11fa79fa90e3e0a428 --bin agc agentcarousel
+      - name: Check replies
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=$(mktemp -d)
+          echo "reports=$out" >> "$GITHUB_OUTPUT"
+          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/history.db"
+          code=0
+          agc run --offline --suite fixtures --ci --json \
+            --html "$out/results.html" --evidence "$out/run.tar.gz" > "$out/results.json" || code=$?
+          if (( code <= 1 )); then
+            agc verify "$out/run.tar.gz"
+            jq -er '.summary.reliability | "Passed \(.passed)/\(.planned) executions"' \
+              "$out/results.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.check.outputs.reports != ''
+        with:
+          name: skill-results
+          path: ${{ steps.check.outputs.reports }}
+          retention-days: 7

@@ -26,11 +26,8 @@ fn example(root: &Path) {
             .unwrap()
             .0
     };
-    let config = history(include_str!("../../../docs/quick-start.md"));
-    assert_eq!(
-        config,
-        history(include_str!("../../../docs/agent-testing.md"))
-    );
+    let config = history(include_str!("../../../README.md"));
+    assert_eq!(config, history(include_str!("../../../docs/reference.md")));
     fs::write(root.join("agentcarousel.toml"), config).unwrap();
 }
 

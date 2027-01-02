@@ -1,70 +1,117 @@
 # AgentCarousel
 
-AgentCarousel (`agc`) repeats tests on your AI skill or agent to catch inconsistent replies, missed steps and forbidden tool calls.
+[![Main branch CI](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml/badge.svg?branch=main)](https://github.com/agentcarousel/agentcarousel/actions/workflows/agentcarousel.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-In a [simulated visit](https://agentcarousel.com/scribe-demo), a scribe turned an unclear phrase into the wrong medication. **Would your model flag the uncertainty or guess a name?**
+**Your agent passed once. Will it pass again?**
+
+AgentCarousel (`agc`) is a Rust CLI for testing AI agents and skills. Repeat the same inputs, check replies and tool calls, and catch regressions in CI.
+
+One [greeting test](examples/greeting/suite.yaml) expects `Hello!`. Run it against five prepared replies and the third says `Hi!`. Here’s the terminal output from that offline run.
+
+```text
+[FAIL] greeter/greeting Inconsistent      4/5 [80%]
+    Repetition 3  At least one check failed.
+  Executions passed                 4/5 [80%]
+  Tests passing every repetition    0/1 [0%]
+  Inconsistent tests                1
+```
+
+Four replies passed. The only test failed at least once. A perfect score describes the runs you observed and can’t guarantee the next one.
 
 ## Quick start
 
-Build 0.20.0 from the repository root with Rust 1.95 or later. Use Bash or Zsh.
+Build 0.20.0 from this checkout or [download the source with examples](https://github.com/agentcarousel/agentcarousel/archive/54270956c079e7a2aa219da323324061337d0c6b.zip). From the repository root, use Bash or Zsh with [Rust](https://rustup.rs/) and a C compiler. The first build may download dependencies.
 
 ```sh
 cargo build --locked -p agentcarousel --bin agc
-export PATH="$PWD/target/debug:$PATH"
+repo="$PWD"
+export PATH="$repo/target/debug:$PATH"
+export AGENTCAROUSEL_WORKLOAD=synthetic
 agc --version
+agc run --offline --example
 ```
 
-Expect `agc 0.20.0`. The first build may download the Rust toolchain and dependencies.
+Expect `agc 0.20.0` and **1/1 [100%]** on a built-in recording. No model, API key or running agent is needed. Offline runs score existing responses.
 
-1. **[Test your model with Scribe](docs/quick-start.md)**. Use an installed Ollama chat model on six synthetic transcripts. Run each three times and inspect any failed repetition. No API key required.
-2. **[Catch a substitution offline](docs/quick-start.md#reproduce-a-failure-offline)**. Check the same six cases with prepared answers. Change one answer, see the regression, then restore it. No model required.
-3. **[Test an agent’s actions](docs/agent-testing.md)**. Check that a support agent looks up a shipment before opening an investigation and waits when it has no permission to act.
+### Find the failure and check the fix
 
-Read both **executions passed** and **tests passing every repetition**. A test that passes twice and fails once contributes 2/3 [66.7%] executions and 0/1 [0%] tests passing every repetition.
+Use a fresh temporary copy so you can repeat the demo. Keep this shell for the examples only.
+
+```sh
+work=$(mktemp -d)
+cp -R "$repo/examples/greeting" "$work/"
+cd "$work/greeting"
+cat > agentcarousel.toml <<'TOML'
+[report]
+history_db = "history.db"
+TOML
+agc validate suite.yaml
+agc run suite.yaml --offline --mock-dir before --repeat 5 --run-id original --capture-responses --evidence before.tar.gz
+```
+
+**Exit 1 is expected.** Inspect repetition 3, then check the archive. Verification succeeds because the archive faithfully records the failure.
+
+```sh
+agc history --limit 1
+agc show greeter/greeting --verbose
+agc verify before.tar.gz
+agc run suite.yaml --offline --mock-dir after --repeat 5 --run-id fixed --evidence after.tar.gz
+agc history
+agc verify after.tar.gz
+agc compare fixed --baseline original
+```
+
+The [corrected replies](examples/greeting/after/answers.json) pass **5/5 [100%]**. Only the third reply changed. Swap `fixed` and `original` in the comparison to see a regression.
+
+## Test a local model
+
+Can a scribe flag an unclear name without guessing? The [Scribe skill](examples/skills/scribe-quickstart) checks synthetic text from a [simulated visit](https://agentcarousel.com/scribe-demo). It never updates a chart.
+
+Start Ollama locally. In the same shell, run `ollama list` and replace `llama3.2:3b` below with an installed chat model. Keep the `ollama/` prefix.
+
+```sh
+cp -R "$repo/examples/skills/scribe-quickstart" "$work/"
+cd "$work/scribe-quickstart"
+cat > agentcarousel.toml <<'TOML'
+[report]
+history_db = "history.db"
+TOML
+endpoint=http://127.0.0.1:11434
+model=ollama/llama3.2:3b
+agc run --model "$model" --endpoint "$endpoint" --filter unclear-name --repeat 3 --capture-responses --dry-run
+```
+
+Check the destination, [input](examples/skills/scribe-quickstart/.agc/fixtures/cases.yaml) and **three planned executions, zero starts**. The next command sends the instructions and transcript to your server and saves replies locally. Keep the history private.
+
+```sh
+agc run --model "$model" --endpoint "$endpoint" --filter unclear-name --repeat 3 --capture-responses
+agc show scribe-quickstart/unclear-name --verbose
+```
+
+If the run fails, use the repetition numbers in the detailed output to find the reply that differed. The expected line is `REVIEW | transit room | 50 mg | bedtime`. Even a correct transcription fails if it skips review. Results can vary. Remove `--filter unclear-name` from both commands to try all six cases.
 
 ## Check what an agent did
 
-An agent tells the customer to wait two hours. Did it open an investigation anyway? The [parcel walkthrough](docs/agent-testing.md) shows how to catch a forbidden request even when the reply passes.
+A parcel agent tells a customer to wait two hours. Did it also open an investigation? The [LangGraph example](docs/reference.md#test-a-standalone-agent) checks tool names, arguments and order against [eight cases](examples/agents/parcel-desk/.agc/fixtures/parcel.yaml). At 46 hours overdue, `open_trace` fails the test even if the reply passes. At 48 hours, it’s required after `lookup_shipment`.
 
-```text
-✓ Reply       Check again in 2 hours
-✓ Required    lookup_shipment("PK-31001")
-✗ Forbidden   open_trace("PK-31001")
-```
+## Add a check to your project
 
-This example summarizes a deliberate failure with simulated carrier tools.
+Start with one input and an observable expectation. Copy the [greeting suite](examples/greeting/suite.yaml) and its [answers](examples/greeting/before/answers.json), or [set up your skill or agent](docs/reference.md#project-setup). Use `agc validate` to check definitions and `agc run --dry-run` to review a runnable project before execution.
 
-## Test your project
-
-In a directory with `SKILL.md`, run one command at a time. Review proposed tests and check the plan’s inputs, destination and permissions before running it.
+For a skill with fixtures and prepared replies, [copy the GitHub Actions workflow](examples/skill-ci.yml) to `.github/workflows/skill.yml`. It checks replies on pull requests and preserves reports on failure. Run the same check locally from the skill root.
 
 ```sh
-agc init
-agc config --local
-agc discover
-agc review
-agc carousel --dry-run
-agc carousel
+agc run --offline --suite fixtures --ci
 ```
 
-Fresh runs default to five repetitions per test and mode. `agc run` is an alias for `agc carousel`. You can also [write tests](docs/authoring.md) or [set up a standalone agent](docs/first-visit.md#standalone-agent).
+Try the [repository’s CI demonstration](docs/ci.md) with Bash and `jq`. It changes one Scribe reply and verifies the repair against the original baseline.
 
-## Inspect a failure
+```sh
+bash "$repo/scripts/scribe-demo.sh"
+```
 
-| Goal | Command |
-| --- | --- |
-| Find the run ID | `agc history --limit 5` |
-| Inspect one test | `agc show TEST_ID --run RUN_ID --verbose` |
-| Try a fix once | `agc run --filter TEST_ID --repeat 1` |
-| Repeat the full suite | `agc run` |
-| Compare full runs | `agc compare AFTER --baseline BEFORE` |
+[Passing run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272878368) · [Intentional failure](https://github.com/agentcarousel/agentcarousel/actions/runs/53272880679) · [Repaired run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272882895)
 
-## Reports and CI
+## Reference and support
 
-See what happens in GitHub Actions when one prepared reply guesses a medication. The regression job deliberately fails. Every run verifies its evidence archive.
-
-[Passing run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272878368) · [Detected regression](https://github.com/agentcarousel/agentcarousel/actions/runs/53272880679) · [Repaired run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272882895)
-
-[Run the demo locally](docs/ci.md#run-it-locally) or [copy the workflow](docs/ci.md#check-your-own-skill) for your project.
-
-[Run options](docs/run-planning.md) · [CLI reference](docs/cli.md) · [Read results](docs/results.md) · [Developer reference](docs/developer-model.md) · [AgentCarousel.com](https://agentcarousel.com)
+[CLI, configuration and troubleshooting](docs/reference.md) · [Report an issue](https://github.com/agentcarousel/agentcarousel/issues/new/choose) · [Contribute](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md) · [Changelog](CHANGELOG.md) · [AgentCarousel](https://agentcarousel.com)
