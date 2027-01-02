@@ -51,6 +51,8 @@ agc discover --include-tests --preview --json
 
 [Inventory](../crates/agentcarousel/src/cli/inventory.rs) includes authored, registered and applicable fixture tests plus pending proposals, or the directory suite. Restore missing files before reading.
 
+For a skill or the local agent, discovery reviews the same fixture tree that a full carousel runs. A portable suite keeps its tests when you rename the project. When you select another configured agent, discovery includes fixtures named for that agent. Check the count before you approve the private test pages.
+
 | Field | Rule |
 | --- | --- |
 | `request.pages` or directory `pages` | Ordered origin, source digest, revision and definition. Maximum 256 tests, 262144 bytes each, eight per page and 524288 encoded bytes per page. |

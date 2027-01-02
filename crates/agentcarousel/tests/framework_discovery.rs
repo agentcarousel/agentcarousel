@@ -1425,3 +1425,60 @@ fn discovery_withholds_credit_for_misdirected_links_and_hidden_actions() {
     );
     assert!(!accept.status.success());
 }
+
+#[test]
+fn portable_fixture_inventory() {
+    for skill in [false, true] {
+        let project = project();
+        let dir = project.path();
+        if skill {
+            fs::write(
+                dir.join(".agc/project.toml"),
+                "version = 1\ninstructions = \"prompt.md\"\n",
+            )
+            .unwrap();
+            fs::write(dir.join("prompt.md"), "Acknowledge each appointment.").unwrap();
+        }
+        let path = dir.join(".agc/fixtures/portable.yaml");
+        let fixture = r#"schema_version: 1
+skill_or_agent: booking
+cases:
+  - id: booking/one
+    input:
+      messages: [{role: user, content: "Review appointment one"}]
+    expected:
+      output: [{kind: equals, value: "OK"}]
+"#;
+        fs::write(&path, fixture).unwrap();
+        let preview = |extra: &[&str]| {
+            let args = [
+                &["discover", "--json", "--model", "ollama/test", "--preview"][..],
+                extra,
+            ]
+            .concat();
+            let out = run(dir, &args);
+            assert!(out.status.success(), "{out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let summary = preview(&[]);
+        assert_eq!(summary["stage"], "inventory");
+        assert_eq!(summary["tests"], 1);
+        assert!(!summary.to_string().contains("appointment one"));
+        let detailed = preview(&["--include-tests"]);
+        assert_eq!(detailed["request"]["tests"], 1);
+        assert!(detailed["request"]["pages"]
+            .to_string()
+            .contains("booking/one"));
+        fs::write(&path, fixture.replace("appointment one", "appointment two")).unwrap();
+        assert_ne!(detailed["sha256"], preview(&["--include-tests"])["sha256"]);
+        if !skill {
+            let mut config = fs::read_to_string(dir.join(".agc/project.toml")).unwrap();
+            config.push_str("\n[agents.other]\nframework = \"openai-agents\"\nentry = \"agent:other\"\nadapter = \"adapters/openai_agents.py\"\n");
+            fs::write(dir.join(".agc/project.toml"), config).unwrap();
+            let other = preview(&["--agent", "other", "--include-tests"]);
+            assert_eq!(other["request"]["tests"], 0);
+            assert!(!other.to_string().contains("appointment two"));
+        }
+        assert!(!dir.join("imported").exists());
+    }
+}

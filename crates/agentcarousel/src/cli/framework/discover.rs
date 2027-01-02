@@ -490,6 +490,10 @@ fn snapshot(
 > {
     let mut inventory = crate::cli::inventory::Inventory::default();
     let mut existing = Vec::new();
+    // A local carousel runs the project fixture tree, even when a portable
+    // suite has a different name from the directory or entry point. Keep
+    // discovery for other named agents scoped to their own fixtures.
+    let local = framework == "skill" || super::load()?.targets.local.agent == agent;
     let fixtures = Path::new(".agc/fixtures");
     super::checked(fixtures)?;
     if fixtures.try_exists().map_err(|e| e.to_string())? {
@@ -508,7 +512,8 @@ fn snapshot(
 
                 let fixture =
                     crate::fixtures::load_fixture(item.path()).map_err(|e| e.to_string())?;
-                if fixture.skill_or_agent != agent.to_ascii_lowercase().replace('_', "-") {
+                if !local && fixture.skill_or_agent != agent.to_ascii_lowercase().replace('_', "-")
+                {
                     continue;
                 }
                 let digest = reader::hash(&bytes);
