@@ -12,6 +12,8 @@ jobs:
   parcel:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      AGENTCAROUSEL_WORKLOAD: synthetic
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,8 +28,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
-          set -eu
-          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/base.db"
+          set -euo pipefail
+          # Keep both runs in one job-local history so the archive has its original row.
+          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/parcel.db"
           if [[ "$BASE" =~ ^0+$ ]]; then BASE=HEAD; fi
           exe="$PWD/target/debug/agc"
           project="$RUNNER_TEMP/parcel-review"
@@ -36,15 +39,16 @@ jobs:
           suite=examples/skills/parcel-review
           if ! git cat-file -e "$BASE:$suite" 2>/dev/null; then suite=skills/parcel-review; fi
           git archive "$BASE:$suite" | tar -x -C "$project"
-          (cd "$project" && "$exe" carousel --offline --suite fixtures --json)
+          (cd "$project" && "$exe" carousel --offline --suite fixtures --json) > "$RUNNER_TEMP/base.json"
+          baseline=$(jq -er '.run_id | select(type == "string" and length > 0)' "$RUNNER_TEMP/base.json")
           mv "$project/.agc/evidence" "$RUNNER_TEMP/reference"
           project="$RUNNER_TEMP/current"
           mkdir "$project"
           git archive HEAD:examples/skills/parcel-review | tar -x -C "$project"
           mv "$RUNNER_TEMP/reference" "$project/.agc/evidence"
-          export AGENTCAROUSEL_HISTORY_DB="$RUNNER_TEMP/current.db"
           cd "$project"
-          "$exe" carousel --offline --suite fixtures --json --require-baseline
+          "$exe" carousel --offline --suite fixtures --json --require-baseline > "$RUNNER_TEMP/current.json"
+          jq -e --arg id "$baseline" '.comparison.delta.baseline_run_id == $id and .run_id != $id' "$RUNNER_TEMP/current.json"
       - name: Retain replay evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
