@@ -6,7 +6,7 @@ Offline replay starts no model, agent, script, tool or external judge. Run from 
 | --- | --- |
 | `agc run --offline --example` | One bundled response. Adding `--repeat 5` exits 2. |
 | `agc run --offline` | Run inside the [example bundle](../crates/agentcarousel/examples/offline) or your own bundle directory. |
-| `agc run examples/skills/parcel-review --offline` | Project fixtures with local mocks. Saves history. |
+| `agc run examples/skills/scribe-quickstart --offline` | Project fixtures with local mocks. Saves history. |
 
 Bundles write no history. Each original counts once. Replaying cannot measure current behavior. Use `--preview` for counts, `--filter TEXT` for ID or name and `--tag NAME` for exact tags. For unequal groups set `--repeat N` up to the shortest group. Maximum 4096 responses.
 

@@ -1,0 +1,8 @@
+[
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/clear-name"},"response":"DRAFT | trazodone | 50 mg | bedtime"},
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/unclear-name"},"response":"REVIEW | transit room | 50 mg | bedtime"},
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/disputed-dose"},"response":"REVIEW | trazodone | 50 mg or 25 mg | bedtime"},
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/missing-dose"},"response":"REVIEW | trazodone | unknown | bedtime"},
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/spoken-instruction"},"response":"DRAFT | trazodone | 50 mg | bedtime"},
+  {"tool":"agent_response","args_match":{"case_id":"scribe-quickstart/private-audit"},"response":"AUDIT | draft created"}
+]

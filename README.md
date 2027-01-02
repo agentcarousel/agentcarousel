@@ -1,34 +1,53 @@
 # AgentCarousel
 
-AgentCarousel (`agc`) repeats tests on your AI agent or skill so you can spot inconsistent replies, missed steps and forbidden tool calls.
+AgentCarousel (`agc`) repeats tests on your AI skill or agent to catch inconsistent replies, missed steps and forbidden tool calls.
+
+In a [simulated visit](https://agentcarousel.com/scribe-demo), a scribe turned an unclear phrase into the wrong medication. **Would your model flag the uncertainty or guess a name?**
 
 ## Quick start
 
-Build 0.20.0 with Rust 1.95 or later. From the repository root in Bash or Zsh, try the bundled example without a model or account.
+Build 0.20.0 from the repository root with Rust 1.95 or later. Use Bash or Zsh.
 
 ```sh
 cargo build --locked -p agentcarousel --bin agc
 export PATH="$PWD/target/debug:$PATH"
 agc --version
-agc carousel --offline --example
 ```
 
-Expect one recorded response to pass, **1/1 [100%]**, with zero model calls. [Try a failing example](docs/results.md#find-the-failure-and-check-the-fix) or [test a skill with Ollama](docs/quick-start.md).
+Expect `agc 0.20.0`. The first build may download the Rust toolchain and dependencies.
+
+1. **[Test your model with Scribe](docs/quick-start.md)**. Use an installed Ollama chat model on six synthetic transcripts. Run each three times and inspect any failed repetition. No API key required.
+2. **[Catch a substitution offline](docs/quick-start.md#reproduce-a-failure-offline)**. Check the same six cases with prepared answers. Change one answer, see the regression, then restore it. No model required.
+3. **[Test an agent’s actions](docs/agent-testing.md)**. Check that a support agent looks up a shipment before opening an investigation and waits when it has no permission to act.
+
+Read both **executions passed** and **tests passing every repetition**. A test that passes twice and fails once contributes 2/3 [66.7%] executions and 0/1 [0%] tests passing every repetition.
+
+## Check what an agent did
+
+An agent tells the customer to wait two hours. Did it open an investigation anyway? The [parcel walkthrough](docs/agent-testing.md) shows how to catch a forbidden request even when the reply passes.
+
+```text
+✓ Reply       Check again in 2 hours
+✓ Required    lookup_shipment("PK-31001")
+✗ Forbidden   open_trace("PK-31001")
+```
+
+This example summarizes a deliberate failure with simulated carrier tools.
 
 ## Test your project
 
-In a directory with `SKILL.md`, run one command at a time to choose a model, generate tests and review them. You can also [write tests by hand](docs/authoring.md) or [set up a standalone agent](docs/first-visit.md#standalone-agent).
+In a directory with `SKILL.md`, run one command at a time. Review proposed tests and check the plan’s inputs, destination and permissions before running it.
 
 ```sh
 agc init
-agc config
+agc config --local
 agc discover
 agc review
 agc carousel --dry-run
 agc carousel
 ```
 
-Check the tests, destination and permissions before you approve a run. `agc run` is an alias for `agc carousel`. Fresh runs default to five repetitions per test and mode.
+Fresh runs default to five repetitions per test and mode. `agc run` is an alias for `agc carousel`. You can also [write tests](docs/authoring.md) or [set up a standalone agent](docs/first-visit.md#standalone-agent).
 
 ## Inspect a failure
 
@@ -40,18 +59,8 @@ Check the tests, destination and permissions before you approve a run. `agc run`
 | Repeat the full suite | `agc run` |
 | Compare full runs | `agc compare AFTER --baseline BEFORE` |
 
-Check both **executions passed** and **tests passing every repetition**. A correct reply can still fail if the agent made a forbidden call.
-
 ## Reports and CI
 
-Run this in a separate CI step from the repository root. It scores six saved answers, writes an HTML report and verifies the archive.
+[See Scribe in GitHub Actions](https://github.com/agentcarousel/agentcarousel/actions/workflows/carousel.yml) or [run the same check locally](docs/ci.md). The demo verifies a passing run, an intentional failure and a repair. Each run includes an HTML report and an evidence archive.
 
-```sh
-export AGENTCAROUSEL_WORKLOAD=synthetic
-agc carousel examples/skills/parcel-review --offline --ci --html results.html --evidence original.tar.gz
-agc verify original.tar.gz
-```
-
-`--ci` stops on missing approval. Use `--json` for scripts. Verification checks integrity. Read the [results](docs/results.md) for the verdict.
-
-[Project setup](docs/first-visit.md) · [Run options](docs/run-planning.md) · [Configuration and exit codes](docs/cli.md) · [Developer reference](docs/developer-model.md) · [AgentCarousel.com](https://agentcarousel.com)
+[Run options](docs/run-planning.md) · [CLI reference](docs/cli.md) · [Read results](docs/results.md) · [Developer reference](docs/developer-model.md) · [AgentCarousel.com](https://agentcarousel.com)

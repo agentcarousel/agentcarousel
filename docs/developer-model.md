@@ -1,5 +1,7 @@
 # Developer reference
 
+[Scribe quickstart](quick-start.md) · [Agent actions](agent-testing.md) · [Project setup](first-visit.md) · [CLI reference](cli.md) · [CI](ci.md)
+
 A **Project** holds configuration and history. Its **Target** is a skill, agent or system. A **Suite** orders **Tests**. A **Run** executes the selection. Each **Result** describes one test execution and its evidence.
 
 The [domain model](domain.md) defines the rules for definitions, execution and evidence. Read the pinned contract with `agc robots domain`. See the [local SQLite data model](data-model.md) for tables, keys and relationships.

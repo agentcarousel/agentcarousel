@@ -1,6 +1,6 @@
 # CLI reference
 
-Run `agc --help` to list commands or `agc help run` for all [run options](run-planning.md). Use `agc config --show` to check your settings.
+Run `agc --help` to list commands or `agc help run` for all [run options](run-planning.md). Use `agc config --local` to save settings for this project, `agc config` for your user defaults and `agc config --show` to check them.
 
 ## Configuration
 

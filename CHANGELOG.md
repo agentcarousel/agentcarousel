@@ -2,6 +2,7 @@
 
 ## 0.20.0 — Unreleased
 
+- [Test a scribe](docs/quick-start.md) with Ollama, reproduce a failure offline and [check it in CI](docs/ci.md).
 - Write tests in YAML or JSON, review generated cases and preview a run before approval.
 - Fresh runs repeat each test five times per mode by default. Inspect failures with `agc show` and compare full runs against a named baseline.
 - Check recorded answers with `agc run --offline --example`. Local Ollama runs support `--verbose` for prompts and replies.

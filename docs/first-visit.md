@@ -38,7 +38,7 @@ Review the files before `--yes` and the integration before granting trust. Insta
 
 ## Choose your tests
 
-[Write a suite](authoring.md) or let AGC propose tests. For generated tests, choose a model with `agc config` first.
+[Write a suite](authoring.md) or let AGC propose tests. For generated tests, choose a project model with `agc config --local` first.
 
 1. Run `agc discover --include-tests --preview --json`. Inspect sources, existing tests and destination privately. To approve, replace `--preview` with `--approve-sha256 DIGEST`.
 2. Run `agc discover --resume ID --preview` with the returned ID. Check coverage and approve the design with its own digest.

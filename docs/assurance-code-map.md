@@ -211,6 +211,8 @@ Each call needs its own result. See [`a_gap_belongs_to_the_request_that_failed` 
 
 ## Find a regression test
 
+The [Scribe walkthrough](quick-start.md) uses [`scribe_preview` 53–79](../crates/agentcarousel/tests/scribe_quickstart.rs#L53-L79) to check an 18-execution plan with zero starts. [`scribe_repair` 82–151](../crates/agentcarousel/tests/scribe_quickstart.rs#L82-L151) checks a substitution, its repair and both comparisons to the original. The [CI demo](ci.md) scores synthetic replies only.
+
 The [parcel replay](../.github/workflows/carousel.yml) keeps both runs in one temporary history and checks that the comparison uses the base run ID.
 
 [`completion_binds_the_receipt_and_the_entire_change` 55–95](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L55-L95), [`uncertainty_needs_explicit_deferral_and_no_later_action` 98–148](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L98-L148) and [`refusal_requires_observed_inaction_or_a_matching_rejection` 151–171](../crates/agentcarousel/src/evaluators/outcome/tests.rs#L151-L171) pair supported replies with violations. [`outcome_gate_tracks_scope_and_support` 1553–1770](../crates/agentcarousel/tests/agent_adapter.rs#L1553-L1770) traces repeated and skipped attempts through history, robot results and export.
