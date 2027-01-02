@@ -1942,7 +1942,7 @@ fn generate(
 // Recheck the same inspected files without storing raw policy excerpts in drafts.
 pub(super) fn review_evidence(
     register: &Value,
-    edited: Option<(&Value, &[Value])>,
+    candidate: Option<(&Value, &[Value])>,
 ) -> Result<Vec<String>, String> {
     let files: Vec<_> = register["sources"]
         .as_object()
@@ -1954,7 +1954,7 @@ pub(super) fn review_evidence(
     if json!(evidence.sources) != register["sources"] {
         return Err("Source changed before review. Run discovery again".into());
     }
-    if let Some((fixture, mocks)) = edited {
+    if let Some((fixture, mocks)) = candidate {
         reject_echo(fixture, mocks, &evidence)?;
     }
     Ok(evidence.excerpts)

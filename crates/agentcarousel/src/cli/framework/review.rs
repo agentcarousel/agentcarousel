@@ -786,11 +786,10 @@ impl Draft {
             }
             {
                 let fixture = self.fixture()?;
-                let edited = self
-                    .original
-                    .as_ref()
-                    .map(|_| (&fixture, c.mocks.as_slice()));
-                match super::discover::review_evidence(reg, edited) {
+                // A draft may have been edited outside the interactive UI.
+                // Validate the executable content again at promotion.
+                let current = Some((&fixture, c.mocks.as_slice()));
+                match super::discover::review_evidence(reg, current) {
                     Err(error) => conflicts.push(error),
                     Ok(lines) => {
                         if let Some(reply) = &c.equals {

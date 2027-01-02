@@ -1163,6 +1163,20 @@ fn eligibility_does_not_authorize_refunds_or_justify_unrelated_reply_checks() {
             .success()
     );
     assert_eq!(fs::read_dir(path.join(".agc/fixtures")).unwrap().count(), 0);
+    // An external editor does not necessarily set the CLI's original field.
+    let file = path
+        .join(".agc/drafts")
+        .join(result["discovery"].as_str().unwrap())
+        .join(format!("{}.draft", id(2)));
+    let original = fs::read(&file).unwrap();
+    let mut changed: Value = serde_json::from_slice(&original).unwrap();
+    changed["candidate"]["messages"][0]["content"] = json!("Please <USER REQUEST>");
+    fs::write(&file, changed.to_string()).unwrap();
+    let refused = run(path, &["review", "--accept", id(2)]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("placeholder"));
+    assert_eq!(fs::read_dir(path.join(".agc/fixtures")).unwrap().count(), 0);
+    fs::write(file, original).unwrap();
     ok(path, &["review", "--accept", id(2)]);
     // Recheck older drafts rather than trusting a saved classification.
     let mut old = pending[0]["draft"].clone();
