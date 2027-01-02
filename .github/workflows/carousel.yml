@@ -1,4 +1,5 @@
 name: Carousel replay
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Scribe replay · {0}', inputs.scenario) || '' }}
 on:
   pull_request:
   push:
@@ -6,10 +7,41 @@ on:
   schedule:
     - cron: '17 7 * * 1'
   workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scribe replay (regression deliberately exits 1)
+        type: choice
+        default: all
+        options: [all, passing, regression, repaired]
 permissions:
   contents: read
 jobs:
+  scribe:
+    name: Scribe · ${{ inputs.scenario || 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the CLI
+        run: cargo build --locked -p agentcarousel --bin agc
+      - name: Check Scribe answers and verify evidence
+        id: replay
+        env:
+          SCENARIO: ${{ inputs.scenario || 'all' }}
+        run: PATH="$PWD/target/debug:$PATH" bash scripts/scribe-demo.sh "$SCENARIO"
+      - name: Retain synthetic reports even on failure
+        if: always() && steps.replay.outputs.reports != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: scribe-replay
+          path: ${{ steps.replay.outputs.reports }}
+          if-no-files-found: error
+          retention-days: 7
+
   parcel:
+    if: github.event_name != 'workflow_dispatch' || inputs.scenario == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

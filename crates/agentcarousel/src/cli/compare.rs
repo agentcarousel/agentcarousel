@@ -76,7 +76,7 @@ enum CompareCommand {
 #[derive(Debug, Serialize)]
 pub struct CompareResult {
     /// Checked plans, or null for aggregate-only history. Raw deltas alone
-    /// cannot establish a full comparison. See docs/results.md.
+    /// cannot establish a full comparison. See docs/reference.md#compare-runs.
     scope: Option<scope::Scope>,
     pub baseline_run_id: String,
     pub current_run_id: String,

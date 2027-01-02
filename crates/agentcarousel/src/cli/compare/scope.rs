@@ -1,4 +1,4 @@
-//! Checked comparison of planned fixture observations. See docs/results.md.
+//! Checked comparison of planned fixture observations. See docs/reference.md#compare-runs.
 use crate::cli::view::{Layout, Mark};
 use crate::core::{
     reliability::{Counts, Source, Test},

@@ -1,6 +1,6 @@
 //! Local developer views. Resolve one scoped inventory before reviewing a run.
 //! These Rust values are neither a project file nor an execution credential.
-//! See docs/developer-model.md for the checked example and trust boundary.
+//! See docs/reference.md#execution-and-evidence for the checked example and trust boundary.
 use super::{framework, project, view::Layout};
 use crate::core::{CaseId, CaseStatus, Message, Role, RunId};
 pub use crate::runtime::observations::{EvidenceClass, Mode};

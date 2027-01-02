@@ -1,5 +1,5 @@
 //! One local authoring boundary for inventory, review and later planning.
-//! No execution, grants, inferred approvals or target access. See docs/authoring.md.
+//! No execution, grants, inferred approvals or target access. See docs/reference.md#write-a-test.
 pub mod assertions;
 mod checks;
 mod decode;

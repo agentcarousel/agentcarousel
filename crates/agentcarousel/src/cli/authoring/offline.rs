@@ -1,4 +1,4 @@
-//! Local replay only. See docs/offline.md for the review boundary and examples.
+//! Local replay only. See docs/reference.md#offline-inputs for the review boundary and examples.
 use super::{
     assertions::{Capability, Evidence, Outcome},
     *,

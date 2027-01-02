@@ -2,9 +2,8 @@
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
-const SETUP: &str = include_str!("../../../docs/first-visit.md");
-const AUTHORING: &str = include_str!("../../../docs/authoring.md");
-const RESULTS: &str = include_str!("../../../docs/results.md");
+const REFERENCE: &str = include_str!("../../../docs/reference.md");
+const README: &str = include_str!("../../../README.md");
 
 fn cli(root: &Path, command: &str, code: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_agc"))
@@ -34,14 +33,14 @@ fn block(guide: &'static str, language: &str) -> &'static str {
 fn written_test() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
-    fs::write(p.join("SKILL.md"), block(SETUP, "markdown")).unwrap();
+    fs::write(p.join("SKILL.md"), block(REFERENCE, "markdown")).unwrap();
     cli(p, "agc init --dry-run", 0);
     cli(p, "agc init --yes", 0);
     fs::create_dir_all(p.join("tests")).unwrap();
     let mut digests = vec![];
     for format in ["yaml", "json"] {
         let file = format!("tests/greetings.{format}");
-        fs::write(p.join(&file), block(AUTHORING, format)).unwrap();
+        fs::write(p.join(&file), block(REFERENCE, format)).unwrap();
         let data = cli(p, &format!("agc validate {file}"), 0);
         let suites = data["data"]["suites"].as_object().unwrap();
         let suite = suites.values().next().unwrap();
@@ -56,7 +55,7 @@ fn written_test() {
     assert_eq!(digests[0], digests[1]);
     fs::write(
         p.join("tests/old.yaml"),
-        block(AUTHORING, "yaml").replace("response:", "reply:"),
+        block(REFERENCE, "yaml").replace("response:", "reply:"),
     )
     .unwrap();
     cli(p, "agc validate tests/old.yaml", 2);
@@ -80,7 +79,10 @@ fn greeting_repair() {
         }
         fs::copy(source.join("suite.yaml"), p.join("suite.yaml")).unwrap();
         let step = |line: &str, code| {
-            assert!(RESULTS.lines().any(|s| s == line), "{line}");
+            assert!(
+                README.lines().chain(REFERENCE.lines()).any(|s| s == line),
+                "{line}"
+            );
             let cmd = if !swap {
                 line.to_string()
             } else if line.starts_with("agc carousel ") {
@@ -92,7 +94,7 @@ fn greeting_repair() {
         };
         step("agc validate suite.yaml", 0);
         let before = step(
-            "agc carousel suite.yaml --offline --mock-dir before --repeat 5 --capture-responses --evidence before.tar.gz",
+            "agc run suite.yaml --offline --mock-dir before --repeat 5 --run-id original --capture-responses --evidence before.tar.gz",
             1,
         );
         let id = before["data"]["id"].as_str().unwrap();
@@ -113,7 +115,7 @@ fn greeting_repair() {
             0,
         );
         let after = step(
-            "agc run suite.yaml --offline --mock-dir after --repeat 5 --evidence after.tar.gz",
+            "agc run suite.yaml --offline --mock-dir after --repeat 5 --run-id fixed --evidence after.tar.gz",
             0,
         );
         let latest = after["data"]["id"].as_str().unwrap();

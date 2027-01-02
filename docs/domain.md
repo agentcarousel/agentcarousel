@@ -20,11 +20,11 @@ A project groups configuration, assignments, history and baselines. Keep stable 
 
 For “look up the shipment before opening a trace,” inspect the calls and their order. A simulated order sets up the test. The agent’s claim alone cannot prove a lookup.
 
-[Write a suite](authoring.md) or [review existing tests](first-visit.md) before assisted design. Preserve original tests and flag duplicates or conflicts. A standalone agent accepts `agent-session` and rejects `direct-load`. Send the input to the target and keep expected answers with the evaluator.
+[Write a suite](reference.md#write-a-test) or [review existing tests](reference.md#project-setup) before assisted design. Preserve original tests and flag duplicates or conflicts. A standalone agent accepts `agent-session` and rejects `direct-load`. Send the input to the target and keep expected answers with the evaluator.
 
 ## Run the plan
 
-[Preview](run-planning.md) the target, track, inputs, evaluators, destinations, modes, limits and permissions. A preview starts no work. Changing the digest invalidates approval. Recheck permission on every attempt.
+[Preview](reference.md#run-options) the target, track, inputs, evaluators, destinations, modes, limits and permissions. A preview starts no work. Changing the digest invalidates approval. Recheck permission on every attempt.
 
 One approved run is a **spin**. A **rotation** covers the track once. A **trial** has a run ID, one-based position and repetition, and a mode. A retry changes the attempt only.
 
@@ -59,14 +59,14 @@ The schema checks shape. Replay the events to check behavior. `rejectedAt` count
 ## Check the evidence
 
 - Link each result to its observation, criterion, reason and limits. A prohibited call fails even with a correct reply. Proving absence requires complete observation. A simulated tool result cannot prove a real effect.
-- Preserve failures and original records within the [authorized scope](inference-history.md). Keep later reviews separate. [Verify archives](results.md#export-and-verify-a-run) and check the behavioral verdict separately.
+- Preserve failures and original records within the [authorized scope](inference-history.md). Keep later reviews separate. [Verify archives](reference.md#export-and-verify-a-run) and check the behavioral verdict separately.
 - Count each planned trial once, including missing, pending, cancelled, interrupted and skipped work. Separate filtered tests, fixture checks, recorded answers and fresh results. Compare full runs under matching conditions.
 
 For two tests repeated three times, one failure gives **5/6 [83.3%] executions passed** and **1/2 [50%] tests passing every repetition**. A retry adds no sample. Inconsistency requires both pass and fail in comparable repetitions of one mode.
 
 ## Change the contract
 
-Version the domain, suite, archive and CLI independently. Update the contract, [Rust types](developer-model.md), schemas, examples, [assurance map](assurance-code-map.md) and consumer checks together. Document compatibility and rollback. Give incompatible meanings a new version, reject unsupported versions and preserve original evidence.
+Version the domain, suite, archive and CLI independently. Update the contract, [Rust types](reference.md#execution-and-evidence), schemas, examples, [assurance map](assurance-code-map.md) and consumer checks together. Document compatibility and rollback. Give incompatible meanings a new version, reject unsupported versions and preserve original evidence.
 
 ```sh
 cargo test --locked --test domain
