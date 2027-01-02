@@ -113,6 +113,17 @@ impl MockEngine {
             .map(MockStub::reply)
     }
 
+    /// Multi-pass replay requires exactly one synthetic row for this case
+    /// and one-based repetition. A wildcard cannot supply more observations.
+    pub(crate) fn indexed(&self, args: &Value) -> Option<MockReply> {
+        let mut rows = self
+            .stubs
+            .iter()
+            .filter(|stub| stub.tool == "agent_response" && stub.args_match.as_ref() == Some(args));
+        let row = rows.next()?;
+        rows.next().is_none().then(|| row.reply())
+    }
+
     pub fn describe_miss(&self, tool: &str, args: &Value) -> String {
         let candidates: Vec<&MockStub> =
             self.stubs.iter().filter(|stub| stub.tool == tool).collect();

@@ -1,12 +1,9 @@
 # Changelog
 
-## 0.19.1 — Unreleased
+## 0.20.0 — Unreleased
 
-- `agc compare` exits 1 when a matched case's pass rate drops beyond the configured threshold, even without effectiveness scores. A drop exactly at the threshold is allowed.
-- Comparisons use complete attempt records or valid counts. If no case has a comparable pass rate or score, `agc compare` exits 2.
-- Saved tags point to full run IDs. Use `--baseline-tag` to select a tag when a run shares its name. A failed database update preserves the previous project baseline.
-- Rust callers now receive `Option<u32>` for `Metrics::runs_succeeded` so a missing count stays distinct from zero.
-
-## 0.19.0 — 2026-12-28
-
-Test a skill or agent from its directory. Review generated cases, repeat them with `agc carousel`, and verify the saved results offline.
+- Write tests in YAML or JSON, review generated cases and preview a run before approval.
+- Fresh runs repeat each test five times per mode by default. Inspect failures with `agc show` and compare full runs against a named baseline.
+- Check recorded answers with `agc run --offline --example`. Local Ollama runs support `--verbose` for prompts and replies.
+- `agc compare` checks per-test pass rates and flags unknown model revisions. Rust callers get `Option<u32>` for `Metrics::runs_succeeded`.
+- Removed `agc test`, `agc eval` and `--replay`. Use `agc carousel` or `agc run`, adding `--offline` for saved answers. Replace `--runs N` or `-n N` with `--repeat N`.

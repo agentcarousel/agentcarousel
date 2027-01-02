@@ -1,11 +1,13 @@
 //! Human presentation. Keep untrusted strings separate from terminal styling.
+mod layout;
 use console::{measure_text_width, style, Term};
+pub(crate) use layout::{Layout, Mark};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 pub fn safe(s: &str) -> String {
     s.chars()
         .map(|c| {
-            if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
+            if c.is_control() || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'|'\u{2029}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
                 c.escape_default().to_string()
             } else {
                 c.to_string()
@@ -15,20 +17,17 @@ pub fn safe(s: &str) -> String {
 }
 // Human workflow prompts use stderr even when the result goes to stdout.
 pub(crate) fn prompt<T: std::fmt::Display>(value: T) -> console::StyledObject<T> {
-    style(value).force_styling(console::colors_enabled() && Term::stderr().is_term())
+    style(value).force_styling(console::colors_enabled_stderr() && Term::stderr().is_term())
 }
 
 pub(super) fn title(name: &str) -> String {
-    let sep = if std::env::var("LANG").is_ok_and(|v| v == "C" || v == "POSIX") {
-        ">"
-    } else {
-        "›"
-    };
+    let ui = Layout::stderr();
+    let sep = if ui.ascii { ">" } else { "›" };
     format!(
         "{}  {}  {}",
-        prompt("AgentCarousel").cyan().bold(),
-        prompt(sep).dim(),
-        prompt(name).bold()
+        ui.heading("AgentCarousel"),
+        ui.metadata(sep),
+        ui.heading(name)
     )
 }
 
@@ -38,13 +37,14 @@ pub fn heading(name: &str) {
 
 pub(crate) fn detail(label: &str, value: impl std::fmt::Display) {
     let width = Term::stderr().size().1 as usize;
-    if !console::colors_enabled() || !Term::stderr().is_term() {
+    if !Term::stderr().is_term() || (width >= 60 && !console::colors_enabled_stderr()) {
         eprintln!("{label}  {value}");
         return;
     }
-    let label = prompt(format!("{label:<16}")).cyan();
+    let pad = " ".repeat(16usize.saturating_sub(measure_text_width(label)));
+    let label = prompt(format!("{label}{pad}")).cyan();
     let line = format!("  {label}  {value}");
-    if measure_text_width(&line) > width {
+    if width < 60 || measure_text_width(&line) > width {
         eprintln!("  {label}\n{}", wrap(&format!("    {value}"), width));
     } else {
         eprintln!("{line}");
@@ -96,21 +96,7 @@ pub(super) fn pair(label: &str, value: &str, width: usize) -> String {
 }
 
 fn field(label: &str, value: &str, width: usize) -> String {
-    let value = safe(value);
-    if width < 60 || measure_text_width(&value) + 24 > width {
-        let lines = value
-            .split("  previously ")
-            .enumerate()
-            .map(|(index, part)| {
-                let prefix = if index == 0 { "" } else { "previously " };
-                wrap(&format!("    {prefix}{part}"), width)
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("  {label}\n{lines}")
-    } else {
-        format!("  {label:<22}{value}")
-    }
+    Layout::plain(width).field(label, value, None)
 }
 const DIMENSIONS: [(&str, &str, &str); 4] = [
     (
@@ -352,24 +338,16 @@ pub fn summary(current: &Value, previous: &Value) {
         let label = if key == OUTPUT_KEY { OUTPUT_LABEL } else { key };
         let ratio = |m: &Value| Some((m[key]["passed"].as_u64()?, m[key]["total"].as_u64()?));
         if let Some((p, n)) = ratio(current) {
-            let mut value = format!("{p}/{n} ({:.1}%)", 100. * p as f64 / n as f64);
-            if let Some((a, b)) = ratio(previous) {
-                value += &format!(
-                    "  previously {a}/{b} ({:+.1} pp)",
-                    100. * (p as f64 / n as f64 - a as f64 / b as f64)
-                )
-            }
-            let line = style(field(label, &value, width));
-            println!(
-                "{}",
-                if p == n {
-                    line.green()
-                } else if label == "Attempts passed" && current["failed_attempts"] == 0 {
-                    line.yellow()
-                } else {
-                    line.red()
+            let ui = Layout::stdout();
+            let old = ratio(previous).map(|(a, b)| {
+                let mut prior = ui.rate(a, b);
+                if n > 0 && b > 0 && p <= n && a <= b {
+                    let change = 100.0 * (p as f64 / n as f64 - a as f64 / b as f64);
+                    prior.push_str(&format!(" ({change:+.1} pp)"));
                 }
-            )
+                prior
+            });
+            println!("{}", ui.field(label, &ui.rate(p, n), old.as_deref()));
         } else {
             println!("{}", field(label, "Unavailable", width));
         }
@@ -380,11 +358,11 @@ pub fn summary(current: &Value, previous: &Value) {
             continue;
         };
         let unit = if total == 1 { "case" } else { "cases" };
-        let mut value = format!("{}/{total} {unit}", current[key]["varying"]);
-        if let Some(n) = previous[key]["total"].as_u64() {
-            value += &format!("  previously {}/{n}", previous[key]["varying"]);
-        }
-        let line = style(field(label, &value, width));
+        let value = format!("{}/{total} {unit}", current[key]["varying"]);
+        let old = previous[key]["total"]
+            .as_u64()
+            .map(|n| format!("{}/{n}", previous[key]["varying"]));
+        let line = style(Layout::plain(width).field(label, &value, old.as_deref()));
         println!(
             "{}",
             if key != "response_variation" && current[key]["varying"].as_u64().unwrap_or(0) > 0 {

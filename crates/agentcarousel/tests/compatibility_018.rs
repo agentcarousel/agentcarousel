@@ -1,6 +1,9 @@
 //! Black-box contracts for scripts and projects that worked with 0.18.0.
 //! Keep the inputs independent of the current init, history and export writers.
+#[path = "support/fixture_review.rs"]
+mod fixture_review;
 use assert_cmd::Command;
+use fixture_review::FixtureReview;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -22,18 +25,19 @@ const PROJECT: &str = "version = 1\ninstructions = \"policy.md\"\n";
 const POLICY: &str = "Return the status code.";
 
 fn agc(root: &Path, args: &[&str], exit: i32) -> Value {
-    let out = Command::cargo_bin("agc")
-        .unwrap()
-        .current_dir(root)
+    let mut cmd = Command::cargo_bin("agc").unwrap();
+    cmd.current_dir(root)
         .env_clear()
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
         .env("CI", "1")
         .arg("--json")
-        .args(args)
-        .assert()
-        .code(exit);
+        .args(args);
+    if args.contains(&"--agent-url") || args.contains(&"--config") {
+        cmd.reviewed_fixture();
+    }
+    let out = cmd.assert().code(exit);
     serde_json::from_slice(&out.get_output().stdout).unwrap()
 }
 
@@ -42,7 +46,13 @@ fn record(dir: &Path, reply: &str) {
     let mocks = json!([{
         "tool": "agent_response", "args_match": {"case_id": "route/open"}, "response": reply
     }]);
-    fs::write(dir.join("answers.json"), mocks.to_string()).unwrap();
+    let mut rows = vec![mocks[0].clone()];
+    for n in 1..=5 {
+        let mut row = mocks[0].clone();
+        row["args_match"]["repetition"] = json!(n);
+        rows.push(row)
+    }
+    fs::write(dir.join("answers.json"), json!(rows).to_string()).unwrap();
 }
 
 fn skill(root: &Path) {
@@ -73,10 +83,10 @@ default_evaluator = "rules"
 
     for (reply, exit, status) in [("ACTIVE", 0, "passed"), ("ACTIVE!", 1, "failed")] {
         record(&p.join("recordings"), reply);
-        let result = agc(p, &["test", "cases.yaml"], exit);
+        let result = agc(p, &["run", "--offline", "cases.yaml"], exit);
         // The command completed even when the recorded answer failed the check.
         assert_eq!(result["ok"], true);
-        assert_eq!(result["command"], "test");
+        assert_eq!(result["command"], "carousel");
         let run = &result["data"];
         assert_eq!(run["runner_offline"], true);
         assert_eq!(run["subject"]["generation_mode"], "mock");
@@ -86,16 +96,27 @@ default_evaluator = "rules"
     fs::write(p.join("bad.yaml"), "cases: [").unwrap();
     for (args, exit, code) in [
         (&["validate", "bad.yaml"][..], 2, "validation_failed"),
-        (&["carousel", "--replay", "--runs", "0"], 2, "invalid_args"),
+        (
+            &[
+                "carousel",
+                "--offline",
+                "--suite",
+                "fixtures",
+                "--repeat",
+                "0",
+            ],
+            2,
+            "invalid_args",
+        ),
         (&["verify", "absent.tar.gz"], 4, "runtime_error"),
-        (&["eval", "absent.yaml"], 5, "not_found"),
+        (&["run", "--offline", "absent.yaml"], 5, "not_found"),
     ] {
         let result = agc(p, args, exit);
         assert_eq!(result["ok"], false);
         assert_eq!(result["error"]["code"], code);
     }
     fs::write(config, "[runner]\nconcurrency = \"one\"\n").unwrap();
-    let bad = agc(p, &["test", "cases.yaml"], 3);
+    let bad = agc(p, &["run", "--offline", "cases.yaml"], 3);
     assert_eq!(bad["error"]["code"], "config_error");
     assert!(bad["error"]["message"]
         .as_str()
@@ -110,12 +131,29 @@ fn version_one_replay_preserves_the_baseline_and_failed_attempts() {
     skill(p);
     let mocks = p.join(".agc/mocks");
     record(&mocks, "ACTIVE");
-    let required = ["carousel", "--replay", "--require-baseline"];
+    let required = [
+        "carousel",
+        "--offline",
+        "--suite",
+        "fixtures",
+        "--require-baseline",
+    ];
     let missing = agc(p, &required, 4);
     assert_eq!(missing["code"], "project_error");
     assert!(missing["message"].as_str().unwrap().contains("baseline"));
 
-    let first = agc(p, &["carousel", "--replay"], 0);
+    let first = agc(
+        p,
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--repeat",
+            "5",
+        ],
+        0,
+    );
     let id = first["run_id"].as_str().unwrap();
     assert_eq!(first["mode"], "replay");
     assert_eq!(first["rotations"], 5);
@@ -128,7 +166,15 @@ fn version_one_replay_preserves_the_baseline_and_failed_attempts() {
     record(&mocks, "ACTIVE!");
     let failed = agc(
         p,
-        &["carousel", "--replay", "--require-baseline", "--runs", "2"],
+        &[
+            "carousel",
+            "--offline",
+            "--suite",
+            "fixtures",
+            "--require-baseline",
+            "--repeat",
+            "2",
+        ],
         1,
     );
     assert_eq!(failed["ok"], false);
@@ -181,7 +227,7 @@ fn version_one_replay_preserves_the_baseline_and_failed_attempts() {
         PROJECT.replace("policy.md", "../policy.md"),
     )
     .unwrap();
-    let invalid = agc(p, &["eval"], 4);
+    let invalid = agc(p, &["run", "--offline", "."], 4);
     assert_eq!(invalid["code"], "project_error");
     assert!(invalid["message"]
         .as_str()
@@ -208,13 +254,13 @@ fn configured_generate_keeps_the_project_prompt_and_response_contract() {
     let request = json!({
         "model": "route:small",
         "prompt": "Return the status code.\n\n[user] Route an open case.\n\n",
-        "stream": false, "think": false, "keep_alive": "10m",
+        "stream": false, "think": false,
         "options": {"num_predict": 24}
     });
     for (reply, exit, status) in [
         (json!({"response":"ACTIVE","done":true}), 0, "passed"),
         (json!({"response":"ACTIVE!","done":true}), 1, "failed"),
-        (json!({"done":true}), 1, "error"),
+        (json!({"done":true}), 4, "error"),
     ] {
         let mock = server
             .mock("POST", "/api/generate")
@@ -222,7 +268,11 @@ fn configured_generate_keeps_the_project_prompt_and_response_contract() {
             .with_body(reply.to_string())
             .expect(1)
             .create();
-        let result = agc(p, &["eval", "--execution-mode", "live"], exit);
+        let result = agc(
+            p,
+            &["run", "--config", "agentcarousel.toml", "--repeat", "1"],
+            exit,
+        );
         mock.assert();
         mock.remove();
         let run = &result["data"];
@@ -266,7 +316,7 @@ fn v1_http_accepts_final_only_and_rejects_an_agent_supplied_result() {
         (json!({"type":"final","output":"ACTIVE!"}), 1, "failed"),
         (
             json!({"type":"tool_result","id":"a","result":{}}),
-            1,
+            4,
             "error",
         ),
     ] {
@@ -280,10 +330,10 @@ fn v1_http_accepts_final_only_and_rejects_an_agent_supplied_result() {
         let result = agc(
             p,
             &[
-                "eval",
+                "run",
                 "cases.yaml",
-                "--execution-mode",
-                "live",
+                "--repeat",
+                "1",
                 "--agent-url",
                 &url,
                 "--allow-loopback-agent-http",

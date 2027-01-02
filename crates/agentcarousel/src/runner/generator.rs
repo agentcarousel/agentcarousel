@@ -28,6 +28,7 @@ fn shared_client() -> &'static reqwest::Client {
 fn shared_custom_client() -> &'static reqwest::Client {
     CUSTOM_ASYNC_CLIENT.get_or_init(|| {
         crate::core::tls::client_builder(crate::core::tls::Policy::RequirePq)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("reqwest custom async client")
     })
@@ -148,6 +149,8 @@ impl GeneratorProvider {
 
 #[derive(Debug)]
 pub struct GenerationResult {
+    /// The trace describes the final response. A prior failed request leaves total usage unknown.
+    pub retried: bool,
     pub output: String,
     pub tokens_in: Option<u64>,
     pub tokens_out: Option<u64>,
@@ -171,12 +174,7 @@ pub async fn generate_case_output(
                     .to_string(),
             )
         })?;
-        let model_name = model
-            .strip_prefix("ollama/")
-            .or_else(|| model.strip_prefix("custom/"))
-            .filter(|s| !s.is_empty());
-        return generate_custom_model(endpoint, model_name, case, config.timeout_secs, max_tokens)
-            .await;
+        return generate_custom_model(endpoint, model, case, config.timeout_secs, max_tokens).await;
     }
 
     let case_env = CaseEnv::with_overrides(case.input.env_overrides.as_ref());
@@ -211,17 +209,57 @@ fn generation_text_preserves_spacing() {
     assert_eq!(generation_text("   "), None);
 }
 
+/// Keep authored turns intact. Supply missing instructions once and give
+/// fixture context user authority, even if the last turn came from a tool.
+fn ollama_messages(case: &Case) -> Vec<Message> {
+    let mut messages = case.input.messages.clone();
+    if !messages.iter().any(|m| m.role == Role::System) {
+        messages.insert(
+            0,
+            Message {
+                role: Role::System,
+                content: resolve_system_prompt(case),
+            },
+        );
+    }
+    if let Some(context) = &case.input.context {
+        let block = format!("Context:\n{context}");
+        if let Some(user) = messages.iter_mut().rev().find(|m| m.role == Role::User) {
+            user.content.push_str("\n\n");
+            user.content.push_str(&block);
+        } else {
+            messages.push(Message {
+                role: Role::User,
+                content: block,
+            });
+        }
+    }
+    messages
+}
+
+/// Build a provider request from the qualified model ID. Only Ollama chat
+/// adds derived messages. Custom endpoints keep the original fixture input.
 pub(super) fn custom_request(
     endpoint: &str,
-    model_name: Option<&str>,
+    model: &str,
     case: &Case,
     max_tokens: Option<u32>,
 ) -> serde_json::Value {
+    let ollama = model.strip_prefix("ollama/");
+    let model_name = ollama
+        .or_else(|| model.strip_prefix("custom/"))
+        .filter(|s| !s.is_empty());
+    let messages = if ollama.is_some() && endpoint.ends_with("/api/chat") {
+        json!(ollama_messages(case))
+    } else {
+        json!(case.input.messages)
+    };
     custom::request_body(
         endpoint,
         model_name,
+        ollama.is_some(),
         max_tokens,
-        json!(case.input.messages),
+        messages,
         || {
             let system = resolve_system_prompt(case);
             let user = build_user_prompt(case);
@@ -236,12 +274,13 @@ pub(super) fn custom_request(
 
 async fn generate_custom_model(
     endpoint: &str,
-    model_name: Option<&str>,
+    model: &str,
     case: &Case,
     timeout_secs: u64,
     max_tokens: Option<u32>,
 ) -> Result<GenerationResult, GeneratorError> {
-    let body = custom_request(endpoint, model_name, case, max_tokens);
+    let body = custom_request(endpoint, model, case, max_tokens);
+    let viewer = crate::providers::live_view::Viewer::start("generator", model, &body);
     let output = custom::generate(
         shared_custom_client(),
         endpoint,
@@ -255,7 +294,12 @@ async fn generate_custom_model(
         | CustomError::Unavailable(message)
         | CustomError::InvalidOutput(message) => GeneratorError::Transient(message),
     })?;
+    crate::providers::live_view::response("generator", model, &output);
+    if let Some(viewer) = viewer {
+        viewer.complete(&output);
+    }
     Ok(GenerationResult {
+        retried: false,
         output,
         tokens_in: None,
         tokens_out: None,
@@ -452,6 +496,7 @@ async fn generate_with_gemini(
                     GeneratorError::Transient("gemini returned empty generation output".to_string())
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body
                     .usage_metadata
@@ -537,6 +582,7 @@ async fn generate_with_openai(
                     GeneratorError::Transient("openai returned empty generation output".to_string())
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|usage| usage.prompt_tokens),
                 tokens_out: body
@@ -631,6 +677,7 @@ async fn generate_with_anthropic(
                     )
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|u| u.input_tokens),
                 tokens_out: body.usage.as_ref().and_then(|u| u.output_tokens),
@@ -669,7 +716,7 @@ async fn generate_with_openrouter(
     let client = shared_client();
     let candidates = openrouter_model_candidates(openrouter_model);
     let mut last_error = None;
-    for candidate in candidates {
+    for (attempt, candidate) in candidates.into_iter().enumerate() {
         let mut messages = Vec::with_capacity(turns.len() + 1);
         if !system.is_empty() {
             messages.push(OpenAiMessage {
@@ -725,6 +772,7 @@ async fn generate_with_openrouter(
                     )
                 })?;
             return Ok(GenerationResult {
+                retried: attempt != 0,
                 output,
                 tokens_in: body.usage.as_ref().and_then(|u| u.prompt_tokens),
                 tokens_out: body.usage.as_ref().and_then(|u| u.completion_tokens),
@@ -800,6 +848,26 @@ mod tests {
             seed: None,
             severity: None,
         }
+    }
+
+    #[test]
+    fn chat_keeps_context_and_roles() {
+        let case: Case = serde_json::from_value(json!({
+            "id":"demo/chat", "description":"Follow up", "tags":[],
+            "input":{"messages":[{"role":"system","content":"Policy"},
+                                 {"role":"user","content":"Check"},
+                                 {"role":"assistant","content":"Which?"},
+                                 {"role":"user","content":"This one"}],
+                     "context":{"ticket":42}},
+            "expected":{"output":[{"kind":"equals","value":"done"}]}
+        }))
+        .unwrap();
+        let body = |model| custom_request("/api/chat", model, &case, None);
+        let mut expected = json!(case.input.messages);
+        assert_eq!(body("custom/demo")["messages"], expected);
+        assert!(body("custom/demo").get("think").is_none());
+        expected[3]["content"] = json!("This one\n\nContext:\n{\"ticket\":42}");
+        assert_eq!(body("ollama/demo")["messages"], expected);
     }
 
     #[test]
@@ -1013,7 +1081,7 @@ mod tests {
             severity: None,
         };
 
-        let result = generate_custom_model(endpoint, Some("test-model"), &case, 5, None).await;
+        let result = generate_custom_model(endpoint, "ollama/test-model", &case, 5, None).await;
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
         assert!(err_msg.contains("check that the model server is reachable"));

@@ -75,6 +75,7 @@ pub(crate) struct Chat<'a> {
     pub checked: &'a CheckedModel,
     pub usage: Vec<Usage>,
     pub select: bool,
+    pub stage: &'static str,
 }
 impl<'a> Chat<'a> {
     pub fn new(server: &'a Ollama, checked: &'a CheckedModel, select: bool) -> Self {
@@ -84,6 +85,7 @@ impl<'a> Chat<'a> {
             usage: Vec::new(),
             exchanges: vec![],
             select,
+            stage: "runtime",
         }
     }
     pub fn body(&self, request: &ModelRequest<'_>, format: Option<&Value>) -> Result<Value, Error> {
@@ -115,17 +117,33 @@ impl<'a> Chat<'a> {
         }
         Ok(body)
     }
-    async fn send(&mut self, body: Value) -> Result<AssistantTurn, Error> {
+    pub(crate) async fn send(&mut self, body: Value) -> Result<AssistantTurn, Error> {
         let pin = &self.checked.pin;
         self.server.verify_pin(pin).await?;
         if std::env::var_os("AGC_OLLAMA_EXCLUSIVE").is_some() {
             self.server.check_resident(pin).await?;
         }
-        let response: Envelope = self
+        let mut measurement = crate::reporters::inference::Call::start(
+            self.stage,
+            self.server.server.as_str(),
+            &body,
+            Some(&pin.digest),
+        );
+        let bytes = self
             .server
-            .request("/api/chat", Some(body), 1048576)
-            .await?;
-        self.server.verify_pin(pin).await?;
+            .request_bytes("/api/chat", Some(body), 1048576)
+            .await
+            .inspect_err(|_| measurement.finish("failed"))?;
+        measurement.finish("invalid");
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            measurement.response(&value, false);
+        }
+        let response: Envelope = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+        self.server
+            .verify_pin(pin)
+            .await
+            .inspect_err(|_| measurement.catalog_postflight(false))?;
+        measurement.catalog_postflight(true);
         if response.model != pin.id {
             return Err(Error::Changed);
         }
@@ -157,6 +175,7 @@ impl<'a> Chat<'a> {
                 arguments,
             });
         }
+        measurement.finish("response");
         self.usage.push(Usage {
             input: response.prompt_eval_count,
             output: response.eval_count,
@@ -246,6 +265,42 @@ mod tests {
             },
         }
     }
+    #[tokio::test]
+    async fn changed_catalog_after_chat() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut server = Server::new_async().await;
+        let replied = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = replied.clone();
+        let tags = server
+            .mock("GET", "/api/tags")
+            .with_body_from_request(move |_| {
+                let hex = if flag.load(Ordering::SeqCst) {
+                    "b"
+                } else {
+                    "a"
+                };
+                json!({"models":[{"name":"example:7","digest":hex.repeat(64)}]})
+                    .to_string()
+                    .into_bytes()
+            })
+            .expect(2)
+            .create_async()
+            .await;
+        let post = server.mock("POST", "/api/chat").with_body_from_request(move |_| {
+            replied.store(true, Ordering::SeqCst);
+            json!({"model":"example:7","done":true,"message":{"role":"assistant","content":"ok"},"eval_count":3}).to_string().into_bytes()
+        }).expect(1).create_async().await;
+        let api = Ollama::new(&server.url(), Duration::from_secs(3)).unwrap();
+        let checked = model();
+        let mut session = Chat::new(&api, &checked, false);
+        assert!(matches!(
+            session.send(json!({"model":"example:7"})).await,
+            Err(Error::Changed)
+        ));
+        tags.assert_async().await;
+        post.assert_async().await;
+    }
+
     #[tokio::test]
     async fn native_parallel_calls_and_tool_history() {
         let mut server = Server::new_async().await;

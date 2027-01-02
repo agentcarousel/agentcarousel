@@ -23,7 +23,14 @@ fn ordinary_help_points_to_robots_without_listing_machine_flags() {
             .assert()
             .success();
         let text = String::from_utf8_lossy(&help.get_output().stdout);
-        let (_, advanced) = text.split_once("Advanced commands").unwrap();
+        assert!(text.contains("agc help advanced"));
+        let output = Command::cargo_bin("agc")
+            .unwrap()
+            .args(["help", "advanced"])
+            .assert()
+            .success();
+        let advanced = String::from_utf8_lossy(&output.get_output().stdout);
+        assert!(advanced.contains("Advanced commands"));
         assert!(advanced.lines().any(|line| {
             line.split_whitespace().next() == Some("robots")
                 && line.contains("Inspect commands and saved results for coding agents")
@@ -39,6 +46,7 @@ fn robot_commands_skip_project_setup() {
     fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
     for path in [
         "",
+        "domain",
         "lookup",
         "map",
         "commands",
@@ -58,6 +66,7 @@ fn robot_commands_skip_project_setup() {
     assert_eq!(
         commands["commands"],
         serde_json::json!([
+            "domain",
             "lookup",
             "map",
             "commands",
@@ -138,6 +147,12 @@ fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
         original.replace("1–2", "2–5").replace("L1-L2", "L2-L5")
     );
     assert_eq!(call(tmp.path(), &write, true)["updated"], 0);
+    fs::write(&map, original.repeat(2)).unwrap();
+    assert_eq!(call(tmp.path(), &write, true)["updated"], 2);
+    assert_eq!(fs::read_to_string(&map).unwrap(), fresh.repeat(2));
+    let found = call(&root, &["lookup", "check.rs:check", "--show"], true);
+    assert_eq!(found["matches"].as_array().unwrap().len(), 1);
+    fs::write(&map, &fresh).unwrap();
     for invalid in [definition.repeat(2), definition.replace("check", "renamed")] {
         fs::write(&file, invalid).unwrap();
         call(tmp.path(), &write, false);
@@ -148,7 +163,7 @@ fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
 #[test]
 fn stdio_discovery_explains_transport_and_mocks_without_project_setup() {
     let dir = tempfile::tempdir().unwrap();
-    let metadata = call(dir.path(), &["commands", "eval"], true);
+    let metadata = call(dir.path(), &["commands", "carousel"], true);
     let arg = |name: &str| {
         metadata["arguments"]
             .as_array()
@@ -157,13 +172,13 @@ fn stdio_discovery_explains_transport_and_mocks_without_project_setup() {
             .find(|a| a["long"] == name)
             .unwrap()
     };
-    assert_eq!(arg("agent-cmd")["requires"]["execution-mode"], "live");
+    assert_eq!(arg("agent-cmd")["requires"]["approve-plan"], "digest");
     assert_eq!(arg("agent-cmd")["related"][0], "mock-dir");
     assert!(arg("mock-dir")["description"]
         .as_str()
         .unwrap()
         .contains("tool results"));
-    let brief = call(dir.path(), &["commands", "eval", "--brief"], true);
+    let brief = call(dir.path(), &["commands", "carousel", "--brief"], true);
     assert!(brief["arguments"]
         .as_array()
         .unwrap()

@@ -9,7 +9,7 @@ import sys
 
 PRIVATE = re.compile(
     rb"(^|/)\.?(?:holdouts?|held[-_]?out|private[-_]benchmarks?)(?:[./_-]|$)"
-    rb"|(^|/)\.agc/(?:drafts|evidence|runs|reports|cache|trust|runtime|batch_state)/"
+    rb"|(^|/)\.agc/(?:drafts|evidence|runs|reports|cache|trust|runtime|batch_state|suites)/"
     rb"|(^|/)\.env(?:$|\.(?!example$))"
     rb"|\.(?:pem|key|p12|pfx)$",
     re.IGNORECASE,

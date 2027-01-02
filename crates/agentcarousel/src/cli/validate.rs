@@ -8,16 +8,19 @@ use std::path::{Path, PathBuf};
 
 use super::config::{resolve_schema_path, ResolvedConfig};
 use super::exit_codes::ExitCode;
-use super::fixture_utils::{collect_fixture_paths_with_ignore, is_kebab_case};
 use super::output::{JsonError, JsonOutput};
 use super::GlobalOptions;
+use super::{
+    authoring,
+    fixture_utils::{collect_fixture_paths_with_ignore, is_kebab_case},
+};
 
 const AGENTCAROUSEL_IGNORE: &str = ".agentcarousel-ignore";
 
-/// Check fixture files for schema errors without executing any tests.
+/// Check authored YAML and JSON suites or legacy fixtures without running tests.
 ///
 /// agc validate reads your YAML fixture files and reports any structural problems — missing required fields, invalid values, unknown keys. Nothing is executed, so no API keys are needed. Run it in CI to catch broken fixtures before they block a test run.
-#[derive(Debug, Parser)]
+#[derive(Debug, Default, Parser)]
 #[command(
     after_help = "Exit Codes\n  0  all fixtures are valid\n  2  one or more validation errors found\n  4  runtime error (disk, schema load failure)\n  5  fixture path not found"
 )]
@@ -34,6 +37,9 @@ pub struct ValidateArgs {
     /// Fail on warnings too (also if validate.strict in config).
     #[arg(short = 'x', long)]
     strict: bool,
+    /// Check authored suites against an adapter that exposes only final responses.
+    #[arg(long)]
+    response_only: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,12 +83,32 @@ struct AtfSummary {
 
 #[derive(Debug, Serialize)]
 struct ValidateJsonBody<'a> {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    suites: &'a BTreeMap<String, authoring::Preview>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    issues: &'a BTreeMap<String, authoring::Issue>,
     messages: Vec<OutputMessage>,
     /// Heuristic map from existing fixture fields only (schema + optional bundle metadata).
     atf_summary: &'a AtfSummary,
 }
 
+impl ValidateArgs {
+    pub(super) fn for_paths(paths: Vec<PathBuf>) -> Self {
+        Self {
+            paths,
+            ..Self::default()
+        }
+    }
+}
 pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &GlobalOptions) -> i32 {
+    validate(args, config, globals, false)
+}
+pub(super) fn validate(
+    args: ValidateArgs,
+    config: &ResolvedConfig,
+    globals: &GlobalOptions,
+    internal: bool,
+) -> i32 {
     let mut reports = Vec::new();
     let mut has_errors = false;
     let mut has_warnings = false;
@@ -112,12 +138,55 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     let mut atf_rows = Vec::new();
     // Directories whose scope.yaml (if any) is checked after the fixtures.
     let mut scope_dirs = std::collections::BTreeSet::new();
-    for path in collect_fixture_paths_with_ignore(&inputs, ignore_file) {
+    let mut suites = BTreeMap::new();
+    let mut issues = BTreeMap::new();
+    let mut files = collect_fixture_paths_with_ignore(&inputs, ignore_file);
+    for root in &inputs {
+        let tests = if root.ends_with("tests") {
+            root.clone()
+        } else {
+            root.join("tests")
+        };
+        if root.is_dir() {
+            match authoring::files(&tests) {
+                Ok(paths) => files.extend(paths),
+                Err(issue) => {
+                    has_errors = true;
+                    issues.insert(tests.display().to_string(), issue);
+                }
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    for path in files {
+        if super::scope::is_scope_file(&path) {
+            if let Some(dir) = path.parent() {
+                scope_dirs.insert(dir.to_path_buf());
+            }
+            continue;
+        }
+        if let Some(result) = authoring::candidate(&path) {
+            let file = path.display().to_string();
+            let result = result.and_then(|preview| {
+                if args.response_only {
+                    preview.check_response_only()?;
+                }
+                Ok(preview)
+            });
+            match result {
+                Ok(preview) => {
+                    suites.insert(file, preview);
+                }
+                Err(issue) => {
+                    has_errors = true;
+                    issues.insert(file, issue);
+                }
+            }
+            continue;
+        }
         if let Some(dir) = path.parent() {
             scope_dirs.insert(dir.to_path_buf());
-        }
-        if super::scope::is_scope_file(&path) {
-            continue;
         }
         match validate_path(&path, args.schema.as_deref(), config) {
             Ok((report, hints)) => {
@@ -145,23 +214,38 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
         }
     }
 
+    if internal {
+        return if has_errors || strict && has_warnings {
+            2
+        } else {
+            0
+        };
+    }
     let atf_summary = summarize_atf(&atf_rows);
-    if globals.json {
-        let messages = collect_messages(&reports);
+    if globals.json || format == "json" && (!suites.is_empty() || !issues.is_empty()) {
+        let mut messages = collect_messages(&reports);
+        for (file, e) in &issues {
+            messages.push(OutputMessage {
+                file: file.clone(),
+                line: e.line.unwrap_or_default() as u32,
+                col: e.column.unwrap_or_default() as u32,
+                level: "ERROR".into(),
+                message: format!("{} · {}", e.field, e.message),
+            });
+        }
         let body = ValidateJsonBody {
+            suites: &suites,
+            issues: &issues,
             messages,
             atf_summary: &atf_summary,
         };
         if has_errors || (strict && has_warnings) {
             let mut result = JsonOutput::err(
                 "validate",
-                JsonError::new(
-                    "validation_failed",
-                    "One or more fixtures failed validation.",
-                )
-                .with_suggestions([
-                    "Correct the files listed in data.messages and rerun agc validate.".into(),
-                ]),
+                JsonError::new("validation_failed", "One or more files failed validation.")
+                    .with_suggestions([
+                        "Correct the files listed in data.messages and rerun agc validate.".into(),
+                    ]),
             );
             result.data = Some(serde_json::json!(body));
             result.print();
@@ -172,7 +256,33 @@ pub fn run_validate(args: ValidateArgs, config: &ResolvedConfig, globals: &Globa
     }
 
     if !globals.quiet {
-        output_reports(&format, &reports, &atf_summary);
+        for suite in suites.values() {
+            suite.show()
+        }
+        if !has_errors && suites.len() == 1 && Path::new(".agc/project.toml").is_file() {
+            let file = Path::new(suites.keys().next().unwrap());
+            if file.components().all(|c| {
+                matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            }) {
+                if let Ok(name) = shlex::try_quote(&file.to_string_lossy()) {
+                    let ui = super::view::Layout::stdout();
+                    println!(
+                        "\n{}\n  {}",
+                        ui.heading("Next"),
+                        ui.command(&format!("agc review --suite {name}"))
+                    );
+                }
+            }
+        }
+        for (path, e) in &issues {
+            e.show(path)
+        }
+        if !reports.is_empty() || suites.is_empty() && issues.is_empty() {
+            output_reports(&format, &reports, &atf_summary);
+        }
     }
 
     if has_errors || (strict && has_warnings) {
@@ -263,7 +373,7 @@ fn validate_path(
                 "certification_track" | "risk_tier" | "data_handling"
             ) {
                 warnings.push(format!(
-                    "`{key}` is deprecated and will be removed in a later release; it predates the AgentCarousel Specification and nothing acts on it"
+                    "`{key}` has no effect on evaluation. Omit it from this fixture."
                 ));
             } else if !known_keys.contains(key.as_str()) {
                 warnings.push(format!("unknown top-level key: {key}"));
@@ -668,6 +778,8 @@ fn output_reports(format: &str, reports: &[ValidationReport], atf_summary: &AtfS
         "json" => {
             let messages = collect_messages(reports);
             let body = ValidateJsonBody {
+                suites: &BTreeMap::new(),
+                issues: &BTreeMap::new(),
                 messages,
                 atf_summary,
             };
@@ -849,7 +961,7 @@ mod pattern_tests {
         let (mut errors, mut warnings) = (Vec::new(), Vec::new());
         super::validate_rubric(&case, &mut errors, &mut warnings);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("partial uses `fuzzy`, which was removed"));
+        assert!(errors[0].contains("partial uses unsupported `fuzzy`"));
     }
 
     #[test]

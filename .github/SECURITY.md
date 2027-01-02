@@ -1,6 +1,6 @@
 # Security policy
 
-AgentCarousel releases **0.19.0 and later** receive security fixes. Earlier versions are unsupported.
+Security fixes apply from the [first supported release](https://github.com/agentcarousel/agentcarousel/releases/tag/v0.19.0) onward.
 
 ## Report a vulnerability
 

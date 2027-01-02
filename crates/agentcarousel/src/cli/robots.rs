@@ -1,10 +1,10 @@
 //! Inspection is offline. Only probe-ack executes an explicitly supplied agent.
 use super::framework::checked_under;
-use clap::{CommandFactory, Subcommand};
+use clap::Subcommand;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -23,6 +23,12 @@ pub(super) struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Print the versioned domain contract or its offline conformance inputs
+    Domain {
+        /// Choose the rules, JSON Schema or synthetic trial examples
+        #[arg(value_enum, default_value = "contract")]
+        part: DomainPart,
+    },
     /// Find mapped Rust symbols by name or path in the current checkout
     Lookup {
         /// Symbol, path substring or path.rs:symbol
@@ -71,6 +77,13 @@ enum Action {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum DomainPart {
+    Contract,
+    Schema,
+    Examples,
+}
+
 struct Failure {
     status: i32,
     code: &'static str,
@@ -108,6 +121,14 @@ pub(super) fn run(args: Args) -> i32 {
             "output": "JSON",
             "exit": {"0":"ok", "1":"not found", "2":"invalid args", "3":"inconclusive", "4":"read error"}
         })),
+        Some(Action::Domain { part }) => {
+            let document = match part {
+                DomainPart::Contract => include_str!("../../schemas/domain/v1/contract.json"),
+                DomainPart::Schema => include_str!("../../schemas/domain/v1/trial.schema.json"),
+                DomainPart::Examples => include_str!("../../schemas/domain/v1/examples.json"),
+            };
+            Ok(serde_json::from_str(document).expect("embedded domain document"))
+        }
         Some(Action::ProbeAck { plan, command }) => {
             let failure = |message: &str| Failure {
                 status: 4,
@@ -157,25 +178,18 @@ pub(super) fn run(args: Args) -> i32 {
 }
 
 fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
-    let mut tree = super::Cli::command();
+    let mut tree = super::help::navigation();
     tree.build();
     let mut cmd = &tree;
     for part in path {
-        cmd = cmd
-            .find_subcommand(part)
-            .filter(|c| c.get_name() != "help")
-            .ok_or_else(|| Failure {
-                status: 1,
-                code: "not_found",
-                message: format!("Unknown command path: {}", path.join(" ")),
-                hint: "agc robots commands",
-            })?;
+        cmd = cmd.find_subcommand(part).ok_or_else(|| Failure {
+            status: 1,
+            code: "not_found",
+            message: format!("Unknown command path: {}", path.join(" ")),
+            hint: "agc robots commands",
+        })?;
     }
-    let commands: Vec<_> = cmd
-        .get_subcommands()
-        .filter(|c| c.get_name() != "help")
-        .map(|c| c.get_name())
-        .collect();
+    let commands: Vec<_> = cmd.get_subcommands().map(|c| c.get_name()).collect();
     let args: Vec<_> = cmd
         .get_arguments()
         .filter(|a| !a.is_hide_set())
@@ -201,11 +215,11 @@ fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
                 "required": a.is_required_set(),
                 "takes_value": a.get_action().takes_values(),
             });
-            if cmd.get_name() == "eval" {
+            if cmd.get_name() == "carousel" {
                 match a.get_long() {
                     Some("agent-cmd") => {
                         info["description"] = json!("Run a trusted local agc-agent/1 program over stdio. AGC needs no generator model. The program can use its own services.");
-                        info["requires"] = json!({"execution-mode":"live"});
+                        info["requires"] = json!({"offline":false,"approve-plan":"digest"});
                         info["related"] = json!(["mock-dir"]);
                     }
                     Some("mock-dir") => {
@@ -226,7 +240,9 @@ fn commands(path: &[String], brief: bool) -> Result<Value, Failure> {
             info
         })
         .collect();
-    Ok(json!({"path":path,"commands":commands,"arguments":args}))
+    Ok(
+        json!({"path":path,"commands":commands,"aliases":cmd.get_visible_aliases().collect::<Vec<_>>(),"arguments":args}),
+    )
 }
 
 fn unique(mut candidates: impl Iterator<Item = usize>, key: &str) -> Result<usize, String> {
@@ -267,7 +283,7 @@ fn bounds(lines: &[&str], name: &str) -> Result<(usize, usize), String> {
         "discover.approval" => ("let stage = if reading", "let key = if provider =="),
         "execute.baseline" => (
             "let marker = Path::new(ROOT)",
-            r#"child(&["validate".into()]"#,
+            "let internal = super::GlobalOptions",
         ),
         _ if name.contains('.') => return Err(format!("Unknown section {name}")),
         _ => return Ok((start, end)),
@@ -308,6 +324,7 @@ fn inspect(root: &Path, query: Option<&str>, show: bool, write: bool) -> Result<
         return Err("Invalid Rust line link in assurance map".into());
     }
     let mut sources = HashMap::new();
+    let mut matches = HashSet::new();
     let mut results = Vec::new();
     let mut updated = String::new();
     let mut stale = Vec::new();
@@ -322,6 +339,11 @@ fn inspect(root: &Path, query: Option<&str>, show: bool, write: bool) -> Result<
                 !key.contains(q)
             }
         }) {
+            continue;
+        }
+        // Several claims can cite the same definition. Look it up once,
+        // but always check and refresh every link in the map.
+        if query.is_some() && !matches.insert(key.clone()) {
             continue;
         }
         checked_under(root, path.as_ref())?;

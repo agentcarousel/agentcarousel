@@ -4,9 +4,8 @@
 //! [`Case`]: crate::Case
 //! [`Run`]: crate::Run
 //!
-//! Entry points:
-//! - [`run_fixtures`] — `test`-style runs (assertions + optional rules on each case).
-//! - [`run_eval`] — `eval`-style runs with configurable evaluator and multi-run aggregation.
+//! - [`run_fixtures`] applies assertions and optional rules to each case.
+//! - [`run_eval`] runs configured evaluators and aggregates repetitions.
 //!
 //! Requires a Tokio runtime (multi-thread recommended for parallel cases).
 
@@ -50,7 +49,7 @@ pub use tracer::{scrub_case_results, SecretScrubber};
 /// - `Live` (`live`): call the configured generator provider or agent (may require API keys).
 /// - `Batch` (`batch`): submit all cases to the provider's async batch API.
 ///
-/// This is also the `agc eval --execution-mode` value. Variant doc comments become CLI help, so
+/// This is the internal generator selection. Variant doc comments become CLI help, so
 /// per-variant docs live here, not on the variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum GenerationMode {
@@ -209,13 +208,15 @@ pub async fn run_fixtures(fixtures: Vec<FixtureFile>, config: RunnerConfig) -> R
 /// Like [`run_fixtures`], but runs the eval pipeline (repeated runs, effectiveness threshold,
 /// selected [`crate::Evaluator`]) and attaches [`crate::EvalScores`] when applicable.
 pub async fn run_eval(fixtures: Vec<FixtureFile>, config: EvalConfig) -> Run {
-    run_eval_with_prompt(fixtures, config, None).await
+    run_eval_with_prompt(fixtures, config, None, None, None).await
 }
 
 pub(crate) async fn run_eval_with_prompt(
     fixtures: Vec<FixtureFile>,
     config: EvalConfig,
     prompt: Option<Arc<str>>,
+    dispatch: Option<&mut crate::cli::planning::Dispatch<'_>>,
+    fixture_plan: Option<&crate::cli::planning::Plan>,
 ) -> Run {
     let started_at = Utc::now();
     let (fixture_bundle_id, fixture_bundle_version) = orchestration::bundle_metadata(&fixtures);
@@ -233,9 +234,29 @@ pub(crate) async fn run_eval_with_prompt(
     let planned = planned_case_ids(&cases);
     let judge_cache = Arc::new(Mutex::new(orchestration::BoundedCache::new(1000)));
 
-    let mut results =
-        orchestration::run_eval_cases(cases, &mock_engine, &config, &run_id, judge_cache, prompt)
-            .await;
+    let mut results = if let Some(dispatch) = dispatch {
+        orchestration::run_track(
+            cases,
+            &mock_engine,
+            &config,
+            &run_id,
+            judge_cache,
+            prompt,
+            dispatch,
+        )
+        .await
+    } else {
+        orchestration::run_eval_cases(
+            cases,
+            &mock_engine,
+            &config,
+            &run_id,
+            judge_cache,
+            prompt,
+            fixture_plan,
+        )
+        .await
+    };
     aggregation::mark_critical(&mut results, &planned);
     aggregation::append_not_tested(&mut results, &planned, excluded);
     for result in &mut results {
@@ -243,7 +264,9 @@ pub(crate) async fn run_eval_with_prompt(
     }
     tracer::scrub_case_results(&mut results);
     let summary = aggregation::build_summary(&results);
-    let git_sha = git_revision::resolve_git_sha();
+    let git_sha = (!config.runner.offline)
+        .then(git_revision::resolve_git_sha)
+        .flatten();
 
     Run {
         id: run_id,

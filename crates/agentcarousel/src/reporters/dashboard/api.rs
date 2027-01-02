@@ -21,6 +21,7 @@ use crate::reporters::{fetch_run, list_full_runs};
 
 pub struct AppState {
     pub event_tx: Arc<broadcast::Sender<String>>,
+    pub threshold: f64,
     pub reviews_path: PathBuf,
     pub dev_mode: bool,
 }
@@ -132,81 +133,35 @@ pub struct CompareQuery {
     b: String,
 }
 
-pub async fn api_compare(Query(q): Query<CompareQuery>) -> impl IntoResponse {
-    let baseline = match fetch_run(&q.a) {
-        Ok(r) => r,
-        Err(_) => {
-            return (StatusCode::NOT_FOUND, format!("Run '{}' not found", q.a)).into_response()
-        }
+/// Return the same frozen pair and regression gate as the CLI. The query
+/// supplies a baseline ID or tag and a current ID. Refuse missing observations.
+pub async fn api_compare(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<CompareQuery>,
+) -> impl IntoResponse {
+    let Ok(current) = fetch_run(&q.b) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"Check the current run ID."})),
+        )
+            .into_response();
     };
-    let current = match fetch_run(&q.b) {
-        Ok(r) => r,
-        Err(_) => {
-            return (StatusCode::NOT_FOUND, format!("Run '{}' not found", q.b)).into_response()
-        }
+    let Ok(base) = crate::cli::compare::selected_baseline(&q.a, false, &current.id.0) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"Check the baseline ID or tag."})),
+        )
+            .into_response();
     };
-
-    let result = build_compare(&baseline, &current);
-    Json(result).into_response()
-}
-
-fn build_compare(baseline: &crate::core::Run, current: &crate::core::Run) -> Value {
-    use std::collections::HashMap;
-    let threshold = 0.05_f32;
-
-    let baseline_map: HashMap<&str, &crate::core::CaseResult> = baseline
-        .cases
-        .iter()
-        .map(|c| (c.case_id.0.as_str(), c))
-        .collect();
-
-    let cases: Vec<Value> = current
-        .cases
-        .iter()
-        .map(|c| {
-            let b_eff = baseline_map
-                .get(c.case_id.0.as_str())
-                .and_then(|b| b.eval_scores.as_ref())
-                .map(|s| s.effectiveness_score);
-            let c_eff = c.eval_scores.as_ref().map(|s| s.effectiveness_score);
-            let delta = match (b_eff, c_eff) {
-                (Some(b), Some(c)) => Some(c - b),
-                _ => None,
-            };
-            let regression = delta.is_some_and(|d| d < -threshold);
-            json!({
-                "case_id": c.case_id.0,
-                "baseline_effectiveness": b_eff,
-                "current_effectiveness": c_eff,
-                "delta": delta,
-                "regression": regression,
-            })
-        })
-        .collect();
-
-    let b_pass = baseline.summary.pass_rate;
-    let c_pass = current.summary.pass_rate;
-    let b_eff = baseline.summary.mean_effectiveness_score;
-    let c_eff = current.summary.mean_effectiveness_score;
-    let eff_delta = match (b_eff, c_eff) {
-        (Some(b), Some(c)) => Some(c - b),
-        _ => None,
-    };
-    let regression = eff_delta.is_some_and(|d| d < -threshold)
-        || cases
-            .iter()
-            .any(|c| c["regression"].as_bool().unwrap_or(false));
-
-    json!({
-        "baseline_run_id": baseline.id.0,
-        "current_run_id": current.id.0,
-        "skill_or_agent": current.skill_or_agent,
-        "overall_effectiveness_delta": eff_delta,
-        "pass_rate_delta": c_pass - b_pass,
-        "regression": regression,
-        "threshold": threshold,
-        "cases": cases,
-    })
+    let result = crate::cli::compare::build_compare_result(&base, &current, st.threshold, 0.05);
+    match result {
+        Ok(r) if r.require_comparable_cases().is_ok() => Json(r).into_response(),
+        _ => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error":"Choose verified runs with comparable tests."})),
+        )
+            .into_response(),
+    }
 }
 
 // ── SSE live stream ───────────────────────────────────────────────────────────
@@ -252,6 +207,9 @@ pub async fn api_save_review(
     State(st): State<Arc<AppState>>,
     Json(body): Json<SaveReviewBody>,
 ) -> impl IntoResponse {
+    if crate::reporters::policy::check_run(&body.run_id).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let annotation = ReviewAnnotation {
         run_id: body.run_id,
         case_id: body.case_id,
@@ -285,6 +243,9 @@ pub async fn api_get_reviews(
     State(st): State<Arc<AppState>>,
     Query(q): Query<GetReviewsQuery>,
 ) -> impl IntoResponse {
+    if crate::reporters::policy::check_run(&q.run).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let reviews_path = st.reviews_path.clone();
     let text = tokio::task::spawn_blocking(move || {
         std::fs::read_to_string(&reviews_path).unwrap_or_default()

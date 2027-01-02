@@ -11,7 +11,7 @@ use super::GlobalOptions;
 
 /// Browse past runs and inspect individual results.
 ///
-/// Every run from agc eval is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
+/// Every run from agc run is saved to a local history database. To compare two runs or gate on regressions with significance testing, use `agc compare`.
 #[derive(Debug, Parser)]
 pub struct ReportArgs {
     /// Config file (defaults to ./agentcarousel.toml).
@@ -104,6 +104,14 @@ fn load_run_for_show(run_ref: &str, verbose: bool) -> Result<Run, String> {
 fn report_show(run_id: &str, json: bool, envelope: bool, verbose: bool) -> i32 {
     match load_run_for_show(run_id, verbose) {
         Ok(mut run) => {
+            if let Err(e) = super::results::check_saved(&run) {
+                return super::output::failure(
+                    json || envelope,
+                    "report show",
+                    ExitCode::RuntimeError,
+                    e,
+                );
+            }
             if !verbose {
                 crate::reporters::omit_responses(&mut run)
             }
@@ -121,6 +129,12 @@ fn report_show(run_id: &str, json: bool, envelope: bool, verbose: bool) -> i32 {
             } else if json {
                 print_json(&run);
             } else {
+                if let Some(r) = &run.summary.reliability {
+                    println!(
+                        "{}",
+                        super::results::display(r, super::view::Layout::stdout())
+                    );
+                }
                 print_terminal(&run, verbose);
                 if verbose {
                     if let Some(v) = findings {

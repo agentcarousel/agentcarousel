@@ -497,7 +497,7 @@ fn print_bootstrap_summary(
         println!();
         println!(
             "  {}",
-            style("Next: agc eval <fixtures/> --evaluator golden").dim()
+            style("Next: agc run <fixtures/> --evaluator golden").dim()
         );
     }
     println!();

@@ -1,4 +1,4 @@
-use crate::cli::view::safe;
+use crate::cli::view::{safe, Layout};
 use crate::core::{fmt_tokens, CaseResult, CaseStatus, EvalScores, Role, RubricScore, Run};
 use console::style;
 use serde_json::Value;
@@ -522,8 +522,8 @@ pub fn print_terminal(run: &Run, verbose: bool) {
 
     if let Some(mean) = s.mean_effectiveness_score.filter(|_| held == 0) {
         println!(
-            "  Effectiveness score: {:.2} / 1.00  {}",
-            mean,
+            "  Effectiveness score  {}  {}",
+            Layout::decimal(mean).unwrap_or_else(|| "Unavailable".into()),
             style("(weighted mean of rubric pass rates)").dim()
         );
     }
@@ -539,38 +539,7 @@ pub fn print_terminal(run: &Run, verbose: bool) {
         );
     }
 
-    if s.tokens_in.is_some() || s.tokens_out.is_some() {
-        let ti = s.tokens_in.unwrap_or(0);
-        let to = s.tokens_out.unwrap_or(0);
-        println!();
-        println!("  {}", style("Tokens").bold());
-        println!(
-            "    gen   {} in · {} out",
-            style(fmt_tokens(s.tokens_in)).cyan(),
-            style(fmt_tokens(s.tokens_out)).cyan(),
-        );
-        if s.judge_tokens_in.is_some() {
-            println!(
-                "    judge {} in · {} out",
-                style(fmt_tokens(s.judge_tokens_in)).cyan(),
-                style(fmt_tokens(s.judge_tokens_out)).cyan(),
-            );
-        }
-        let total = ti + to + s.judge_tokens_in.unwrap_or(0) + s.judge_tokens_out.unwrap_or(0);
-        println!("    total {}", style(fmt_tokens(Some(total))).cyan().bold());
-        if let Some(cost) = s.total_cost_usd {
-            println!(
-                "    cost  {}",
-                style(format!("${:.4}", cost)).yellow().bold()
-            );
-        }
-        if let Some(m) = s.mean_tokens_per_judged_case {
-            println!(
-                "    avg   {} per judged case",
-                style(fmt_tokens(Some(m))).dim()
-            );
-        }
-    }
+    print_token_usage(s);
 
     if verbose
         && !run
@@ -632,6 +601,13 @@ pub fn print_terminal(run: &Run, verbose: bool) {
     println!("  ──────────────────────────────────────────────────────");
 }
 
+// Match aggregation's historical population without re-rounding the stored float.
+fn case_rate(run: &Run) -> String {
+    let s = &run.summary;
+    let eligible = s.total.saturating_sub(s.flaky).saturating_sub(s.skipped);
+    Layout::stdout().rate(s.passed.into(), eligible.into())
+}
+
 /// Quiet / condensed output: banner + pass-rate line + optional provider errors.
 pub fn print_terminal_summary(run: &Run) {
     if let Some(summary) = &run.summary.outcomes {
@@ -645,10 +621,10 @@ pub fn print_terminal_summary(run: &Run) {
         count(run.summary.total as usize, "case", "cases")
     );
     println!(
-        "{} {} (pass rate {:.0}%)",
+        "{} {} (pass rate {})",
         style("Run").bold(),
         count(run.summary.total as usize, "case", "cases"),
-        run.summary.pass_rate * 100.0
+        case_rate(run)
     );
     if run.summary.failed > 0 || run.summary.errored > 0 || run.summary.timed_out > 0 {
         println!(
@@ -668,22 +644,49 @@ pub fn print_terminal_summary(run: &Run) {
         println!("{}", style(error_line).yellow());
     }
 
-    if run.summary.tokens_in.is_some() || run.summary.tokens_out.is_some() {
-        let ti = run.summary.tokens_in.unwrap_or(0);
-        let to = run.summary.tokens_out.unwrap_or(0);
-        let total = ti + to;
-        let mut parts = vec![
-            format!("total={}", total),
-            format!("in={}", ti),
-            format!("out={}", to),
-        ];
-        if let Some(m) = run.summary.mean_tokens_per_judged_case {
-            parts.push(format!("avg_per_judged={}", m));
+    print_token_usage(&run.summary);
+}
+
+fn print_token_usage(s: &crate::core::RunSummary) {
+    let Some(usage) = s.usage_v1 else {
+        return;
+    };
+    if [
+        s.tokens_in,
+        s.tokens_out,
+        s.judge_tokens_in,
+        s.judge_tokens_out,
+    ]
+    .iter()
+    .all(Option::is_none)
+    {
+        return;
+    }
+    println!("  {}", style("Tokens").cyan().bold());
+    for (name, role) in [("Generator", usage.generator), ("Judge", usage.judge)] {
+        if role.expected == 0 {
+            continue;
         }
+        let count = |v: Option<u64>| v.map_or_else(|| "unavailable".to_owned(), |n| n.to_string());
         println!(
-            "{}",
-            style(format!("🪙  tokens: {}", parts.join(", "))).dim()
+            "    {name} · input {} · output {}",
+            count(role.input.total),
+            count(role.output.total)
         );
+    }
+    if let Some(total) = usage.combined() {
+        println!("    Total {}", fmt_tokens(Some(total)));
+    } else {
+        println!(
+            "    {}",
+            style("⚠ Total unavailable · incomplete token counts").yellow()
+        );
+    }
+    if let Some(cost) = s.total_cost_usd {
+        println!("    Cost ${cost:.4}");
+    }
+    if let Some(mean) = s.mean_tokens_per_judged_case {
+        println!("    Generator average {mean} per executed case");
     }
 }
 
@@ -733,9 +736,9 @@ fn print_rotation_summary(run: &Run) {
     }
     if attempted > 0 {
         println!(
-            "Case pass rate {:.1}% (excludes flaky and skipped cases) · recorded attempts passed {passed}/{attempted} ({:.1}%)",
-            100.0 * run.summary.pass_rate,
-            100.0 * passed as f64 / attempted as f64
+            "Case pass rate {} (excludes flaky and skipped cases)\nRecorded attempts passed {}",
+            case_rate(run),
+            Layout::stdout().rate(passed as u64, attempted as u64)
         );
     }
 }
@@ -743,7 +746,10 @@ fn print_rotation_summary(run: &Run) {
 fn print_attempts(r: &crate::core::Rotations) {
     let n = r.attempts.len();
     let p = r.count(CaseStatus::Passed);
-    let mut summary = vec![format!("{p}/{n} passed")];
+    let mut summary = vec![format!(
+        "{} passed",
+        Layout::stdout().rate(p as u64, n as u64)
+    )];
     if r.variable() {
         summary.push("variable".to_string());
     }

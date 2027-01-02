@@ -116,7 +116,7 @@ async function populateRunPicker(preselectId) {
     .slice(0, 5);
 
   if (!judgedRuns.length) {
-    sel.innerHTML = '<option value="" disabled selected>No judged runs yet — run agc eval --judge</option>';
+    sel.innerHTML = '<option value="" disabled selected>No judged runs yet — run agc run --judge</option>';
     return;
   }
 
@@ -160,7 +160,7 @@ async function renderRun(runId) {
     content.innerHTML = `
       <div class="page-title">Run ${runId.slice(0,8)}</div>
       <div class="page-meta">${run.skill_or_agent || ''}</div>
-      <div class="placeholder">No judged cases in this run. Run with <code>agc eval --judge</code> to enable judge review.</div>`;
+      <div class="placeholder">No judged cases in this run. Run with <code>agc run --judge</code> to enable judge review.</div>`;
     return;
   }
 

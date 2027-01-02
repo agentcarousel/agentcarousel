@@ -4,7 +4,8 @@
 //! # Audience
 //!
 //! - **CLI users** — run the [`agentcarousel`](crate::cli::Cli) or `agc` binary for
-//!   `validate`, `test`, `eval`, `report`, `compare`, `bundle` (pack / verify), `export`, and `verify`.
+//!   `validate`, `carousel` (alias `run`), `report`, `compare`, `bundle`, `export`, and `verify`.
+//!   Inspect the versioned trial rules offline with `agc robots domain`.
 //! - **Library embedders** — use [`runner`] to execute fixtures programmatically,
 //!   [`fixtures`] to load them, [`evaluators`] for scoring, [`reporters`] for output, and
 //!   [`core`] for shared types ([`Run`], [`Case`], [`FixtureFile`], …).

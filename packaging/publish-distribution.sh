@@ -36,8 +36,7 @@ cmd_pack() {
     cp "${bin_path}" "${tmp}/agc.exe"
     (cd "${tmp}" && zip -q -X archive.zip agc.exe LICENSE)
     mv "${tmp}/archive.zip" "${outdir_abs}/${asset_base}.zip"
-    # 0.10.0 and earlier shipped Windows as .tar.gz. Keep that name (same binary) so
-    # download links and scripts keep working. The -full aliases are gone as of 0.13.0.
+    # Ship the same Windows binary in both archive formats.
     (cd "${tmp}" && tar czf "${outdir_abs}/${asset_base}.tar.gz" agc.exe LICENSE)
   else
     cp "${bin_path}" "${tmp}/agc"

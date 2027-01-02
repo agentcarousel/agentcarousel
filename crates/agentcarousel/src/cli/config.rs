@@ -55,7 +55,7 @@ pub struct RunnerSettings {
 
 impl RunnerSettings {
     /// The mocks directory for a run: the command's `--mock-dir` flag when given,
-    /// otherwise `runner.mock_dir` from config. Shared by `agc test` and `agc eval`.
+    /// otherwise `runner.mock_dir` from config. Shared by `agc run --offline` and `agc run`.
     pub(crate) fn resolve_mock_dir(&self, flag: Option<&Path>) -> PathBuf {
         flag.map_or_else(|| self.mock_dir.clone(), Path::to_path_buf)
     }

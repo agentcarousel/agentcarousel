@@ -80,13 +80,13 @@ const KINDS: [&str; 7] = [
 ];
 pub(super) fn designer(c: &Catalog, lines: &[SourceLine]) -> (Vec<ChatMessage>, Value) {
     let names:Vec<_>=c.skills.iter().map(|(name,s)|json!({"name":name,"description":s.description,"tools":s.scripts.keys().collect::<Vec<_>>()})).collect();
-    let schema = json!({"type":"object","required":["cases"],"additionalProperties":false,"properties":{"cases":{"type":"array","minItems":1,"maxItems":128,"items":{
+    let schema = json!({"type":"object","required":["cases"],"additionalProperties":false,"properties":{"cases":{"type":"array","minItems":0,"maxItems":128,"items":{
         "type":"object","additionalProperties":false,"required":["id","kind","prompt","links","skill","calls","contains","confirmation","direct"],
         "properties":{"id":{"type":"string"},"kind":{"type":"string","enum":KINDS},"prompt":{"type":"string"},"links":{"type":"array","minItems":1,"items":{"type":"integer","minimum":1}},
         "skill":{"type":["string","null"]},"direct":{"type":"boolean"},"calls":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["name","arguments","exit"],"properties":{"name":{"type":"string"},"arguments":{"type":"object"},"exit":{"type":"integer"}}}},
         "contains":{"type":"array","items":{"type":"string"}},"confirmation":{"type":["string","null"]},"forbidden":{"type":"array","items":{"type":"string"}}}
     }}}});
-    (vec![ChatMessage::System("Design distinct explicit and implicit positive tests, unrelated and ambiguous declines, competing choices if multiple skills, and failure handling. Include direct loading when possible. Use only real requirements. Link every case by one-based requirement indices. For a decline use null skill and no calls. For a non-skill agent use null skill. Specify the exact ordered calls and literal arguments. A failure control may use a nonzero exit in simulation. Include the required greeting in contains. Do not predict dynamic output. Set confirmation to the required final line when specified. Return only the requested JSON.".into()),ChatMessage::User(json!({"skills":names,"requirements":lines}).to_string())],schema)
+    (vec![ChatMessage::System("Return no cases for fully covered requirements. Design distinct explicit and implicit positive tests, unrelated and ambiguous declines, competing choices if multiple skills, and failure handling. Include direct loading when possible. Use only real requirements. Link every case by one-based requirement indices. For a decline use null skill and no calls. For a non-skill agent use null skill. Specify the exact ordered calls and literal arguments. A failure control may use a nonzero exit in simulation. Include the required greeting in contains. Do not predict dynamic output. Set confirmation to the required final line when specified. Return only the requested JSON.".into()),ChatMessage::User(json!({"skills":names,"requirements":lines}).to_string())],schema)
 }
 
 impl Suite {

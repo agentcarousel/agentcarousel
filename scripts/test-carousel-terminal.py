@@ -17,7 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "crates/agentcarousel/tests/fixtures/conflicting-instructions"
 
 
-def terminal(project, args, answers="", width=96, **settings):
+def recorded_pair(path):
+    rows = [r for r in json.loads(path.read_text()) if "repetition" not in r.get("args_match", {})]
+    path.write_text(json.dumps(rows + [
+        dict(row, args_match=dict(row["args_match"], repetition=n))
+        for row in rows if row["tool"] == "agent_response" for n in (1, 2)
+    ]))
+
+
+def terminal(project, args, answers="", width=96, stderr=None, **settings):
     env = dict(os.environ, TERM="xterm-256color", LANG="en_US.UTF-8",
                AGENTCAROUSEL_HISTORY_DB=str(project / "test.db"),
                XDG_CONFIG_HOME=str(project / "config"))
@@ -29,7 +37,7 @@ def terminal(project, args, answers="", width=96, **settings):
     chunks = []
     try:
         with subprocess.Popen([ROOT / "target/debug/agc", *args], cwd=project, env=env,
-                              stdin=slave, stdout=slave, stderr=slave) as proc:
+                              stdin=slave, stdout=slave, stderr=slave if stderr is None else stderr) as proc:
             os.close(slave)
             if answers:
                 os.write(master, answers.encode())
@@ -59,29 +67,37 @@ def reading(project):
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
+            assert self.path == "/api/chat"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            system, user = body["messages"]
+            assert system["role"] == "system" and user["role"] == "user"
             calls.append(body)
             result = dict(purpose="Route parcels", information=[], restrictions=[], output=[],
                           requirements=[], questions=[], conflicts=[], assumptions=[], limitations=[])
-            if body["system"].startswith("Designer/v1"):
+            if system["content"].startswith("Designer/v1"):
                 result = {"cases": []}
+            if system["content"].startswith("Inventory/v1"):
+                rows = json.loads(user["content"])
+                result = {"coverage": [{"revision": row["revision"], "behavior": "Track a parcel"} for row in rows]}
             if responses:
                 result = responses.pop(0)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(json.dumps({"response": json.dumps(result)}).encode())
+            reply = {"role": "assistant", "content": json.dumps(result)}
+            self.wfile.write(json.dumps({"message": reply}).encode())
 
     with HTTPServer(("127.0.0.1", 0), Model) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         args = ["discover", "--model", "ollama/demo", "--endpoint",
                 f"http://127.0.0.1:{server.server_port}"]
-        code, screen = terminal(project, args + ["--no-color"], "v\ns\n", width=44)
+        code, screen = terminal(project, args + ["--no-color"], "y\nv\ns\n", width=44)
         assert code == 0 and "Understanding your agent" in screen and len(calls) == 1, screen
         register = re.search(r"--resume (\w+)", screen).group(1)
         resume = ["discover", "--resume", register, "--json"]
-        code, result = terminal(project, resume + ["--quiet"])
+        code, preview = terminal(project, resume + ["--preview"])
+        code, result = terminal(project, resume + ["--quiet", "--approve-sha256", json.loads(preview)["sha256"]])
         assert code == 0 and json.loads(result)["stage"] == "designer", result
-        assert len(calls) == 2 and "Designer/v1" in calls[-1]["system"]
+        assert len(calls) == 2 and "Designer/v1" in calls[-1]["messages"][0]["content"]
         # A DNS spelling outside the loopback allowlist exercises remote approval on a stub.
         args[-1] = f"http://localhost.:{server.server_port}"
         code, preview = terminal(project, args + ["--preview", "--json"])
@@ -144,7 +160,7 @@ def reading(project):
                                assumptions=[], limitations=[]), dict(cases=[case, case, {}])])
         code, screen = terminal(trial, args + ["--no-color"], "y\nc\ny\n")
         assert code == 0 and screen.count("Send source excerpts?") == 2, screen
-        stages = ["Read source excerpts", "Checked existing coverage", "Identify requirements",
+        stages = ["Read source excerpts", "Existing tests", "Identify requirements",
                   "Identifying requirements…", "Saved reading", "Up to 3 new scenarios",
                   "Generating proposed scenarios…", "1 scenario proposed · 1 skipped · 1 rejected",
                   "Proposed tags", "1  boundary", "1  normal", "Requirements needing clarification  1",
@@ -155,7 +171,8 @@ def reading(project):
             position = screen.index(stage, position) + len(stage)
         assert len(list((trial / ".agc/drafts").rglob("*.draft"))) == 1
         assert "Input structure inferred" not in screen and '"sha256"' not in screen
-        code, screen = terminal(trial, args + ["--verbose"], "y\nc\ny\n")
+        args[-1] = f"http://127.0.0.1:{server.server_port}"
+        code, screen = terminal(trial, args + ["--verbose", "--include-tests"], "y\nc\ny\n")
         assert code == 0 and "Existing coverage" in screen and "1 previously pending" in screen, screen
         draft_path = next((trial / ".agc/drafts").rglob("*.draft"))
         before = draft_path.read_bytes()
@@ -171,7 +188,7 @@ def reading(project):
         assert revised["candidate"]["behavior"] == revised["original"]["behavior"]
         source.write_bytes(b"Never call open_investigation.\nExplain next steps.")
         args[-1] = f"http://127.0.0.1:{server.server_port}"
-        code, screen = terminal(project, args + ["--read-only", "--no-color"], width=44)
+        code, screen = terminal(project, args + ["--read-only", "--no-color"], "y\n", width=44)
         assert code == 0 and "Coverage gap" in screen and "prompt.md:1" in screen, screen
         source.write_bytes(original)
         # A standalone skill has no observable tools. Use a framework project.
@@ -185,7 +202,7 @@ def reading(project):
             (agent / "agent.py").touch()
             (agent / "policy.md").write_text(
                 "Never call submit without lookup.\nTool: lookup\nTool: submit")
-            code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "c\n")
+            code, screen = terminal(agent, args + ["--source", "policy.md", "--no-color"], "y\nc\ny\n")
             assert code == 0 and "No draft forbids submit" in screen, screen
             assert "No draft checks lookup before submit" in screen, screen
             check_agent_review(agent)
@@ -340,8 +357,8 @@ def check_setup(root):
     code, screen = terminal(skill, ["init", "--no-color"], "\n")
     assert code and "Create these files? [y/N]" in screen and not (skill / ".agc").exists(), screen
     code, screen = terminal(skill, ["init", "--no-color"], "y\n")
-    for label in ("Skill detected", "parcel-review", "SKILL.md", "Reviewed tests",
-                  "Proposed tests", "Simulated responses", "Project initialized", "agc discover"):
+    for label in ("Found a skill", "parcel-review", "SKILL.md", "Reviewed tests",
+                  "Proposed tests", "Simulated responses", "Project ready.", "agc discover"):
         assert code == 0 and label in screen, screen
     settings = skill / ".agc/project.toml"
     settings.write_text(settings.read_text() + "\n# keep me\n")
@@ -473,7 +490,7 @@ def check(root):
     assert all(len(line) <= 44 for line in preview.splitlines()), preview
     code, screen = terminal(project, ["init", "prompt.md"], "y\n")
     assert code == 0 and "agc discover" in screen and "\033[" in screen, screen
-    code, screen = terminal(project, ["carousel", "--replay", "--no-color"])
+    code, screen = terminal(project, ["carousel", "--offline","--suite","fixtures", "--no-color"])
     assert code and "\033[" not in screen and "review" in screen, screen
     code, screen = terminal(project, ["discover", "--model", "ollama/demo",
                                       "--endpoint", "http://192.0.2.2:11434"], "v\nn\n")
@@ -538,18 +555,19 @@ def check(root):
     code, screen = terminal(project, ["review", "--no-color"], "a\n\ne\n9\nExplain the next step\na\n")
     assert code == 0 and "Why must the wording match literally?" in screen, screen
     assert "Behavior criteria allow paraphrases" in screen and "human review" in screen, screen
-    assert "1 accepted · 0 rejected · 0 pending" in screen and "Next  agc carousel" in screen, screen
-    assert "1 × 5 = 5 attempts" in screen, screen
+    assert "1 accepted · 0 rejected · 0 pending" in screen and "agc run" in screen, screen
+    assert "1 test accepted." in screen, screen
     reviewed = project / ".agc/fixtures/trial-0.yaml"
     expected = json.loads(reviewed.read_text())["cases"][0]["expected"]
     assert "output" not in expected and expected["rubric"][0]["description"] == "Explain the next step"
     mocks = project / ".agc/mocks/responses.json"
     mocks.write_text(json.dumps([{"tool": "agent_response", "args_match": {"case_id": "parcel-review/cutoff"},
                                   "response": "Please start a trace."}]))
-    code, held = terminal(project, ["carousel", "--replay", "--runs", "2", "--no-color"])
-    assert code == 1 and "Human review required" in held and "Evaluation failed" not in held, held
+    recorded_pair(mocks)
+    code, held = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"])
+    assert code == 6 and "Human review required" in held and "Evaluation failed" not in held, held
     assert "correct the implementation" not in held and "Awaiting human review" in held
-    held_id = held.split("agc report show ")[1].split()[0]
+    held_id = held.split("agc show --run=")[1].split()[0]
     code, report = terminal(project, ["report", "show", held_id, "--no-color"])
     assert code == 0 and "Review criterion  behavior-1" in report and "Please start a trace." in report, report
     reviewed.unlink()
@@ -557,31 +575,33 @@ def check(root):
     # A failed first run leaves room for the first passing automatic reference.
     recordings = project / ".agc/mocks/responses.json"
     shutil.copyfile(EXAMPLE / "recordings/modified.json", recordings)
-    args = ["carousel", "--replay", "--runs", "2", "--no-color"]
+    recorded_pair(recordings)
+    args = ["carousel", "--offline","--suite","fixtures", "--repeat", "2", "--no-color"]
     code, first = terminal(project, args, width=44)
-    assert code == 1 and "No baseline saved." in first and "Then rerun  agc carousel --replay" in first, first
+    assert code == 1 and "No baseline saved." in first and "Then rerun agc carousel --offline --suite fixtures" in " ".join(first.split()), first
     assert "first fully passing run" in first and "quarantin" not in first.lower()
     marker = project / ".agc/evidence/replay-baseline"
     assert not marker.exists()
-    failed_id = first.split("agc report show ")[1].split()[0]
+    failed_id = first.split("agc show --run=")[1].split()[0]
     for version in ("original", "modified"):
         shutil.copyfile(EXAMPLE / version / "prompt.md", project / "prompt.md")
         shutil.copyfile(EXAMPLE / "recordings" / (version + ".json"),
                         project / ".agc/mocks/responses.json")
+        recorded_pair(recordings)
         plain = version == "modified"
-        code, screen = terminal(project, ["carousel", "--replay", "--runs", "2"],
+        code, screen = terminal(project, ["carousel", "--offline","--suite","fixtures", "--repeat", "2"],
                                 width=44 if plain else 110, **({"NO_COLOR": "1"} if plain else {}))
         assert ("\033[" in screen) != plain, screen
         assert code == int(plain), screen
-        counts = [int(n) for n in re.findall(r"(\d+)/10 attempts", screen)]
+        counts = [int(n) for n in re.findall(r"Completed (\d+)/10 ", screen)]
         assert counts[0] == 0 and counts[-1] == 10, screen
         assert all(b-a in (0, 1) for a, b in zip(counts, counts[1:])), counts
         text = re.sub(r"\033\[[0-9;]*m", "", screen).replace("\r\n", "\n").replace("\r", "\n")
-        snapshot = ("  Attempts passed\n    2/10 (20.0%)",
-                    "  Attempts passed       10/10 (100.0%)")[not plain]
+        snapshot = ("  Attempts passed\n    2/10 [20%]",
+                    "  Attempts passed       10/10 [100%]")[not plain]
         assert ("1 passed\n4 failed" if plain else "5 passed · 0 failed") in text, text
         assert "Varying replies" in text and "0/5 cases" in text, text
-        assert snapshot in text and "10/10 attempts" in text, text
+        assert snapshot in text and "Completed 10/10 [100%]" in text, text
         assert ("Regression detected" if plain else "Evaluation passed") in text, text
         assert "Evidence integrity verified (unsigned)" in text and "/run.tar.gz" in text
         assert f"Consistently passed {1 if plain else 5}" in text
@@ -590,7 +610,7 @@ def check(root):
         # Byte eight falls inside a multibyte character in each ID.
         baseline_id = "1234567é-original"
         current_id = "7654321界-modified"
-        code, tested = terminal(project, ["test", "--run-id", current_id if plain else baseline_id])
+        code, tested = terminal(project, ["run","--offline", "--run-id", current_id if plain else baseline_id])
         assert code == int(plain), tested
         if plain:
             compare = ["compare", "--latest", "--baseline", baseline_id, "--no-color"]
@@ -607,8 +627,8 @@ def check(root):
             # Paths remain intact for copying. Wrap prose at word boundaries.
             for line in text.splitlines():
                 assert len(line) <= 44 or line.startswith(".agc/evidence/"), line
-            assert "Next\nagc report show " in text, text
-            run_id = text.split("agc report show ")[1].split()[0]
+            assert "Next\nagc show --run=" in text, text
+            run_id = text.split("agc show --run=")[1].split()[0]
             code, report = terminal(project, ["report", "show", run_id, "--verbose", "--no-color"])
             assert code == 0 and report.count("Attempt 1 ") == 5, report
             assert "Expected decision  TRACE" in report and "Observed decision  TRACE" in report
@@ -618,7 +638,7 @@ def check(root):
             assert "agc report show" not in report and "quarantin" not in report.lower()
     # A filtered comparison with no common observations cannot clear a CI gate.
     for name in ("recent-delay", "trace-at-cutoff"):
-        code, run = terminal(project, ["test", "--filter", "parcel-review/" + name, "--run-id", name])
+        code, run = terminal(project, ["run","--offline", "--filter", "parcel-review/" + name, "--run-id", name])
         assert code in (0, 1), run
     compare = ["compare", "trace-at-cutoff", "--baseline", "recent-delay", "--no-color"]
     code, screen = terminal(project, compare)
@@ -630,6 +650,45 @@ def check(root):
     assert code == 0, tag
     code, result = terminal(project, [*args, "--json", "--require-baseline"])
     assert code == 1 and json.loads(result)["comparison"]["delta"]["baseline_run_id"] == failed_id, result
+    check_streams(project)
+
+
+def check_streams(project):
+    # The modified recording fails. Color must not affect the result or machine streams.
+    args = ["carousel", "--offline","--suite","fixtures", "--repeat", "2"]
+    config = project / "agentcarousel.toml"
+    original = config.read_text() if config.exists() else ""
+    for choice, flags, settings, colored in [
+        ("auto", [], {"COLORFGBG": "0;15"}, True),
+        ("auto", [], {"COLORFGBG": "15;0"}, True),
+        ("always", [], {"CLICOLOR": "0"}, True),
+        ("never", [], {"CLICOLOR_FORCE": "1"}, False),
+        ("always", ["--no-color"], {}, False),
+        ("always", [], {"NO_COLOR": "1"}, False),
+    ]:
+        config.write_text(original + f'\n[output]\ncolor="{choice}"\n')
+        code, out = terminal(project, args + flags, **settings)
+        assert code == 1 and ("\033[" in out) == colored, out
+        mark = "\033[1;31m✗\033[0m \033[1;31m" if colored else "[FAIL] "
+        assert mark + "Regression detected" in out or mark + "Evaluation failed" in out, out
+    with tempfile.TemporaryFile() as log:
+        code, out = terminal(project, args, stderr=log, LC_ALL="C")
+        log.seek(0)
+        captured = log.read()
+        assert code == 1 and "[FAIL]" in out and out.isascii(), out
+        assert not any(x in captured for x in (b"Completed ", b"\r", b"\x1b")), captured
+    code, out = terminal(project, args + ["--json"], CLICOLOR_FORCE="1")
+    assert code == 1 and json.loads(out)["ok"] is False and "\033" not in out, out
+    for extra, expected in [([], 1), (["--repeat", "0"], 2)]:
+        command = args if not extra else args[:-2] + extra
+        proc = subprocess.run([ROOT / "target/debug/agc", *command], cwd=project,
+                              env=dict(os.environ, CI="1", CLICOLOR_FORCE="1",
+                                       AGENTCAROUSEL_HISTORY_DB=str(project / "test.db")),
+                              capture_output=True)
+        assert proc.returncode == expected and isinstance(json.loads(proc.stdout), dict), proc
+        for stream in (proc.stdout, proc.stderr):
+            assert not any(x in stream for x in (b"Completed 0/", b"\x1b", b"\r")), stream
+    config.write_text(original)
 
 
 def directory_workflow(tmp):
@@ -663,8 +722,8 @@ def directory_workflow(tmp):
             assert len(json.loads(next(state.glob("suite-*.json")).read_text())["cases"]) == 2
             assert [c["id"] for c in json.loads((state / "suite.json").read_text())["cases"]] == ["hello"]
             step(["review", "--no-color"], "yes\nno\n", 6, "Review pending")
-            step(["review"], "yes\nyes\n", 0, "Review complete")
-            out = step(["carousel", "--runs", "3"], "", 0, "3 / 3 checks passed")
+            step(["review", "--repeat", "3"], "yes\nyes\n", 0, "Review complete")
+            out = step(["carousel", "--repeat", "3"], "", 0, "3/3 [100%]")
             assert out.count("Hello, world!") == 3 and "1/3" in out and "3/3" in out, out
         finally:
             server.shutdown()
@@ -673,5 +732,6 @@ def directory_workflow(tmp):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         directory_workflow(Path(directory))
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as home:
+        os.environ["HOME"] = home
         check(Path(directory))

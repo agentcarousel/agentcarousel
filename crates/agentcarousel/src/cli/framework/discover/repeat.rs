@@ -1,4 +1,4 @@
-//! Local comparisons only. Never add messages, mocks or pending IDs to model requests.
+//! Local comparisons. Only the separately approved inventory reader receives test definitions.
 use super::conflicting_checks;
 use crate::cli::framework::{checked, review::Draft};
 use serde_json::{json, Value};
@@ -9,7 +9,7 @@ pub(super) struct Scenario {
     pub expected: Value,
     slug: Option<String>,
     messages: Value,
-    mocks: Value,
+    pub(super) mocks: Value,
     origin: &'static str,
     normalized: Value,
     masked: Value,
@@ -68,6 +68,24 @@ impl Scenario {
             normalized,
             masked,
         }
+    }
+
+    // A temporary label for local diagnostics only, never a persistent ID.
+    pub fn authored(test: &Value, index: usize) -> Self {
+        let mut expected = json!({});
+        if let Some(response) = test["expect"]["response"]["equals"].as_str() {
+            expected["output"] = json!([{"kind":"equals","value":response}]);
+        }
+        expected["tool_sequence"] = test["expect"]["tools"].clone();
+        expected["forbidden_tools"] = test["forbid"]["tools"].clone();
+        Self::new(
+            format!("authored-{}", index + 1),
+            test["id"].as_str().map(str::to_owned),
+            "authored",
+            test["messages"].clone(),
+            json!([]),
+            expected,
+        )
     }
 
     pub fn reviewed(

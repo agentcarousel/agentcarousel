@@ -24,7 +24,7 @@ fn default_mode() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Builtin,
     GoogleAdk,
     Http,
@@ -57,7 +57,7 @@ pub(super) struct Policy {
     pub agent: Option<ExecutionSpec>,
     pub tools: Vec<Rule>,
 }
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Decisions {
     pub expectations: Option<String>,

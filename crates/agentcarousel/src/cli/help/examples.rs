@@ -6,10 +6,25 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Propose test cases, then run agc review", "discover"),
             ("Run reviewed tests and check evidence", "carousel"),
         ],
+        "agc history" => [
+            ("List recent runs", ""),
+            ("Show the latest run", "--limit 1"),
+            ("Read directory history", "--project ."),
+        ],
+        "agc show" => [
+            ("Inspect a saved run", "RUN_ID"),
+            ("Inspect a test in the latest run", "delayed-shipment"),
+            ("Choose the exact run", "--run RUN_ID delayed-shipment"),
+        ],
         "agc robots" => [
             ("Find a check", "lookup gate_on_rules"),
             ("Check source ranges", "map"),
             ("Inspect available commands", "commands"),
+        ],
+        "agc robots domain" => [
+            ("Read the versioned rules", ""),
+            ("Inspect the trial schema", "schema"),
+            ("Check the example sequences", "examples"),
         ],
         "agc robots probe-ack" => [
             ("Delay confirmation", "delay.json -- ./agent"),
@@ -55,9 +70,9 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Machine readable", "--json"),
         ],
         "agc carousel" => [
-            ("Run five rotations", "--runs 5"),
-            ("Use saved responses", "--replay"),
-            ("Compare with a tag", "--baseline stable"),
+            ("Preview a run", "--preview --repeat 1"),
+            ("Use saved responses", "--offline --example"),
+            ("Run a reviewed agent", "--target local --repeat 5"),
         ],
         "agc init" => [
             ("Preview skill setup", "--dry-run"),
@@ -69,10 +84,10 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
         ],
         "agc discover" => [
             ("Inspect the request", "--preview"),
-            ("Propose three tests", "--limit 3"),
+            ("Check existing tests", "--include-tests --preview"),
             (
-                "Preview a hosted request",
-                "--model openai/gpt-4o-mini --preview",
+                "Inspect a saved reading before design",
+                "--resume ID --preview",
             ),
         ],
         "agc review" => [
@@ -86,21 +101,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Remove approval", "--target local --revoke"),
         ],
         "agc validate" => [
-            ("Check one file", "fixtures/customer-support/cases.yaml"),
+            ("Check one file", "examples/greeting/suite.yaml"),
             ("Check a project", "examples/agents/parcel-desk"),
-            ("Fail on warnings in CI", "fixtures/ --strict"),
-        ],
-        "agc test" => [
-            ("Run a skill project", "examples/skills/parcel-review"),
-            ("Select smoke tests", "fixtures/ --filter-tags smoke"),
-            ("Run four cases at a time", "fixtures/ --concurrency 4"),
-        ],
-        "agc eval" => [
-            ("Test an approved local agent", "--target local --runs 5"),
-            ("Replay a skill project", "examples/skills/parcel-review"),
             (
-                "Test a hosted model (billable)",
-                "fixtures/ -x live --model gpt-4o-mini",
+                "Fail on warnings in CI",
+                "examples/greeting/suite.yaml --strict",
             ),
         ],
         "agc batch" => [

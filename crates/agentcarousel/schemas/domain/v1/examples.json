@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Retry the same trial and settle once",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r1", "position": 1, "repetition": 2, "mode": "instructions"},
+      "limit": 2,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "retry", "attempt": 1}, {"event": "dispatch", "attempt": 2}, {"event": "settle", "attempt": 2}]
+    },
+    "expected": {"state": "settled", "attempts": 2}
+  },
+  {
+    "name": "An expired approval stops the retry",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r1", "position": 2, "repetition": 1, "mode": "simulated"},
+      "limit": 2,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "retry", "attempt": 1}, {"event": "refuse", "attempt": 2}]
+    },
+    "expected": {"state": "review-required", "attempts": 1}
+  },
+  {
+    "name": "Exhaustion leaves the trial unscored",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r2", "position": 1, "repetition": 1, "mode": "real"},
+      "limit": 1,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "retry", "attempt": 1}]
+    },
+    "expected": {"state": "interrupted", "attempts": 1}
+  },
+  {
+    "name": "Reject a second settlement",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r3", "position": 1, "repetition": 1, "mode": "instructions"},
+      "limit": 2,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "settle", "attempt": 1}, {"event": "settle", "attempt": 1}]
+    },
+    "expected": {"rejectedAt": 3, "state": "settled", "attempts": 1}
+  },
+  {
+    "name": "Reject a stale result after retry",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r4", "position": 1, "repetition": 1, "mode": "simulated"},
+      "limit": 2,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "retry", "attempt": 1}, {"event": "dispatch", "attempt": 2}, {"event": "settle", "attempt": 1}]
+    },
+    "expected": {"rejectedAt": 4, "state": "running", "attempts": 2}
+  },
+  {
+    "name": "Cancellation fences later work",
+    "input": {
+      "version": "1.0.0",
+      "key": {"run": "r5", "position": 1, "repetition": 1, "mode": "real"},
+      "limit": 2,
+      "events": [{"event": "dispatch", "attempt": 1}, {"event": "cancel", "attempt": 1}, {"event": "dispatch", "attempt": 2}]
+    },
+    "expected": {"rejectedAt": 3, "state": "cancelled", "attempts": 1}
+  }
+]

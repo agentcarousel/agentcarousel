@@ -109,6 +109,7 @@ async fn selection_precedes_loading_and_actual_result_reaches_model() {
             },
         };
         let driver = Driver {
+            current: &|| true,
             catalog: &c,
             backend: Backend::Builtin,
             mode: id.mode,

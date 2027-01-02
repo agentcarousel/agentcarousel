@@ -254,6 +254,11 @@ impl AnthropicBatch {
             .map(|item| (sanitize_custom_id(&item.case_id.0), item.case_id.clone()))
             .collect();
 
+        if id_map.len() != items.len() {
+            return Err(BatchError::Fatal(
+                "Batch test IDs collide after normalization".into(),
+            ));
+        }
         let requests: Vec<_> = items.iter().map(CaseBatchItem::anthropic_request).collect();
 
         let create_resp = client
@@ -830,7 +835,7 @@ mod tests {
         for endpoint in ["/api/chat", "/api/generate", "/v1/chat/completions"] {
             requests.push(crate::runner::generator::custom_request(
                 endpoint,
-                Some("demo"),
+                "ollama/demo",
                 &case,
                 Some(100),
             ));

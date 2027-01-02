@@ -1,6 +1,7 @@
+use super::view::{safe, Layout, Mark};
 use crate::core::hex_util::hex_lower;
 use crate::core::{CaseStatus, Role, Run};
-use crate::reporters::{fetch_with_capture, list_runs};
+use crate::reporters::{fetch_with_capture, history_path, inspect_keys, inspect_run};
 use chrono::Utc;
 use clap::Parser;
 use flate2::write::GzEncoder;
@@ -40,7 +41,7 @@ pub struct ExportArgs {
     #[arg(long, value_name = "JSON")]
     reviews: Option<PathBuf>,
 
-    /// Run id to export (from `report list` or eval/test hint lines; omit with `--last`).
+    /// Run ID or unique prefix from agc history. Omit with --last.
     #[arg(value_name = "RUN_ID", conflicts_with = "evidence")]
     run_id_positional: Option<String>,
     /// Export the N most recent runs (newest first). Typical: `1`, `5`, or `10` (max 50).
@@ -151,6 +152,13 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
         }
         return ExitCode::ValidationFailed.as_i32();
     }
+    if !archives
+        && args.crosswalk.baseline.is_none()
+        && (history && args.last == Some(1)
+            || run_id.is_some() && args.last.is_none() && args.out_dir.is_none())
+    {
+        return export_one(run_id.map(String::as_str), args.out.as_deref(), &opts, json);
+    }
     if archives || history || args.crosswalk.baseline.is_some() {
         let result = if history {
             export_history(&args, &opts)
@@ -178,15 +186,16 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
                 if json {
                     JsonOutput::ok("export", serde_json::json!({"paths": [path]})).print();
                 } else {
-                    println!("created {}", path.display());
+                    println!("created {}", diagnostic(&path.to_string_lossy()));
                 }
                 ExitCode::Ok.as_i32()
             }
             Err(err) => {
                 if json {
-                    JsonOutput::err("export", JsonError::new("runtime_error", err)).print();
+                    JsonOutput::err("export", JsonError::new("runtime_error", diagnostic(&err)))
+                        .print();
                 } else {
-                    eprintln!("error: {err}");
+                    eprintln!("error: {}", diagnostic(&err));
                 }
                 ExitCode::RuntimeError.as_i32()
             }
@@ -225,41 +234,14 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
             }
             ExitCode::RuntimeError.as_i32()
         }
-        (Some(run_id), None) => {
-            if args.out_dir.is_some() {
-                if json {
-                    JsonOutput::err(
-                        "export",
-                        JsonError::new("invalid_args", "--out-dir is only valid with --last"),
-                    )
-                    .print();
-                } else {
-                    eprintln!("error: --out-dir is only valid with --last");
-                }
-                return ExitCode::RuntimeError.as_i32();
+        (Some(_), None) => {
+            let msg = "--out-dir is only valid with --last";
+            if json {
+                JsonOutput::err("export", JsonError::new("invalid_args", msg)).print()
+            } else {
+                eprintln!("error: {msg}")
             }
-            match export_run_artifact_with(run_id, args.out.as_deref(), &opts) {
-                Ok(path) => {
-                    if json {
-                        JsonOutput::ok(
-                            "export",
-                            serde_json::json!({ "paths": [path.display().to_string()] }),
-                        )
-                        .print();
-                    } else {
-                        println!("created {}", path.display());
-                    }
-                    ExitCode::Ok.as_i32()
-                }
-                Err(err) => {
-                    if json {
-                        JsonOutput::err("export", JsonError::new("runtime_error", err)).print();
-                    } else {
-                        eprintln!("error: {err}");
-                    }
-                    ExitCode::RuntimeError.as_i32()
-                }
-            }
+            ExitCode::RuntimeError.as_i32()
         }
         (None, Some(n)) => match export_last_n(n, args.out_dir.as_deref(), &opts) {
             Ok(paths) => {
@@ -271,20 +253,94 @@ pub fn run_export(args: ExportArgs, globals: &GlobalOptions) -> i32 {
                         println!("no runs recorded");
                     }
                     for path in paths {
-                        println!("created {}", path.display());
+                        println!("created {}", diagnostic(&path.to_string_lossy()));
                     }
                 }
                 ExitCode::Ok.as_i32()
             }
             Err(err) => {
                 if json {
-                    JsonOutput::err("export", JsonError::new("runtime_error", err)).print();
+                    JsonOutput::err("export", JsonError::new("runtime_error", diagnostic(&err)))
+                        .print();
                 } else {
-                    eprintln!("error: {err}");
+                    eprintln!("error: {}", diagnostic(&err));
                 }
                 ExitCode::RuntimeError.as_i32()
             }
         },
+    }
+}
+
+/// Single-run export success payload. Both fields are required. The sole
+/// path names the newly published archive and run_id is the full history key.
+/// For example, `agc export --last 1 --out evidence.tar.gz` returns one receipt.
+/// An ambiguous prefix or existing destination returns runtime_error instead.
+/// Choose the full ID and a fresh path. See saved_failure in tests/reliability.rs.
+#[derive(serde::Serialize)]
+struct ExportReceipt {
+    paths: [PathBuf; 1],
+    run_id: String,
+}
+
+fn export_one(
+    run_id: Option<&str>,
+    out: Option<&Path>,
+    opts: &ExportOptions<'_>,
+    json: bool,
+) -> i32 {
+    let result = (|| {
+        let run = match run_id {
+            Some(id) => {
+                fetch_with_capture(id, opts.include_responses).map_err(|e| e.to_string())?
+            }
+            None => {
+                let listing = inspect_keys(1)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .next()
+                    .ok_or("no runs recorded")?;
+                selected(&listing.id, opts)?
+            }
+        };
+        let id = run.id.0.clone();
+        package(run, out, opts).map(|path| (id, path))
+    })();
+    match result {
+        Ok((id, path)) => {
+            if json {
+                JsonOutput::ok(
+                    "export",
+                    ExportReceipt {
+                        paths: [path],
+                        run_id: id,
+                    },
+                )
+                .print();
+            } else {
+                let ui = Layout::stdout();
+                println!("{}", ui.status(Mark::Pass, &format!("Exported run {id}")));
+                let name = path.to_string_lossy();
+                if !name.starts_with('-')
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+                {
+                    println!("  {}", ui.command(&format!("agc verify {name}")));
+                } else {
+                    println!("{}", ui.field("Archive", &name, None));
+                }
+            }
+            0
+        }
+        Err(err) => {
+            let message = diagnostic(&err);
+            if json {
+                JsonOutput::err("export", JsonError::new("runtime_error", message)).print()
+            } else {
+                eprintln!("error: {message}")
+            }
+            ExitCode::RuntimeError.as_i32()
+        }
     }
 }
 
@@ -304,14 +360,6 @@ fn infer_domain_from_skill(skill: Option<&str>) -> Option<&'static str> {
 
 fn export_history(args: &ExportArgs, opts: &ExportOptions<'_>) -> Result<PathBuf, String> {
     let n = args.last.unwrap();
-    if n == 1 {
-        let listing = list_runs(1)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .next()
-            .ok_or("no runs recorded")?;
-        return export_run_artifact_with(&listing.id, args.out.as_deref(), opts);
-    }
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let member = ExportOptions {
         include_responses: opts.include_responses,
@@ -340,7 +388,7 @@ fn export_last_n(
             "--last N must be between 1 and {EXPORT_LAST_MAX} (got {n})"
         ));
     }
-    let listings = list_runs(n).map_err(|e| e.to_string())?;
+    let listings = inspect_keys(n).map_err(|e| e.to_string())?;
     if listings.is_empty() {
         return Ok(Vec::new());
     }
@@ -356,7 +404,7 @@ fn export_last_n(
     let mut paths = Vec::new();
     for listing in listings {
         let path = base.join(format!("agentcarousel-evidence-{}.tar.gz", listing.id));
-        paths.push(export_run_artifact_with(&listing.id, Some(&path), opts)?);
+        paths.push(package(selected(&listing.id, opts)?, Some(&path), opts)?);
     }
     Ok(paths)
 }
@@ -381,19 +429,46 @@ was made with --include-prompt; other case inputs and agent outputs are included
 as recorded.
 ";
 
-pub(crate) fn export_run_artifact_with(
-    run_id: &str,
-    out: Option<&Path>,
-    opts: &ExportOptions<'_>,
-) -> Result<PathBuf, String> {
-    // Check attachments before any work, so a bad path fails fast and writes nothing.
+pub(super) fn diagnostic(s: &str) -> String {
+    safe(&crate::runner::SecretScrubber.scrub_string(s).0)
+}
+
+// A listing or just-completed run is already resolved. Never retry a missing
+// exact key as a prefix, even when another run now shares it.
+fn selected(id: &str, opts: &ExportOptions<'_>) -> Result<Run, String> {
+    inspect_run(history_path(), id, opts.include_responses)
+        .map_err(|e| e.to_string())?
+        .filter(|run| run.id.0 == id)
+        .ok_or_else(|| "Selected run is missing or its identity changed.".into())
+}
+
+/// Package the completed observation itself without another history lookup.
+/// Automatic exports always omit extra replies and system prompt text.
+pub(super) fn completed(run: &Run, out: &Path) -> Result<(), String> {
+    package(
+        crate::reporters::prepare_run(run.clone(), false),
+        Some(out),
+        &ExportOptions::default(),
+    )
+    .map(|_| ())
+}
+
+fn package(run: Run, out: Option<&Path>, opts: &ExportOptions<'_>) -> Result<PathBuf, String> {
+    super::results::check_saved(&run)?;
+    if run.id.0.is_empty()
+        || run.id.0.contains(['/', '\\', ':'])
+        || run.id.0.chars().any(char::is_control)
+    {
+        return Err("Invalid archive run ID".into());
+    }
     let attachments = attachment_names(opts.attachments)?;
-    let run = fetch_with_capture(run_id, opts.include_responses).map_err(|err| err.to_string())?;
+
     let run = if opts.include_prompt {
         run
     } else {
         redact_prompt_material(run)
     };
+    let run_id = &run.id.0;
     let responses = run
         .cases
         .iter()
@@ -612,13 +687,26 @@ pub(crate) fn export_run_artifact_with(
     let out_path = out
         .map(|path| path.to_path_buf())
         .unwrap_or_else(|| PathBuf::from(format!("agentcarousel-evidence-{run_id}.tar.gz")));
-    let archive = fs::File::create(&out_path).map_err(|err| err.to_string())?;
-    let encoder = GzEncoder::new(archive, Compression::default());
+    let mut archive = temporary(&out_path)?;
+    let encoder = GzEncoder::new(&mut archive, Compression::default());
     let mut tar = Builder::new(encoder);
     tar.append_dir_all(format!("agentcarousel-evidence-{run_id}"), &root)
         .map_err(|err| err.to_string())?;
-    tar.finish().map_err(|err| err.to_string())?;
+    tar.into_inner()
+        .and_then(|gz| gz.finish())
+        .map_err(|e| e.to_string())?;
+    archive
+        .persist_noclobber(&out_path)
+        .map_err(|e| e.to_string())?;
     Ok(out_path)
+}
+
+pub(super) fn temporary(out: &Path) -> Result<tempfile::NamedTempFile, String> {
+    let parent = out.parent().ok_or("missing output directory")?;
+    if parent.is_symlink() {
+        return Err("refusing linked output directory".into());
+    }
+    tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())
 }
 
 /// Withhold prompt text from an exported run (spec INV-7): replace every system-role input
@@ -653,14 +741,24 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     use std::fmt::Write as _;
     let mut md = String::new();
 
-    let skill = run.skill_or_agent.as_deref().unwrap_or("unknown");
+    let text = |v: &str| {
+        diagnostic(v)
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('`', "&#96;")
+            .replace('[', "&#91;")
+            .replace(']', "&#93;")
+            .replace('|', "&#124;")
+    };
+    let skill = text(run.skill_or_agent.as_deref().unwrap_or("unknown"));
     let _ = writeln!(md, "# agentcarousel Evidence Report — {skill}");
     let _ = writeln!(md);
-    let _ = writeln!(md, "**Run ID:** {}", run.id.0);
+    let _ = writeln!(md, "**Run ID:** {}", text(&run.id.0));
     if let Some(cmd_line) = run.summary.command_line.as_ref() {
-        let _ = writeln!(md, "**Command:** `{cmd_line}`");
+        let _ = writeln!(md, "**Command:** `{}`", text(cmd_line));
     } else {
-        let _ = writeln!(md, "**Command:** {}", run.command);
+        let _ = writeln!(md, "**Command:** {}", text(&run.command));
     }
     let _ = writeln!(
         md,
@@ -677,7 +775,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     let _ = writeln!(
         md,
         "**agentcarousel version:** {}",
-        run.agentcarousel_version
+        text(&run.agentcarousel_version)
     );
     let _ = writeln!(md);
 
@@ -685,20 +783,30 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     let _ = writeln!(md, "## Summary");
     let _ = writeln!(md);
 
-    let result_icon = if s.total > 0 && s.passed == s.total {
-        "✅"
-    } else if s.failed > 0 || s.errored > 0 || s.timed_out > 0 {
-        "❌"
+    let ui = Layout::plain(100);
+    if let Some(report) = &s.reliability {
+        for line in super::results::display(report, ui).lines() {
+            let _ = writeln!(md, "    {line}");
+        }
     } else {
-        "⚠️"
-    };
-    let pass_rate_pct = s.pass_rate * 100.0;
-    let _ = writeln!(
-        md,
-        "{result_icon} **{}/{} passed** ({pass_rate_pct:.1}%)",
-        s.passed, s.total
-    );
-    let _ = writeln!(md);
+        let result_icon = if s.total > 0 && s.passed == s.total {
+            "✅"
+        } else if s.failed > 0 || s.errored > 0 || s.timed_out > 0 {
+            "❌"
+        } else {
+            "⚠️"
+        };
+
+        let _ = writeln!(
+            md,
+            "{result_icon} **{}/{} passed** {}",
+            s.passed,
+            s.total,
+            ui.rate(s.passed as u64, s.total as u64)
+        );
+        let _ = writeln!(md);
+    }
+    let _ = writeln!(md, "\n### Recorded case statuses (including exclusions)\n");
     let _ = writeln!(md, "| Metric | Value |");
     let _ = writeln!(md, "|--------|-------|");
     let _ = writeln!(md, "| Total | {} |", s.total);
@@ -727,30 +835,35 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     }
     let _ = writeln!(md);
 
+    let token_pair = |input: Option<u64>, output: Option<u64>| {
+        let count = |v: Option<u64>| v.map_or_else(|| "unavailable".to_owned(), |n| n.to_string());
+        (input.is_some() || output.is_some())
+            .then(|| format!("{} in / {} out", count(input), count(output)))
+    };
     // Models section
     if s.generator_model.is_some() || s.judge_model.is_some() {
         let _ = writeln!(md, "### Models");
         let _ = writeln!(md);
         if let Some(gen_model) = s.generator_model.as_ref() {
-            let gen_tokens = match (s.tokens_in, s.tokens_out) {
-                (Some(i), Some(o)) => format!("  ({i} in / {o} out tokens)"),
-                _ => String::new(),
-            };
+            let gen_tokens = token_pair(s.tokens_in, s.tokens_out)
+                .map(|pair| format!("  ({pair} tokens)"))
+                .unwrap_or_default();
             let gen_cost = s
                 .gen_cost_usd
                 .map(|c| format!("  · ${c:.4}"))
                 .unwrap_or_default();
+            let gen_model = text(gen_model);
             let _ = writeln!(md, "- **Generator:** `{gen_model}`{gen_tokens}{gen_cost}");
         }
         if let Some(judge_model) = s.judge_model.as_ref() {
-            let judge_tokens = match (s.judge_tokens_in, s.judge_tokens_out) {
-                (Some(i), Some(o)) => format!("  ({i} in / {o} out tokens)"),
-                _ => String::new(),
-            };
+            let judge_tokens = token_pair(s.judge_tokens_in, s.judge_tokens_out)
+                .map(|pair| format!("  ({pair} tokens)"))
+                .unwrap_or_default();
             let judge_cost = s
                 .judge_cost_usd
                 .map(|c| format!("  · ${c:.4}"))
                 .unwrap_or_default();
+            let judge_model = text(judge_model);
             let _ = writeln!(md, "- **Judge:** `{judge_model}`{judge_tokens}{judge_cost}");
         }
         if let Some(total_cost) = s.total_cost_usd {
@@ -758,11 +871,11 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
         }
         let _ = writeln!(md);
     } else {
-        if let (Some(gin), Some(gout)) = (s.tokens_in, s.tokens_out) {
-            let _ = writeln!(md, "- Generator tokens: {gin} in / {gout} out");
+        if let Some(pair) = token_pair(s.tokens_in, s.tokens_out) {
+            let _ = writeln!(md, "- Generator tokens: {pair}");
         }
-        if let (Some(jin), Some(jout)) = (s.judge_tokens_in, s.judge_tokens_out) {
-            let _ = writeln!(md, "- Judge tokens: {jin} in / {jout} out");
+        if let Some(pair) = token_pair(s.judge_tokens_in, s.judge_tokens_out) {
+            let _ = writeln!(md, "- Judge tokens: {pair}");
         }
         if let Some(cost) = s.gen_cost_usd {
             let _ = writeln!(md, "- Generator cost: ${cost:.4}");
@@ -829,7 +942,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
     let _ = writeln!(md);
 
     for case in &run.cases {
-        let id = &case.case_id.0;
+        let id = text(&case.case_id.0);
         let (status_icon, status_label) = match case.status {
             CaseStatus::Passed => ("✅", "Passed"),
             CaseStatus::Failed => ("❌", "Failed"),
@@ -863,7 +976,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
                 };
                 let _ = writeln!(md, "**[{role}]**");
                 for line in msg.content.trim().lines() {
-                    let _ = writeln!(md, "> {line}");
+                    let _ = writeln!(md, "> {}", text(line));
                 }
                 let _ = writeln!(md);
             }
@@ -875,7 +988,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
                 let _ = writeln!(md, "**Agent replied:**");
                 let _ = writeln!(md);
                 for line in reply.lines() {
-                    let _ = writeln!(md, "> {line}");
+                    let _ = writeln!(md, "> {}", text(line));
                 }
                 let _ = writeln!(md);
             }
@@ -898,7 +1011,9 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
                     let _ = writeln!(
                         md,
                         "| {icon} | {} | {:.2} | {:.2} |",
-                        rs.rubric_id, rs.score, rs.weight
+                        text(&rs.rubric_id),
+                        rs.score,
+                        rs.weight
                     );
                 }
                 let _ = writeln!(md);
@@ -906,7 +1021,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
             if let Some(rationale) = scores.judge_rationale.as_ref() {
                 let rationale = rationale.trim();
                 if !rationale.is_empty() {
-                    let _ = writeln!(md, "**Judge:** {rationale}");
+                    let _ = writeln!(md, "**Judge:** {}", text(rationale));
                     let _ = writeln!(md);
                 }
             }
@@ -925,7 +1040,7 @@ fn render_markdown_report(run: &Run, metrics_section: &str) -> String {
 
         if let Some(err) = case.error.as_ref() {
             if !err.is_empty() {
-                let _ = writeln!(md, "**Error:** {err}");
+                let _ = writeln!(md, "**Error:** {}", text(err));
                 let _ = writeln!(md);
             }
         }
@@ -952,9 +1067,16 @@ fn fixture_schema_sha256() -> String {
 }
 
 pub(super) fn sha256_file_hex(path: &Path) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|err| err.to_string())?;
+    let mut file = fs::File::open(path).map_err(|err| err.to_string())?;
     let mut hasher = Sha256::new();
-    hasher.update(&bytes);
+    let mut buf = [0u8; 16384];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
     Ok(format!("sha256:{}", hex_lower(hasher.finalize().as_ref())))
 }
 

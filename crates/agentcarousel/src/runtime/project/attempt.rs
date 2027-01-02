@@ -127,6 +127,7 @@ impl Runner<'_> {
         };
         let target = Selected::default();
         let driver = Driver {
+            current: &|| p.current(),
             catalog: &p.catalog,
             backend,
             mode,

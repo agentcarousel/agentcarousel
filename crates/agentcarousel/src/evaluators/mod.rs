@@ -8,7 +8,7 @@ mod golden;
 mod judge;
 pub mod outcome;
 mod process;
-mod rules;
+pub(crate) mod rules;
 mod trait_def;
 
 pub use golden::{

@@ -67,7 +67,8 @@ fn load_results(args: &Results) -> Result<Run, Failure> {
         if value["ok"] == true && value.get("data").is_some() {
             value = value["data"].take();
         }
-        let run = serde_json::from_value(value).map_err(unreadable)?;
+        let run: Run = serde_json::from_value(value).map_err(unreadable)?;
+        reporters::policy::check_run(&run.id.0).map_err(unreadable)?;
         return Ok(reporters::prepare_run(run, args.require_outcomes));
     }
     let cfg = config::load_config(args.config.as_deref()).map_err(|_| Failure {

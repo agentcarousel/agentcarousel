@@ -325,7 +325,7 @@ fn compare_validates_limits_before_looking_up_runs() {
             .current_dir(dir)
             .env("HOME", dir)
             .env("XDG_CONFIG_HOME", dir)
-            .args(["carousel", "--replay", "--json"])
+            .args(["carousel", "--offline", "--suite", "fixtures", "--json"])
             .assert()
             .code(3);
     }
@@ -514,5 +514,196 @@ fn compare_finds_the_previous_matching_skill_beyond_unrelated_runs() {
         db.execute("DELETE FROM runs WHERE id='base'", []).unwrap();
         let missing = compare(dir, &["current"], 5);
         assert_eq!(missing["error"]["code"], "no_baseline");
+    }
+}
+
+#[test]
+fn compare_fails_when_an_unscored_test_stops_passing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save(dir, "passing", &[case("demo/check", "passed")]);
+    save(dir, "failing", &[case("demo/check", "failed")]);
+    compare(dir, &["tag", "passing", "--name", "reference"], 0);
+    let result = compare(dir, &["--latest", "--baseline", "reference"], 1);
+    let data = &result["data"];
+    assert_eq!(result["ok"], true);
+    assert_eq!(data["pass_rate_delta"], -1.0);
+    assert_eq!(data["regression"], true);
+    assert_eq!(data["cases"][0]["regression"], true);
+    assert_eq!(data["cases"][0]["pass_rate_delta"], -1.0);
+    assert!(data["overall_effectiveness_delta"].is_null());
+    assert!(data["cases"][0]["delta"].is_null());
+    assert_eq!(data["samples_current"], json!([]));
+    assert!(data["p_value"].is_null());
+
+    for id in ["passing", "failing"] {
+        let result = compare(dir, &[id, "--baseline", "failing"], 0);
+        assert_eq!(result["data"]["regression"], false);
+    }
+    let at_limit = compare(
+        dir,
+        &["failing", "--baseline", "passing", "--threshold", "1"],
+        0,
+    );
+    assert_eq!(at_limit["data"]["regression"], false);
+}
+
+#[cfg(feature = "dashboard")]
+#[test]
+fn dashboard_uses_project_gate() {
+    use std::{net::TcpListener, time::Duration};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    save(root, "start", &[counted(5, 5)]);
+    save(root, "end", &[counted(1, 5)]);
+    save(root, "other", &[case("z", "passed")]);
+    compare(root, &["tag", "start", "--name", "reference"], 0);
+    std::fs::write(
+        root.join("agentcarousel.toml"),
+        "[report]\nregression_threshold = 0.2\n",
+    )
+    .unwrap();
+    let expected = compare(root, &["end", "--baseline", "reference"], 1);
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .args(["dashboard", "--port", &addr.port().to_string()])
+        .spawn()
+        .unwrap();
+    use agentcarousel::core::tls::{blocking_client_builder, Policy};
+    let client = blocking_client_builder(Policy::RequirePq)
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let get = |id: &str| {
+        client
+            .get(format!("http://{addr}/api/compare?a=reference&b={id}"))
+            .send()
+    };
+    let mut result = get("end");
+    for _ in 0..80 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        result = get("end");
+    }
+    let disjoint = get("other");
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(result.unwrap().json::<Value>().unwrap(), expected["data"]);
+    assert_eq!(disjoint.unwrap().status().as_u16(), 422);
+}
+
+fn history_cli(dir: &Path, args: &[&str], code: i32) -> Value {
+    let result = Command::cargo_bin("agc")
+        .unwrap()
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_HISTORY_DB", dir.join("history.db"))
+        .args(args)
+        .arg("--json")
+        .assert()
+        .code(code);
+    let output = result.get_output();
+    assert!(!output.stdout.contains(&27) && !output.stderr.contains(&27));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn history_window_rejects_damage_before_filtering() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir_all(dir.join("fixtures/demo")).unwrap();
+    std::fs::write(
+        dir.join("fixtures/demo/cases.yaml"),
+        "schema_version: 1
+skill_or_agent: demo
+cases:
+- id: demo/check
+  input:
+    messages:
+    - role: user
+      content: hello
+  expected:
+    output:
+    - kind: equals
+      value: done
+",
+    )
+    .unwrap();
+    let commands: &[&[&str]] = &[
+        &["metrics"],
+        &["metrics", "--skill", "demo"],
+        &["compliance", "report", "--all-models", "--skill", "demo"],
+        &["compliance", "gaps", "--all-models"],
+    ];
+    for args in commands {
+        let empty = history_cli(dir, args, 0);
+        assert_eq!(empty["ok"], true);
+        if args[0] == "metrics" {
+            assert_eq!(empty["data"]["analysis_window_runs"], 0);
+        }
+    }
+    save(dir, "older", &[case("a", "passed")]);
+    save(dir, "candidate", &[case("a", "passed")]);
+    save(dir, "newer", &[case("a", "failed")]);
+    let db = Connection::open(dir.join("history.db")).unwrap();
+    db.execute("UPDATE runs SET run_json=json_set(run_json,'$.skill_or_agent','other') WHERE id='candidate'",[]).unwrap();
+    for (args, expected) in [(commands[0], 3), (commands[1], 2)] {
+        assert_eq!(
+            history_cli(dir, args, 0)["data"]["analysis_window_runs"],
+            expected
+        );
+    }
+    let original: String = db
+        .query_row("SELECT run_json FROM runs WHERE id='candidate'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    for (expression, reason) in [
+        (
+            "json_set(?1,'$.id','private-other-id')",
+            "conflicting run ID",
+        ),
+        ("CAST(?1 AS BLOB)", "storage type"),
+        ("substr(?1,1,4)", "Invalid run JSON"),
+        ("json_remove(?1,'$.summary')", "Invalid run JSON"),
+    ] {
+        db.execute(
+            &format!("UPDATE runs SET run_json={expression} WHERE id='candidate'"),
+            [&original],
+        )
+        .unwrap();
+        let snapshot = || {
+            db.query_row(
+                "SELECT typeof(run_json),hex(run_json) FROM runs WHERE id='candidate'",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .unwrap()
+        };
+        let before = snapshot();
+        for args in commands {
+            let error = history_cli(dir, args, 4);
+            assert_eq!(error["error"]["code"], "history_error");
+            assert!(
+                error["error"]["message"].as_str().unwrap().contains(reason),
+                "{error}"
+            );
+            assert!(error.get("data").is_none());
+            assert!(!error.to_string().contains("private-other-id"));
+        }
+        let limited = history_cli(dir, &["metrics", "--skill", "demo", "--limit", "1"], 0);
+        assert_eq!(limited["data"]["analysis_window_runs"], 1);
+        assert_eq!(snapshot(), before);
     }
 }

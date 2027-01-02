@@ -65,7 +65,7 @@ fn transport(error: reqwest::Error) -> Error {
 }
 
 // Accept explicit private addresses without resolving arbitrary DNS names.
-fn local_host(url: &Url) -> bool {
+pub(crate) fn local_host(url: &Url) -> bool {
     match url.host_str().unwrap_or_default() {
         "localhost" => true,
         host => match host.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -157,7 +157,7 @@ fn canonical_digest(digest: String) -> String {
     }
 }
 
-fn cloud_name(id: &str) -> bool {
+pub(crate) fn cloud_name(id: &str) -> bool {
     id.to_ascii_lowercase().contains("cloud")
 }
 
@@ -243,6 +243,16 @@ impl Ollama {
         body: Option<Value>,
         limit: usize,
     ) -> Result<T, Error> {
+        let bytes = self.request_bytes(path, body, limit).await?;
+        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)
+    }
+
+    async fn request_bytes(
+        &self,
+        path: &str,
+        body: Option<Value>,
+        limit: usize,
+    ) -> Result<Vec<u8>, Error> {
         let mut url = self.server.clone();
         url.set_path(path);
         let request = match body {
@@ -270,7 +280,7 @@ impl Ollama {
         if fields.contains_key("error") {
             return Err(Error::Provider);
         }
-        serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)
+        Ok(bytes)
     }
 
     /// Preserve server order. Cloud entries cannot be selected, even under a

@@ -12,6 +12,16 @@ use api::AppState;
 pub use api::ReviewAnnotation;
 
 pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Result<(), String> {
+    serve_with_threshold(port, db_path, dev_mode, 0.05).await
+}
+
+/// Use the CLI's validated project threshold (fraction from zero to one).
+pub(crate) async fn serve_with_threshold(
+    port: u16,
+    db_path: Option<PathBuf>,
+    dev_mode: bool,
+    threshold: f64,
+) -> Result<(), String> {
     let (tx, _rx) = broadcast::channel::<String>(32);
     let tx = Arc::new(tx);
 
@@ -33,6 +43,7 @@ pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Resul
     let state = Arc::new(AppState {
         event_tx: tx,
         reviews_path,
+        threshold,
         dev_mode,
     });
 
@@ -55,7 +66,17 @@ pub async fn serve(port: u16, db_path: Option<PathBuf>, dev_mode: bool) -> Resul
         .with_state(state)
         .layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                crate::reporters::HISTORY_DB.scope(Some(db.clone()), next.run(request))
+                let path = db.clone();
+                async move {
+                    let mut response = crate::reporters::HISTORY_DB
+                        .scope(Some(path), next.run(request))
+                        .await;
+                    response.headers_mut().insert(
+                        axum::http::header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("no-store"),
+                    );
+                    response
+                }
             },
         ));
 

@@ -20,15 +20,14 @@ pub struct UpdateArgs {
     /// Skip the confirmation prompt (useful for CI/non-interactive shells).
     #[arg(short = 'y', long)]
     pub yes: bool,
-    /// Ignored. Kept so 0.9.x scripts that pass `--feature dashboard` still parse.
+    /// Accepted but ignored.
     #[arg(long = "feature", value_name = "FEATURE", hide = true)]
     pub features: Vec<String>,
 }
 
-/// Printed after any failed update. Installs from 0.12.x and earlier cannot print this
-/// themselves: they look for an `agentcarousel` file in the archive and fail on 0.13.0.
+/// Recovery instructions after a failed update.
 const REINSTALL_HELP: &str = "\
-If `agc update` keeps failing (for example on a version older than 0.13), reinstall instead:
+If `agc update` keeps failing, reinstall with your package manager.
   Homebrew:  brew update && brew upgrade agentcarousel
   Installer: curl -fsSL https://install.agentcarousel.com | sh
   Cargo:     cargo install agentcarousel --locked --force
@@ -73,7 +72,7 @@ fn update(args: UpdateArgs, json: bool) -> Result<(&'static str, String), String
     let latest = tag.trim_start_matches('v');
 
     if !args.features.is_empty() {
-        eprintln!("note: --feature is ignored; release binaries no longer include the dashboard.");
+        eprintln!("Ignoring --feature. The installer uses one binary.");
     }
     if current == latest {
         if !json {

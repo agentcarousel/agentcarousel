@@ -1,3 +1,5 @@
+pub(crate) mod policy;
+pub(super) mod reservation;
 use crate::core::Run;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -13,6 +15,16 @@ pub struct RunListing {
 
 #[derive(Debug, Error)]
 pub enum HistoryError {
+    #[error("History incomplete · at least 1 unreadable run. {0}")]
+    Incomplete(&'static str),
+    #[error("History unavailable. Check current exclusions and recovery permission.")]
+    Withheld,
+    #[error("History destination conflicts with private storage. Check settings and permissions.")]
+    PrivateDestination,
+    #[error("Run ID already used or unavailable. Choose a new run ID.")]
+    UsedId,
+    #[error("Archive conflicts with local history. Keep the original and verify the selected project and run ID.")]
+    ArchiveConflict,
     #[error("Run '{0}' not found in history database.")]
     NotFound(String),
     #[error("Run prefix '{0}' matches multiple runs. Use the full run ID.")]
@@ -46,27 +58,60 @@ pub enum HistoryError {
     ParseError { source: serde_json::Error },
 }
 
+/// Save a new result once. A reused ID, including an interrupted run, is rejected.
 pub fn persist_run(run: &Run) -> Result<(), HistoryError> {
-    let conn = open_connection()?;
-    ensure_runs_table(&conn)?;
-    ensure_tags_table(&conn)?;
+    reservation::Reservation::start(&run.id.0, run.runner_offline)?.finish(run)
+}
+
+fn insert_run(conn: &Connection, run: &Run) -> Result<(), HistoryError> {
+    super::schema::install(conn, super::schema::ORIGINS)?;
     let json = serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
     // Check and write in one statement. A deleted tag target must not silently
     // acquire new contents either.
     if conn.execute(
-        "INSERT OR REPLACE INTO runs (id, started_at, run_json)
+        "INSERT INTO runs (id, started_at, run_json)
          SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM run_tags WHERE run_id = ?1)",
         params![run.id.0, run.started_at.to_rfc3339(), json],
     )? == 0
     {
         return Err(HistoryError::TaggedRun(run.id.0.clone()));
     }
+    conn.execute(
+        "INSERT INTO run_labels_v1(run_id,started_at,workload) VALUES (?1, ?2, ?3)",
+        params![
+            run.id.0,
+            run.started_at.to_rfc3339(),
+            super::inference::workload()
+        ],
+    )?;
     Ok(())
 }
 
 pub fn list_runs(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
+    listings(&conn, limit)
+}
+
+/// Read existing keys newest first without creating a database or tables.
+/// A missing database is empty. Propagate access and decoding failures.
+pub(crate) fn inspect_keys(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
+    let path = history_path();
+    if !path
+        .try_exists()
+        .map_err(|source| HistoryError::OpenError {
+            path: path.clone(),
+            source,
+        })?
+    {
+        return Ok(vec![]);
+    }
+    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|source| HistoryError::ConnectError { path, source })?;
+    listings(&conn, limit)
+}
+
+fn listings(conn: &Connection, limit: usize) -> Result<Vec<RunListing>, HistoryError> {
     let mut stmt = conn
         .prepare("SELECT id, started_at FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
         .map_err(|source| HistoryError::QueryError { source })?;
@@ -83,38 +128,65 @@ pub fn list_runs(limit: usize) -> Result<Vec<RunListing>, HistoryError> {
         })
         .map_err(|source| HistoryError::QueryError { source })?;
 
-    rows.collect::<Result<_, _>>()
-        .map_err(|source| HistoryError::QueryError { source })
+    let policy = policy::Policy::load()?;
+    rows.map(|row| {
+        let row = row?;
+        policy.stored(conn, &row.id)?;
+        Ok(row)
+    })
+    .collect()
 }
 
 pub fn list_full_runs(limit: usize) -> Result<Vec<Run>, HistoryError> {
-    let conn = open_connection()?;
-    ensure_runs_table(&conn)?;
-    let mut stmt = conn
-        .prepare("SELECT run_json FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1")
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let rows = stmt
-        .query_map([limit as i64], |row| row.get::<_, String>(0))
-        .map_err(|source| HistoryError::QueryError { source })?;
-    rows.flatten().map(|json| parse_stored_run(&json)).collect()
+    history_window(None, limit)
 }
 
-/// Like `list_full_runs` but filters to a specific skill before applying the limit,
-/// so `limit` means "most recent N runs for this skill" rather than "N global runs that happen to match".
+/// The limit counts matching runs. Validate each candidate before filtering.
 pub fn list_full_runs_by_skill(skill: &str, limit: usize) -> Result<Vec<Run>, HistoryError> {
+    history_window(Some(skill), limit)
+}
+
+fn history_window(skill: Option<&str>, limit: usize) -> Result<Vec<Run>, HistoryError> {
+    use HistoryError::Incomplete;
     let conn = open_connection()?;
     ensure_runs_table(&conn)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT run_json FROM runs \
-             WHERE json_extract(run_json, '$.skill_or_agent') = ?1 \
-             ORDER BY started_at DESC, rowid DESC LIMIT ?2",
-        )
-        .map_err(|source| HistoryError::QueryError { source })?;
-    let rows = stmt
-        .query_map(params![skill, limit as i64], |row| row.get::<_, String>(0))
-        .map_err(|source| HistoryError::QueryError { source })?;
-    rows.flatten().map(|json| parse_stored_run(&json)).collect()
+    let policy = policy::Policy::load()?;
+    // Sort only keys, then read payloads in the same SQLite snapshot.
+    let mut stmt = conn.prepare(
+        "SELECT rowid, id, started_at FROM runs ORDER BY started_at DESC, rowid DESC LIMIT ?1",
+    )?;
+    let mut payload = conn.prepare("SELECT run_json FROM runs WHERE rowid = ?1")?;
+    let bound = if skill.is_some() {
+        -1
+    } else {
+        i64::try_from(limit).unwrap_or(-1)
+    };
+    let mut rows = stmt.query([bound])?;
+    let mut runs = Vec::new();
+    while runs.len() < limit {
+        let Some(row) = rows.next()? else { break };
+        let id: String = row.get(1).map_err(|_| Incomplete("Invalid history key."))?;
+        policy.stored(&conn, &id)?;
+        let time: String = row.get(2).map_err(|_| Incomplete("Invalid start time."))?;
+        DateTime::parse_from_rfc3339(&time).map_err(|_| Incomplete("Invalid start time."))?;
+        let json: String = payload
+            .query_row([row.get::<_, i64>(0)?], |r| r.get(0))
+            .map_err(|e| match e {
+                rusqlite::Error::InvalidColumnType(..)
+                | rusqlite::Error::FromSqlConversionFailure(..) => {
+                    Incomplete("Invalid run storage type or encoding.")
+                }
+                other => other.into(),
+            })?;
+        let run = parse_stored_run(&json).map_err(|_| Incomplete("Invalid run JSON."))?;
+        if run.id.0 != id || id.trim().is_empty() || id.chars().any(char::is_control) {
+            return Err(Incomplete("Invalid or conflicting run ID."));
+        }
+        if skill.is_none() || run.skill_or_agent.as_deref() == skill {
+            runs.push(run);
+        }
+    }
+    Ok(runs)
 }
 
 /// Returns the most recent run for `skill_or_agent` that is older than `before_run_id`.
@@ -150,22 +222,22 @@ pub fn tag_run(name: &str, run_id: &str) -> Result<(), HistoryError> {
 pub(crate) fn tag_with_pin(
     name: &str,
     run_id: &str,
-    restored: Option<&Run>,
+    restored: Option<&(Run, String)>,
     pin: impl FnOnce(&str) -> Result<Option<PathBuf>, String>,
 ) -> Result<String, HistoryError> {
+    if let Some((run, digest)) = restored {
+        if policy::archive(&run.id.0, digest)? && !super::grant::prepare(&history_path()) {
+            return Err(HistoryError::Withheld);
+        }
+    }
     let mut conn = open_connection()?;
     ensure_runs_table(&conn)?;
-    let tx = conn.transaction()?;
-    if let Some(run) = restored {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some((run, digest)) = restored {
         if run.id.0 != run_id {
             return Err(HistoryError::MismatchedId(run_id.into()));
         }
-        let json =
-            serde_json::to_string(run).map_err(|source| HistoryError::ParseError { source })?;
-        tx.execute(
-            "INSERT OR IGNORE INTO runs (id, started_at, run_json) VALUES (?1, ?2, ?3)",
-            params![run_id, run.started_at.to_rfc3339(), json],
-        )?;
+        reservation::restore(&tx, run, digest)?;
     }
     let id = resolve_id(&tx, run_id)?;
     // Check that the selected row is readable before replacing an existing tag.
@@ -175,7 +247,9 @@ pub(crate) fn tag_with_pin(
         "INSERT OR REPLACE INTO run_tags (name, run_id) VALUES (?1, ?2)",
         params![name, id],
     )?;
-    if let Some(path) = pin(&id).map_err(HistoryError::Pin)? {
+    let marker = pin(&id).map_err(HistoryError::Pin)?;
+    policy::Policy::load()?.stored(&tx, &id)?;
+    if let Some(path) = marker {
         commit_pin(tx, path, &id)?;
     } else {
         tx.commit()?;
@@ -263,13 +337,17 @@ pub fn find_tagged_run(name: &str) -> Result<Option<String>, HistoryError> {
 
 fn tagged_id(conn: &Connection, name: &str) -> Result<Option<String>, HistoryError> {
     ensure_tags_table(conn)?;
-    Ok(conn
+    let found: Option<String> = conn
         .query_row(
             "SELECT run_id FROM run_tags WHERE name = ?1",
             [name],
             |row| row.get(0),
         )
-        .optional()?)
+        .optional()?;
+    if let Some(id) = &found {
+        policy::check_run(id)?;
+    }
+    Ok(found)
 }
 
 /// Inspect one exact ID without creating a database, migrating tables or
@@ -291,6 +369,7 @@ pub(crate) fn inspect_run(
     }
     let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|source| HistoryError::ConnectError { path, source })?;
+    policy::Policy::load()?.stored(&conn, id)?;
     let raw: Option<String> = conn
         .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -298,7 +377,13 @@ pub(crate) fn inspect_run(
         .optional()
         .map_err(|source| HistoryError::QueryError { source })?;
     raw.as_deref()
-        .map(|json| parse_with_capture(json, include))
+        .map(|json| {
+            let run = parse_with_capture(json, include)?;
+            if run.id.0 != id {
+                return Err(HistoryError::MismatchedId(id.into()));
+            }
+            Ok(run)
+        })
         .transpose()
 }
 
@@ -381,6 +466,7 @@ fn resolve_id(conn: &Connection, spec: &str) -> Result<String, HistoryError> {
 }
 
 fn read_exact(conn: &Connection, id: &str, include: bool) -> Result<Run, HistoryError> {
+    policy::Policy::load()?.stored(conn, id)?;
     let json: String = conn
         .query_row("SELECT run_json FROM runs WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -426,9 +512,8 @@ pub(crate) fn prepare_run(mut run: Run, include: bool) -> Run {
     run
 }
 
-/// Runs recorded before 0.14.0 could store a case as passed while one of its rubric items was
-/// decided by no check or judge. Hold such a case at `NeedsHumanReview` and correct the summary,
-/// so reports, metrics, OSCAL and evidence built from the run agree.
+/// Hold cases with undecided rubric items for human review.
+/// Keep summaries, reports and exported evidence consistent.
 fn hold_undecided_cases(run: &mut Run) {
     use crate::core::{CaseStatus, OverallStatus};
     let mut held = 0;
@@ -458,14 +543,34 @@ fn hold_undecided_cases(run: &mut Run) {
 }
 
 fn open_connection() -> Result<Connection, HistoryError> {
-    let path = history_path();
+    open_path(&history_path())
+}
+
+pub(super) fn measurement_connection(path: &std::path::Path) -> Result<Connection, HistoryError> {
+    open_path(path)
+}
+
+fn open_path(path: &std::path::Path) -> Result<Connection, HistoryError> {
+    if policy::Policy::load()?.recovery_destination(path) && !super::grant::prepare(path) {
+        return Err(HistoryError::Withheld);
+    }
+    if let Some(root) = env::var_os("AGENTCAROUSEL_PRIVATE_ROOT") {
+        if path.parent() != Some(std::path::Path::new(&root)) || !super::grant::prepare(path) {
+            return Err(HistoryError::PrivateDestination);
+        }
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| HistoryError::OpenError {
             path: parent.to_path_buf(),
             source,
         })?;
     }
-    Connection::open(path.clone()).map_err(|source| HistoryError::ConnectError { path, source })
+    let db = Connection::open(path).map_err(|source| HistoryError::ConnectError {
+        path: path.to_owned(),
+        source,
+    })?;
+    super::schema::foreign_keys(&db)?;
+    Ok(db)
 }
 
 tokio::task_local! {
@@ -487,7 +592,7 @@ pub(crate) fn history_path() -> PathBuf {
     }
 }
 
-fn ensure_runs_table(conn: &Connection) -> Result<(), HistoryError> {
+pub(super) fn ensure_runs_table(conn: &Connection) -> Result<(), HistoryError> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY,

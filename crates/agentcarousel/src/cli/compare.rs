@@ -1,3 +1,4 @@
+mod scope;
 use crate::core::{CaseResult, CaseStatus};
 use crate::reporters::{
     fetch_baseline, fetch_run, find_previous_run, list_runs, tag_with_pin, HistoryError,
@@ -12,9 +13,9 @@ use super::GlobalOptions;
 
 /// Check whether a new run is better or worse than a saved baseline.
 ///
-/// agc compare looks at pass rate, effectiveness scores, and per-case status changes between two runs and reports any regressions. Use it as a CI gate to catch quality drops before they reach production.
+/// Compare the stable baseline with the latest eligible full run, or select two run IDs.
 ///
-/// Use `agc compare tag` to save a run as a named baseline, then compare future runs against it.
+/// Choose a reviewed baseline with `agc compare tag RUN_ID --name stable`.
 #[derive(Debug, Parser)]
 #[command(
     after_help = "Exit Codes\n  0  no regression detected (or improvement)\n  1  regression exceeds threshold\n  2  invalid comparison or no comparable cases\n  3  invalid configuration\n  4  runtime error (disk, database)\n  5  run or tag not found in history"
@@ -74,6 +75,9 @@ enum CompareCommand {
 
 #[derive(Debug, Serialize)]
 pub struct CompareResult {
+    /// Checked plans, or null for aggregate-only history. Raw deltas alone
+    /// cannot establish a full comparison. See docs/results.md.
+    scope: Option<scope::Scope>,
     pub baseline_run_id: String,
     pub current_run_id: String,
     pub skill_or_agent: Option<String>,
@@ -141,20 +145,50 @@ fn run_tag(run_id: &str, name: &str, globals: &GlobalOptions) -> i32 {
         )
         .print();
     } else {
-        println!("tagged run {id} as '{name}'");
+        println!(
+            "tagged run {} as '{}'",
+            super::view::safe(&id),
+            super::view::safe(name)
+        );
     }
     ExitCode::Ok.as_i32()
 }
 
 fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions, threshold: f64) -> i32 {
+    let mut pins = vec![];
+    if args.baseline.is_none() && args.baseline_tag.is_none() {
+        pins = match super::workflow::stable_runs() {
+            Ok(v) => v,
+            Err(e) => return history_error(globals, "compare", HistoryError::Pin(e)),
+        };
+        if pins.is_empty() {
+            match fetch_baseline("stable", true, "") {
+                Ok(run) => pins.push((None, run)),
+                Err(HistoryError::NotFound(_)) => {}
+                Err(err) => return history_error(globals, "compare", err),
+            }
+        }
+    }
     let current = match resolve_current_run(args.run_id.as_deref(), globals) {
         Ok(r) => r,
         Err(code) => return code,
     };
 
-    let baseline = match resolve_baseline(&args, &current, globals) {
-        Ok(r) => r,
-        Err(code) => return code,
+    let (baseline, current) = if pins.is_empty() {
+        let baseline = match resolve_baseline(&args, &current, globals) {
+            Ok(r) => r,
+            Err(code) => return code,
+        };
+        (baseline, current)
+    } else {
+        match pinned_pair(pins, current, args.run_id.is_some()) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => {
+                emit_error(globals,"compare","no_eligible_run","No eligible run after the stable baseline.",vec!["Repeat the full plan with agc carousel or choose two IDs from agc history.".into()]);
+                return ExitCode::NotFound.as_i32();
+            }
+            Err(e) => return history_error(globals, "compare", e),
+        }
     };
 
     let result = match build_compare_result(&baseline, &current, threshold, args.significance) {
@@ -165,6 +199,22 @@ fn run_compare_runs(args: CompareArgs, globals: &GlobalOptions, threshold: f64) 
         }
     };
     if let Err(message) = result.require_comparable_cases() {
+        if let Some(scope) = &result.scope {
+            if globals.json {
+                let mut out = JsonOutput::err(
+                    "compare",
+                    JsonError::new(
+                        "no_comparable_cases",
+                        "No compatible observations. Repeat the original plan.",
+                    ),
+                );
+                out.data = serde_json::to_value(&result).ok();
+                out.print();
+            } else {
+                scope.print(&result)
+            }
+            return ExitCode::ValidationFailed.as_i32();
+        }
         emit_error(
             globals,
             "compare",
@@ -197,7 +247,12 @@ fn history_error(globals: &GlobalOptions, command: &'static str, err: HistoryErr
         HistoryError::NotFound(_) => ("run_not_found", ExitCode::NotFound),
         _ => ("runtime_error", ExitCode::RuntimeError),
     };
-    emit_error(globals, command, code, &err.to_string(), vec![]);
+    let suggestions = if matches!(err, HistoryError::NotFound(_)) {
+        vec!["Check agc history and select an existing run ID.".into()]
+    } else {
+        vec![]
+    };
+    emit_error(globals, command, code, &err.to_string(), suggestions);
     status.as_i32()
 }
 
@@ -215,7 +270,7 @@ fn resolve_current_run(
                 "compare",
                 "no_runs",
                 "No runs in history database.",
-                vec!["Run 'agc eval' first.".to_string()],
+                vec!["Run 'agc run' first.".to_string()],
             );
             ExitCode::NotFound.as_i32()
         })?;
@@ -229,17 +284,21 @@ fn resolve_baseline(
     globals: &GlobalOptions,
 ) -> Result<crate::core::Run, i32> {
     if let Some(spec) = args.baseline.as_ref().or(args.baseline_tag.as_ref()) {
-        return fetch_baseline(spec, args.baseline_tag.is_some(), &current.id.0)
-            .and_then(|run| {
-                if spec == "stable" {
-                    super::workflow::check_stable_tag().map_err(HistoryError::Pin)?;
-                }
-                Ok(run)
-            })
+        return selected_baseline(spec, args.baseline_tag.is_some(), &current.id.0)
             .map_err(|err| history_error(globals, "compare", err));
     }
 
-    // Auto-baseline: most recent prior run for same skill
+    if current.summary.reliability.is_some() {
+        emit_error(
+            globals,
+            "compare",
+            "no_baseline",
+            "No approved baseline. Choose a run from agc history.",
+            vec!["agc compare tag RUN_ID --name stable".into()],
+        );
+        return Err(ExitCode::NotFound.as_i32());
+    }
+    // Aggregate-only history. Auto-baseline: most recent prior run for same skill
     let skill = match current.skill_or_agent.as_deref() {
         Some(s) => s,
         None => {
@@ -287,7 +346,13 @@ fn effectiveness(case: &CaseResult) -> Option<f32> {
 }
 
 impl CompareResult {
-    pub(super) fn require_comparable_cases(&self) -> Result<(), String> {
+    pub(crate) fn require_comparable_cases(&self) -> Result<(), String> {
+        if self.scope.as_ref().is_some_and(scope::Scope::incompatible) {
+            return Err(
+                "No comparable cases under these settings. Restore the original evaluation plan."
+                    .into(),
+            );
+        }
         if self.comparable_cases == 0 {
             return Err(format!(
                 "No comparable cases between '{}' and '{}'. No case has a known pass rate or score in both runs.",
@@ -298,7 +363,7 @@ impl CompareResult {
     }
 }
 
-pub(super) fn build_compare_result(
+pub(crate) fn build_compare_result(
     baseline: &crate::core::Run,
     current: &crate::core::Run,
     threshold: f64,
@@ -325,6 +390,10 @@ pub(super) fn build_compare_result(
         .map(|c| (c.case_id.0.as_str(), c))
         .collect();
 
+    for run in [baseline, current] {
+        super::results::check_saved(run)?;
+    }
+    let scope = scope::Scope::assess(baseline, current);
     let mut cases = Vec::new();
     let mut samples_baseline: Vec<f64> = Vec::new();
     let mut samples_current: Vec<f64> = Vec::new();
@@ -334,6 +403,8 @@ pub(super) fn build_compare_result(
     let mut comparable_rates = baseline.cases.len() == current.cases.len();
 
     for case in &current.cases {
+        // Preserve raw per-ID CI gates (including new errors and unequal
+        // samples). Only scope.matched supports a behavioral comparison.
         let before = baseline_cases.get(case.case_id.0.as_str()).copied();
         let baseline_eff = before.and_then(effectiveness);
         let current_eff = effectiveness(case);
@@ -354,7 +425,12 @@ pub(super) fn build_compare_result(
             .unwrap_or_default();
         comparable_rates &= before.is_some_and(|b| contributes(b) == contributes(case))
             && (!contributes(case) || pass_rate_delta.is_some());
-        let regression = delta.is_some_and(|d| d < -threshold)
+        let critical_loss = before.is_some_and(|old| {
+            (old.critical || old.severity == Some(crate::core::Severity::P0))
+                && pass_rate_delta.is_some_and(|d| d < 0.)
+        });
+        let regression = critical_loss
+            || delta.is_some_and(|d| d < -threshold)
             || pass_rate_delta.is_some_and(|d| d < -threshold);
         cases.push(CaseCompare {
             behavior_change,
@@ -401,6 +477,11 @@ pub(super) fn build_compare_result(
     // Filtering a passing case out of a run can lower the summary pass rate
     // without any observed change in the cases that actually ran.
     let mut comparability_warnings = comparability(baseline, current);
+    if scope.as_ref().is_none_or(|s| !s.full) {
+        comparability_warnings.push(
+            "Comparison limited. Raw changes cannot establish full-suite improvement.".into(),
+        );
+    }
     if matched == 0
         && (baseline.summary.mean_effectiveness_score.is_some()
             || current.summary.mean_effectiveness_score.is_some())
@@ -421,6 +502,7 @@ pub(super) fn build_compare_result(
         .filter(|c| c.delta.is_some() || c.pass_rate_delta.is_some())
         .count();
     Ok(CompareResult {
+        scope,
         comparable_cases,
         comparability_warnings,
         baseline_run_id: baseline.id.0.clone(),
@@ -507,8 +589,14 @@ fn compare_attempts(before: &CaseResult, after: &CaseResult) -> (Option<f64>, Op
     )
 }
 
+const UNKNOWN_REVISION: &str =
+    "Serving revision unknown. Raw rates cannot establish a model change.";
+
 fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !a.runner_mock_only || !b.runner_mock_only {
+        warnings.push(UNKNOWN_REVISION.into());
+    }
     let left = a.subject.as_ref();
     let right = b.subject.as_ref();
     if left.map(|s| &s.fixture_files) != right.map(|s| &s.fixture_files) {
@@ -538,6 +626,10 @@ fn comparability(a: &crate::core::Run, b: &crate::core::Run) -> Vec<String> {
 }
 
 fn print_compare_terminal(result: &CompareResult) {
+    if let Some(scope) = &result.scope {
+        return scope.print(result);
+    }
+    println!("Comparison limited. Aggregate history cannot establish a full improvement.");
     let short_id = |id: &str| super::view::safe(&id.chars().take(8).collect::<String>());
     let skill = result.skill_or_agent.as_deref().unwrap_or("unknown");
     println!(
@@ -717,9 +809,93 @@ fn emit_error(
         )
         .print();
     } else {
-        eprintln!("error: {message}");
+        eprintln!("error: {}", super::view::safe(message));
         for s in &suggestions {
             eprintln!("  hint: {s}");
         }
     }
+}
+
+/// Freeze the selected IDs before scoring. An explicit current ID can be
+/// inspected even when limited. Automatic selection skips focused and
+/// incomplete runs, replay of fresh work and runs from other projects.
+fn pinned_pair(
+    pins: Vec<(Option<&str>, crate::core::Run)>,
+    current: crate::core::Run,
+    explicit: bool,
+) -> Result<Option<(crate::core::Run, crate::core::Run)>, HistoryError> {
+    let mut candidates = vec![current.id.0.clone()];
+    if !explicit {
+        candidates.extend(
+            list_runs(i64::MAX as usize)?
+                .into_iter()
+                .filter(|r| r.id != current.id.0)
+                .map(|r| r.id),
+        );
+    }
+    for id in candidates {
+        let run = if id == current.id.0 {
+            current.clone()
+        } else {
+            crate::reporters::inspect_run(crate::reporters::history_path(), &id, false)?
+                .ok_or_else(|| HistoryError::NotFound(id.clone()))?
+        };
+        if run.id.0 != id {
+            return Err(HistoryError::MismatchedId(id));
+        }
+        for (mode, base) in &pins {
+            let archived;
+            let run = if let Some(mode) = mode {
+                let Some(candidate) =
+                    super::workflow::project_candidate(&id, mode).map_err(HistoryError::Pin)?
+                else {
+                    continue;
+                };
+                archived = candidate;
+                &archived
+            } else {
+                &run
+            };
+            if base.id == run.id
+                || base.skill_or_agent != run.skill_or_agent
+                || (!explicit && base.started_at > run.started_at)
+            {
+                continue;
+            }
+            if let (Some(x), Some(y)) = (&base.summary.reliability, &run.summary.reliability) {
+                if x.source != y.source || x.modes.keys().ne(y.modes.keys()) {
+                    continue;
+                }
+                if !explicit
+                    && (x.counts.filtered != 0
+                        || y.counts.filtered != 0
+                        || y.counts.completed != y.counts.planned)
+                {
+                    continue;
+                }
+                for v in [base, run] {
+                    super::results::check_saved(v).map_err(HistoryError::Pin)?;
+                }
+                if !explicit && scope::Scope::assess(base, run).is_none_or(|v| !v.raw_pair) {
+                    continue;
+                }
+            } else if base.summary.reliability.is_some() != run.summary.reliability.is_some() {
+                continue;
+            }
+            return Ok(Some((base.clone(), run.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// Resolve once, requiring a committed stable tag and an exact stored target.
+pub(crate) fn selected_baseline(
+    spec: &str,
+    tag_only: bool,
+    current: &str,
+) -> Result<crate::core::Run, HistoryError> {
+    if spec == "stable" {
+        super::workflow::check_stable_tag().map_err(HistoryError::Pin)?;
+    }
+    fetch_baseline(spec, tag_only, current)
 }

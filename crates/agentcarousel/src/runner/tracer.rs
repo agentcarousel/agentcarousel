@@ -116,11 +116,8 @@ impl Tracer {
 
 /// Scrub secrets from case traces and free-text case errors.
 ///
-/// Provider and transport errors can echo request details (URLs, headers), and
-/// `CaseResult.error` is printed, persisted to history, exported in evidence
-/// packs, and uploaded with runs. Called when a run is assembled and again when
-/// a stored run is read back, so runs recorded by older versions (or before a
-/// pattern was added) are cleaned before they are shown, exported, or uploaded.
+/// Provider errors can include URLs and headers. Apply current patterns when
+/// assembling and reading runs, before displaying, saving or sharing results.
 pub fn scrub_case_results(results: &mut [CaseResult]) {
     let scrubber = SecretScrubber;
     let mut tracer = Tracer::new(scrubber);

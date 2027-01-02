@@ -98,3 +98,16 @@ pub(super) fn failure(
     eprintln!("error: {message}");
     status.as_i32()
 }
+
+pub(super) fn history_read_error(
+    command: &'static str,
+    json: bool,
+    error: crate::reporters::HistoryError,
+) -> i32 {
+    if json {
+        JsonOutput::err(command, JsonError::new("history_error", error.to_string())).print();
+    } else {
+        eprintln!("{} {error}", console::style("⚠").yellow().for_stderr());
+    }
+    super::exit_codes::ExitCode::RuntimeError.as_i32()
+}

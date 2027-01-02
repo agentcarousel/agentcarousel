@@ -1,6 +1,8 @@
 //! Project sources, runtime sessions and local execution.
 mod catalog;
 mod command;
+pub(crate) use command::Args as DirectoryArgs;
+pub(crate) use review::Kind;
 mod design;
 mod docker;
 mod driver;
@@ -11,12 +13,12 @@ use std::io::IsTerminal;
 mod pipeline;
 mod protocol;
 mod report;
+pub(crate) use report::{history_keys, saved};
 mod review;
 mod run;
 mod terminal;
 
-/// Route only the directory workflow. Let the existing parser handle legacy
-/// configurations, replay, adapter flags and commands not belonging to it.
+/// Route directory setup, discovery and review. Run arguments come from the CLI.
 pub(crate) fn run_project() -> Option<i32> {
     let argv = std::env::args_os()
         .map(|x| x.into_string().ok())
@@ -33,33 +35,42 @@ pub(crate) fn run_project() -> Option<i32> {
             return Some(code);
         }
     };
+    Some(execute(args))
+}
+/// Execute validated directory arguments, preserving the runtime exit and output.
+pub(crate) fn execute(args: DirectoryArgs) -> i32 {
     if args.no_color || std::env::var_os("NO_COLOR").is_some() {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);
     }
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .ok()?;
-    let (code, mut body) = match rt.block_on(async {
+    else {
+        return 4;
+    };
+    // Directory runs enter before the normal CLI history scope.
+    let (code, mut body) = match rt.block_on(crate::reporters::HISTORY_DB.scope(None, async {
         tokio::select! {
             response = command::execute(&args)=>response,
-            _ = cancelled()=>Err((4, "evaluation interrupted".into()))
+            _ = cancelled(), if args.action!="carousel"=>Err((4, "evaluation interrupted".into()))
         }
-    }) {
+    })) {
         Ok(value) => value,
         Err((code, message)) => (code, serde_json::json!({"error":message,"exit":code})),
     };
-    if args.history || !args.preview || !args.json {
+    if args.history || !args.preview {
         report::hide_local_details(&mut body);
     }
     if args.json || !std::io::stdout().is_terminal() {
         println!("{body}")
+    } else if body["status"] == "preview" {
+        // The typed preview was rendered before conversion to JSON.
     } else if let Some(error) = body["error"].as_str() {
+        use crate::cli::view::{Layout, Mark};
         eprintln!(
-            "{}  {}",
-            console::style("Error").red().bold(),
-            crate::cli::view::safe(error)
+            "{}",
+            Layout::stderr().status(Mark::Fail, &format!("Error  {error}"))
         );
     } else if !args.preview && body["next"] == "discover" {
         terminal::next(
@@ -78,6 +89,20 @@ pub(crate) fn run_project() -> Option<i32> {
         );
     } else if !args.preview && body["reviewed"] == true {
         terminal::next("Review complete", "agc carousel");
+    } else if body["status"] == "review_required" && body["planned"].is_number() {
+        let ui = crate::cli::view::Layout::stdout();
+        println!(
+            "{}\n  {}\n{}\n{}\n  {}",
+            ui.status(crate::cli::view::Mark::Warn, "Review required"),
+            ui.metadata(
+                body["message"]
+                    .as_str()
+                    .unwrap_or("Check the current plan.")
+            ),
+            ui.field("Planned executions", &body["planned"].to_string(), None),
+            ui.field("Started", "0", None),
+            ui.command("agc review")
+        );
     } else if !args.preview && (body["reviewed"] == false || body["status"] == "review_required") {
         println!("Review pending. Run agc review.");
     } else if !args.preview && body["stage"].is_string() {
@@ -87,13 +112,13 @@ pub(crate) fn run_project() -> Option<i32> {
     } else {
         println!("{}", report::text(&body));
     }
-    Some(code)
+    code
 }
 mod attempt;
 mod baseline;
 mod score;
 
-async fn cancelled() {
+pub(crate) async fn cancelled() {
     #[cfg(unix)]
     if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {

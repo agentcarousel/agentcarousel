@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::path::PathBuf;
 
-use crate::reporters::dashboard::serve;
+use crate::reporters::dashboard::serve_with_threshold;
 
 use super::exit_codes::ExitCode;
 use super::output::{JsonError, JsonOutput};
@@ -25,7 +25,7 @@ pub struct DashboardArgs {
     dev: bool,
 }
 
-pub fn run_dashboard(args: DashboardArgs, globals: &GlobalOptions) -> i32 {
+pub fn run_dashboard(args: DashboardArgs, globals: &GlobalOptions, threshold: f64) -> i32 {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_io()
         .enable_time()
@@ -46,7 +46,7 @@ pub fn run_dashboard(args: DashboardArgs, globals: &GlobalOptions) -> i32 {
     let port = args.port;
     let dev = args.dev;
 
-    if let Err(e) = runtime.block_on(serve(port, args.db, dev)) {
+    if let Err(e) = runtime.block_on(serve_with_threshold(port, args.db, dev, threshold)) {
         return super::output::failure(
             globals.json,
             "dashboard",

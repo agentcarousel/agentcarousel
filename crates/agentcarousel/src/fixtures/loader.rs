@@ -29,17 +29,16 @@ pub fn load_fixture(path: &Path) -> Result<FixtureFile, FixtureLoadError> {
     Ok(fixture)
 }
 
-/// Message for a rubric item that still carries `fuzzy`, removed in 0.14.0.
+/// Explain how to handle a criterion a check cannot fully decide.
 pub fn fuzzy_removed_message(case_id: &str, item_id: &str) -> String {
     format!(
-        "case {case_id}: rubric item {item_id} uses `fuzzy`, which was removed in agentcarousel 0.14.0. \
-         A check that covers only part of a criterion can no longer pass the item. Remove the item's \
-         auto_check: an item no check decides is marked needs_human_review, and its case is held until \
-         a qualified human decides"
+        "case {case_id}: rubric item {item_id} uses unsupported `fuzzy`. Omit `fuzzy`. \
+         If the check covers only part of the criterion, omit `auto_check` too. \
+         An item without a check or judge score needs human review."
     )
 }
 
-/// Refuse fields that were removed, so a leftover key cannot silently change what passes.
+/// Reject unsupported fields before they can change what passes.
 fn reject_removed_fields(fixture: &FixtureFile) -> Result<(), FixtureLoadError> {
     for case in &fixture.cases {
         case.expected

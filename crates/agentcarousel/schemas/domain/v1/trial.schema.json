@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentCarousel trial lifecycle conformance input 1.0.0",
+  "description": "A single synthetic event sequence. No execution permission or evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "key", "limit", "events"],
+  "properties": {
+    "version": {"const": "1.0.0"},
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run", "position", "repetition", "mode"],
+      "properties": {
+        "run": {"type": "string", "minLength": 1, "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f](?:[^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f])?$"},
+        "position": {"$ref": "#/$defs/ordinal"},
+        "repetition": {"$ref": "#/$defs/ordinal"},
+        "mode": {"enum": ["instructions", "simulated", "real"]}
+      }
+    },
+    "limit": {"$ref": "#/$defs/ordinal"},
+    "events": {
+      "type": "array",
+      "maxItems": 8192,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["event", "attempt"],
+        "properties": {
+          "event": {"enum": ["dispatch", "refuse", "retry", "cancel", "settle"]},
+          "attempt": {"$ref": "#/$defs/ordinal"}
+        }
+      }
+    }
+  },
+  "$defs": {"ordinal": {"type": "integer", "minimum": 1, "maximum": 4096}}
+}

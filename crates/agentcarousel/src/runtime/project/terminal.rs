@@ -1,6 +1,6 @@
 //! Human directory workflow. Prompts go to stderr, completed results to stdout.
 use super::{catalog::SourceLine, design::Suite, report};
-use crate::cli::view::{self, prompt, safe};
+use crate::cli::view::{self, prompt, safe, Layout, Mark};
 use console::style;
 use serde_json::Value;
 use std::io::{self, Write};
@@ -24,8 +24,7 @@ pub(super) fn confirm(question: &str, value: &Value) -> bool {
         match ask(question, "[yes/no/details]").as_str() {
             "yes" => return true,
             "details" => {
-                let mut details = value.clone();
-                report::hide_local_details(&mut details);
+                let details = value;
                 eprintln!(
                     "{}",
                     serde_json::to_string_pretty(&details).unwrap_or_default()
@@ -100,7 +99,15 @@ pub(super) fn discover(
             );
         }
         eprintln!();
-        confirm("Send the listed files to the model?", request)
+        if request["tests"].as_u64().unwrap_or_default() > 0 {
+            view::detail("Existing tests", &request["tests"]);
+            confirm(
+                "Send the listed files and private test pages to the reader?",
+                request,
+            )
+        } else {
+            confirm("Send the listed files to the model?", request)
+        }
     }
 }
 
@@ -211,7 +218,13 @@ pub(super) fn review(suite: &Suite, summary: &Value, instructions_only: bool) {
         view::detail("Source", sources.join(", "));
     }
     eprintln!();
+    view::heading("Review permissions");
     view::detail("Model requests", "Test prompts and skill instructions");
+    view::detail("Repetitions", &summary["plan"]["repeat"]);
+    view::detail(
+        "Tool access",
+        report::safe(&summary["plan"]["source"]["modes"]),
+    );
     // Retain the full permission plan before approval when code or tools are involved.
     if summary["permissions"]["agent"].is_object()
         || summary["permissions"]["tools"]
@@ -231,11 +244,12 @@ pub(super) fn review(suite: &Suite, summary: &Value, instructions_only: bool) {
 }
 
 pub(super) fn next(message: &str, command: &str) {
+    let ui = Layout::stdout();
     println!(
-        "\n  {}  {message}    {}  {}\n",
-        style("✓").green().bold(),
-        style("Next").dim(),
-        style(command).cyan().bold()
+        "\n{}\n  {}  {}\n",
+        ui.status(Mark::Pass, message),
+        ui.metadata("Next"),
+        ui.command(command)
     );
 }
 
@@ -252,26 +266,27 @@ pub(super) fn case_heading(case: &super::design::Case, mode: crate::runtime::obs
     );
 }
 
-fn outcome(code: &Value) -> String {
-    let label = style(report::label(code)).bold();
-    match code.as_i64() {
-        Some(0) => label.green(),
-        Some(6) => label.yellow(),
-        _ => label.red(),
-    }
-    .to_string()
+fn outcome(ui: Layout, code: &Value) -> String {
+    let mark = match code.as_i64() {
+        Some(0) => Mark::Pass,
+        Some(1 | 4) => Mark::Fail,
+        Some(2 | 3) => Mark::Warn,
+        _ => Mark::Review,
+    };
+    ui.status(mark, report::label(code))
 }
 
 pub(super) fn attempt(a: &super::attempt::Attempt, total: u32) {
     let row = report::rotation(a);
-    let result = outcome(&row["exit"]);
+    let ui = Layout::stderr();
+    let result = outcome(ui, &row["exit"]);
     let reply = row["response"]
         .as_str()
         .map(safe)
         .unwrap_or_else(|| "No reply".into());
     let skill = row["selection"]["selected"].as_str().map(safe);
     let skill = skill
-        .map(|name| format!("{}  ", style(name).magenta()))
+        .map(|name| format!("{}  ", ui.identifier(&name)))
         .unwrap_or_default();
     eprintln!(
         "    {}   {result}   {skill}{reply}",
@@ -312,11 +327,20 @@ pub(super) fn summary(v: &Value) {
             style("Provisional results. Review pending decisions.").yellow()
         );
     }
+    let ui = Layout::stdout();
+    for (label, key) in [
+        ("Project", "project"),
+        ("Target", "target"),
+        ("Suite", "suite"),
+    ] {
+        println!("{}", ui.identifier_field(label, &report::safe(&v[key])))
+    }
+    println!("{}", crate::cli::results::render(&v["reliability"], ui));
+    println!("{}", outcome(ui, &v["exit"]));
+    println!("{}", ui.command(&report::safe(&v["next"])));
     println!(
-        "  {}   {} / {} checks passed",
-        outcome(&v["exit"]),
-        v["passed"],
-        v["attempts"]
+        "{}",
+        ui.field("Checks passed", &report::passed_rate(ui, v), None)
     );
     println!(
         "  {}  .agc/runtime/history/{}.html\n",

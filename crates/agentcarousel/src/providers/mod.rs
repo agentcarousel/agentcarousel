@@ -179,3 +179,7 @@ pub struct AnthropicContent {
 pub(crate) mod custom;
 
 pub(crate) mod ollama;
+
+pub(crate) mod live_view;
+#[cfg(unix)]
+mod view_socket;

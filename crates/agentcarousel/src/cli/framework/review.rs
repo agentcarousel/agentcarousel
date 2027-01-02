@@ -17,6 +17,15 @@ use std::{
 
 #[derive(Debug, clap::Args)]
 pub struct ReviewArgs {
+    /// Preview an authored suite relative to the project root.
+    #[arg(long,conflicts_with_all=["accept","reject","list","resolve","clarify","discovery"])]
+    suite: Option<PathBuf>,
+    /// Confirm the exact review digest and save this suite locally.
+    #[arg(long, requires = "suite")]
+    seal: Option<String>,
+    /// Explicit IDs in suite,test,... order for a revised file.
+    #[arg(long, requires = "suite")]
+    bind: Option<String>,
     /// Confirm the interpretation and inferred checks for a requirement ID (repeatable).
     #[arg(long, requires = "accept")]
     confirm: Vec<String>,
@@ -89,7 +98,7 @@ pub(super) struct Candidate {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
     pub id: String,
-    description: String,
+    pub(super) description: String,
     messages: Vec<Message>,
     #[serde(default)]
     required: Vec<String>,
@@ -777,11 +786,10 @@ impl Draft {
             }
             {
                 let fixture = self.fixture()?;
-                let edited = self
-                    .original
-                    .as_ref()
-                    .map(|_| (&fixture, c.mocks.as_slice()));
-                match super::discover::review_evidence(reg, edited) {
+                // A draft may have been edited outside the interactive UI.
+                // Validate the executable content again at promotion.
+                let current = Some((&fixture, c.mocks.as_slice()));
+                match super::discover::review_evidence(reg, current) {
                     Err(error) => conflicts.push(error),
                     Ok(lines) => {
                         if let Some(reply) = &c.equals {
@@ -1183,6 +1191,14 @@ pub(super) fn load_pending() -> Result<Vec<Pending>, String> {
 }
 
 pub fn run(args: ReviewArgs, json_mode: bool) -> i32 {
+    if let Some(path) = args.suite {
+        return super::super::authoring::review(
+            &path,
+            args.bind.as_deref(),
+            args.seal.as_deref(),
+            json_mode,
+        );
+    }
     let accepting = !args.accept.is_empty();
     let result = review(args, json_mode);
     if let Err(message) = &result {
@@ -1666,6 +1682,9 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
                 return Err("review record already exists".into());
             }
             if action == "accepted" {
+                if let Some(reg) = draft.register() {
+                    super::discover::check_assignment(reg, skill.is_some())?;
+                }
                 if negative_input {
                     draft.ensure_resolved(true)?;
                     if draft.rule_conflicts()?.is_empty() {
@@ -1722,9 +1741,22 @@ fn review(args: ReviewArgs, json_mode: bool) -> Result<(), String> {
             );
         }
         if accepted > 0 {
-            let runs = super::super::profile::resolve("generator", None, None)?.runs;
-            let attempts = accepted * runs as usize;
-            eprintln!("Review saved. New scenarios × rotations  {accepted} × {runs} = {attempts} attempts. Next  {}",prompt("agc carousel").cyan());
+            let ui = crate::cli::view::Layout::stderr();
+            eprintln!(
+                "{}\n  {}",
+                ui.status(
+                    crate::cli::view::Mark::Pass,
+                    &format!(
+                        "{accepted} test{} accepted.",
+                        if accepted == 1 { "" } else { "s" }
+                    )
+                ),
+                ui.command(if total > changes.len() {
+                    "agc review"
+                } else {
+                    "agc run"
+                })
+            );
         } else if total == changes.len() {
             eprintln!("No new tests accepted. Run agc discover to propose more or agc carousel to run existing tests.");
         }

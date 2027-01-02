@@ -137,14 +137,7 @@ fn load_runs(
         Some(s) => list_full_runs_by_skill(s, limit),
         None => list_full_runs(limit),
     };
-    result.map_err(|e| {
-        if globals.json {
-            JsonOutput::err("compliance", JsonError::new("history_error", e.to_string())).print();
-        } else {
-            eprintln!("error reading run history: {e}");
-        }
-        ExitCode::RuntimeError.as_i32()
-    })
+    result.map_err(|e| super::output::history_read_error("compliance", globals.json, e))
 }
 
 fn filter_label(model_filter: Option<&str>, skill: Option<&str>) -> String {
@@ -188,10 +181,10 @@ fn check_model_coverage(
 
     if globals.json {
         let hint = if runs.is_empty() {
-            format!("Run `agc eval --model {model}` to generate run data.")
+            format!("Run `agc run --model {model}` to generate run data.")
         } else {
             format!(
-                "Run `agc eval --model {model}` or use one of the models already in history: {}",
+                "Run `agc run --model {model}` or use one of the models already in history: {}",
                 present.join(", ")
             )
         };
@@ -211,15 +204,15 @@ fn check_model_coverage(
         }
         .print();
     } else if runs.is_empty() {
-        eprintln!("error: no run history found. Run `agc eval --model {model}` to generate data.");
+        eprintln!("error: no run history found. Run `agc run --model {model}` to generate data.");
     } else {
         eprintln!("error: no runs found for model '{model}'.");
         if present.is_empty() {
-            eprintln!("       Run `agc eval --model {model}` to generate data for this model.");
+            eprintln!("       Run `agc run --model {model}` to generate data for this model.");
         } else {
             eprintln!("       Models in history: {}", present.join(", "));
             eprintln!(
-                "       Run `agc eval --model {model}` or set a matching model in your config."
+                "       Run `agc run --model {model}` or set a matching model in your config."
             );
         }
     }

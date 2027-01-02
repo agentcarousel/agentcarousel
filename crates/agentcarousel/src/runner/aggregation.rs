@@ -165,22 +165,22 @@ fn aggregate_metrics(results: &[CaseResult], runs: u32) -> Metrics {
         .map(|result| result.metrics.total_steps)
         .sum();
 
-    let (tokens_in_sum, tokens_in_count) = sum_optional_u64(results, |m| m.tokens_in);
-    let (tokens_out_sum, tokens_out_count) = sum_optional_u64(results, |m| m.tokens_out);
-    let (cost_sum, cost_count) = sum_optional_f64(results, |m| m.estimated_cost_usd);
-    let (judge_in_sum, judge_in_count) = sum_optional_u64(results, |m| m.judge_tokens_in);
-    let (judge_out_sum, judge_out_count) = sum_optional_u64(results, |m| m.judge_tokens_out);
-
+    let usage = crate::core::UsageV1::collect_usage(results);
+    metrics.usage_v1 = Some(usage);
     let mean_latency = sum_latency as f64 / count as f64;
     metrics.total_latency_ms = mean_latency.round() as u64;
     metrics.llm_calls = sum_llm / count as u32;
     metrics.tool_calls = sum_tool / count as u32;
     metrics.total_steps = sum_steps / count as u32;
-    metrics.tokens_in = tokens_in_count.map(|count| tokens_in_sum / count);
-    metrics.tokens_out = tokens_out_count.map(|count| tokens_out_sum / count);
-    metrics.estimated_cost_usd = cost_count.map(|count| cost_sum / count as f64);
-    metrics.judge_tokens_in = judge_in_count.map(|count| judge_in_sum / count);
-    metrics.judge_tokens_out = judge_out_count.map(|count| judge_out_sum / count);
+    metrics.tokens_in = usage.generator.input.mean();
+    metrics.tokens_out = usage.generator.output.mean();
+    metrics.judge_tokens_in = usage.judge.input.mean();
+    metrics.judge_tokens_out = usage.judge.output.mean();
+    metrics.estimated_cost_usd = results
+        .iter()
+        .map(|r| r.metrics.estimated_cost_usd)
+        .sum::<Option<f64>>()
+        .map(|sum| sum / count as f64);
     if count > 1 {
         let latency_variance = results
             .iter()
@@ -208,44 +208,6 @@ fn aggregate_metrics(results: &[CaseResult], runs: u32) -> Metrics {
     metrics.consistency_score = Some(consistency_score(results));
     metrics.provider_errors = sum_provider_errors(results);
     metrics
-}
-
-fn sum_optional_u64(
-    results: &[CaseResult],
-    getter: fn(&Metrics) -> Option<u64>,
-) -> (u64, Option<u64>) {
-    let mut sum = 0;
-    let mut count = 0;
-    for result in results {
-        if let Some(value) = getter(&result.metrics) {
-            sum += value;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        (0, None)
-    } else {
-        (sum, Some(count))
-    }
-}
-
-fn sum_optional_f64(
-    results: &[CaseResult],
-    getter: fn(&Metrics) -> Option<f64>,
-) -> (f64, Option<u64>) {
-    let mut sum = 0.0;
-    let mut count = 0;
-    for result in results {
-        if let Some(value) = getter(&result.metrics) {
-            sum += value;
-            count += 1;
-        }
-    }
-    if count == 0 {
-        (0.0, None)
-    } else {
-        (sum, Some(count))
-    }
 }
 
 fn effectiveness_variance_stats(results: &[CaseResult]) -> (Option<f32>, Option<f32>) {
@@ -397,14 +359,9 @@ fn aggregate_eval_scores(
         .iter()
         .find_map(|scores| scores.judge_rationale.clone());
 
-    let judge_tokens_in = collected
-        .iter()
-        .filter_map(|s| s.judge_tokens_in)
-        .reduce(|a, b| a + b);
-    let judge_tokens_out = collected
-        .iter()
-        .filter_map(|s| s.judge_tokens_out)
-        .reduce(|a, b| a + b);
+    let judge = crate::core::UsageV1::collect_usage(results).judge;
+    let judge_tokens_in = judge.input.total;
+    let judge_tokens_out = judge.output.total;
 
     Some(EvalScores {
         evaluator,
@@ -448,14 +405,6 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
     let mut effectiveness_count = 0u32;
     let mut provider_errors = ProviderErrorMetrics::default();
 
-    let mut tokens_in_sum = 0u64;
-    let mut tokens_out_sum = 0u64;
-    let mut has_tokens = false;
-    let mut token_case_count = 0u64;
-    let mut judge_tokens_in_sum = 0u64;
-    let mut judge_tokens_out_sum = 0u64;
-    let mut has_judge_tokens = false;
-
     for result in results {
         latency_sum += result.metrics.total_latency_ms;
         provider_errors.status_429 += result.metrics.provider_errors.status_429;
@@ -465,17 +414,6 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
         if let Some(scores) = result.eval_scores.as_ref() {
             effectiveness_sum += f64::from(scores.effectiveness_score);
             effectiveness_count += 1;
-        }
-        if result.metrics.tokens_in.is_some() || result.metrics.tokens_out.is_some() {
-            has_tokens = true;
-            token_case_count += 1;
-            tokens_in_sum += result.metrics.tokens_in.unwrap_or(0);
-            tokens_out_sum += result.metrics.tokens_out.unwrap_or(0);
-        }
-        if result.metrics.judge_tokens_in.is_some() || result.metrics.judge_tokens_out.is_some() {
-            has_judge_tokens = true;
-            judge_tokens_in_sum += result.metrics.judge_tokens_in.unwrap_or(0);
-            judge_tokens_out_sum += result.metrics.judge_tokens_out.unwrap_or(0);
         }
         match result.status {
             CaseStatus::Passed => passed += 1,
@@ -514,12 +452,13 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
             OverallStatus::Fail
         };
 
-    let (tokens_in, tokens_out, mean_tokens_per_judged_case) = if has_tokens {
-        let mean = (tokens_in_sum + tokens_out_sum).checked_div(token_case_count);
-        (Some(tokens_in_sum), Some(tokens_out_sum), mean)
-    } else {
-        (None, None, None)
-    };
+    let usage = crate::core::UsageV1::collect_usage(results);
+    let tokens_in = usage.generator.input.total;
+    let tokens_out = usage.generator.output.total;
+    let mean_tokens_per_judged_case = usage
+        .generator
+        .combined()
+        .and_then(|n| n.checked_div(u64::from(executed)));
 
     let mut latencies: Vec<f64> = results
         .iter()
@@ -531,13 +470,12 @@ pub(super) fn build_summary(results: &[CaseResult]) -> RunSummary {
     let latency_p95_ms = percentile(&latencies, 95.0);
     let latency_p99_ms = percentile(&latencies, 99.0);
 
-    let (judge_tokens_in, judge_tokens_out) = if has_judge_tokens {
-        (Some(judge_tokens_in_sum), Some(judge_tokens_out_sum))
-    } else {
-        (None, None)
-    };
+    let judge_tokens_in = usage.judge.input.total;
+    let judge_tokens_out = usage.judge.output.total;
 
     RunSummary {
+        usage_v1: Some(usage),
+        reliability: None,
         outcomes: crate::core::OutcomeSummary::from_cases(results),
         total,
         passed,
@@ -605,6 +543,112 @@ mod aggregate_status_tests {
         let mut r = not_tested_result(CaseId("s/c".to_string()), Vec::new(), false, None, "x");
         r.status = status;
         r
+    }
+
+    fn measured(input: Option<u64>, output: Option<u64>) -> CaseResult {
+        let mut r = with_status(CaseStatus::Passed);
+        r.metrics.tokens_in = input;
+        r.metrics.tokens_out = output;
+        r.metrics.judge_attempted = true;
+        r.metrics.judge_tokens_in = output;
+        r.metrics.judge_tokens_out = input;
+        r
+    }
+
+    #[test]
+    fn repeated_usage_keeps_original_sums_and_independent_coverage() {
+        let mut row = measured(None, None);
+        row.metrics = aggregate_metrics(&[measured(Some(3), None), measured(Some(4), None)], 2);
+        assert_eq!(
+            (row.metrics.tokens_in, row.metrics.tokens_out),
+            (Some(3), None)
+        );
+        let s = build_summary(&[row]);
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let s: RunSummary = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!((s.tokens_in, s.tokens_out), (Some(7), None));
+        assert_eq!((s.judge_tokens_in, s.judge_tokens_out), (None, Some(7)));
+        assert_eq!(s.mean_tokens_per_judged_case, None);
+        let u = s.usage_v1.unwrap();
+        assert_eq!(
+            (u.generator.input.observed, u.generator.output.observed),
+            (2, 0)
+        );
+        assert_eq!(u.combined(), None);
+        assert_eq!(u.complete_cost(Some(0.2), None), None);
+        assert_eq!(u.complete_cost(None, Some(0.2)), None);
+    }
+
+    #[test]
+    fn partial_usage_never_becomes_a_zero_or_a_partial_sum() {
+        for (i, o) in [
+            (None, None),
+            (None, Some(7)),
+            (Some(7), None),
+            (Some(0), Some(0)),
+        ] {
+            let s = build_summary(&[measured(i, o)]);
+            assert_eq!((s.tokens_in, s.tokens_out), (i, o));
+            assert_eq!((s.judge_tokens_in, s.judge_tokens_out), (o, i));
+            assert_eq!(s.mean_tokens_per_judged_case, i.zip(o).map(|(a, b)| a + b));
+        }
+        let s = build_summary(&[measured(Some(0), Some(3)), measured(None, Some(4))]);
+        assert_eq!((s.tokens_in, s.tokens_out), (None, Some(7)));
+        assert_eq!(s.usage_v1.unwrap().generator.input.observed, 1);
+        let s = build_summary(&[
+            measured(Some(u64::MAX), Some(1)),
+            measured(Some(1), Some(2)),
+        ]);
+        assert_eq!((s.tokens_in, s.tokens_out), (None, Some(3)));
+    }
+
+    #[test]
+    fn complete_prices_require_all_applicable_roles() {
+        let mut r = measured(Some(3), Some(0));
+        let usage = build_summary(&[r.clone()]).usage_v1.unwrap();
+        assert_eq!(usage.complete_cost(Some(1.0), Some(2.0)), Some(3.0));
+        assert_eq!(usage.complete_cost(Some(1.0), None), None);
+        r.metrics.judge_tokens_in = None;
+        let usage = build_summary(&[r.clone()]).usage_v1.unwrap();
+        assert_eq!(usage.complete_cost(Some(1.0), Some(2.0)), None);
+        r.metrics.judge_tokens_out = None;
+        r.metrics.judge_attempted = false;
+        let usage = build_summary(&[r]).usage_v1.unwrap();
+        assert_eq!(usage.complete_cost(Some(1.0), None), Some(1.0));
+    }
+
+    #[test]
+    fn legacy_summary_withholds_ambiguous_usage_and_costs_without_rewriting() {
+        let mut v = serde_json::to_value(build_summary(&[measured(Some(3), Some(0))])).unwrap();
+        v["gen_cost_usd"] = 0.1.into();
+        v["judge_cost_usd"] = 0.2.into();
+        v["total_cost_usd"] = 0.3.into();
+        v["usage_v1"]["generator"]["output"]["observed"] = 0.into();
+        assert!(serde_json::from_value::<RunSummary>(v.clone()).is_err());
+        v.as_object_mut().unwrap().remove("usage_v1");
+        let bytes = serde_json::to_vec(&v).unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), &bytes).unwrap();
+        let s: RunSummary = serde_json::from_reader(file.reopen().unwrap()).unwrap();
+        assert_eq!(
+            (
+                s.tokens_in,
+                s.tokens_out,
+                s.judge_tokens_in,
+                s.judge_tokens_out
+            ),
+            (None, None, None, None)
+        );
+        assert_eq!(
+            (
+                s.gen_cost_usd,
+                s.judge_cost_usd,
+                s.total_cost_usd,
+                s.mean_tokens_per_judged_case
+            ),
+            (None, None, None, None)
+        );
+        assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
     }
 
     #[test]

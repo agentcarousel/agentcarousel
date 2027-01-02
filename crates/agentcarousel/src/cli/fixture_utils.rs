@@ -51,8 +51,15 @@ pub fn apply_case_filter(mut fixture: FixtureFile, filter: Option<&str>) -> Fixt
             .cases
             .into_iter()
             .partition(|case| match &id_matcher {
-                Some(matcher) => matcher.is_match(&case.id.0),
-                None => true,
+                Some(matcher) => {
+                    matcher.is_match(&case.id.0)
+                        || case.id.0.contains(filter)
+                        || case
+                            .description
+                            .as_deref()
+                            .is_some_and(|d| d.contains(filter))
+                }
+                None => false,
             });
     fixture.cases = kept;
     fixture.excluded_cases.extend(excluded);

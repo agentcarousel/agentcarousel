@@ -1,8 +1,10 @@
 mod assurance;
+pub mod authoring;
 mod batch_cmd;
+pub(crate) mod browse;
 mod bundle;
 mod carousel;
-mod compare;
+pub(crate) mod compare;
 mod completions;
 pub mod compliance;
 pub mod compliance_mappings;
@@ -10,34 +12,38 @@ pub(crate) mod config;
 mod crosswalk;
 #[cfg(feature = "dashboard")]
 mod dashboard;
+pub mod developer;
 mod doctor;
 mod eval;
 mod exit_codes;
 mod export;
+pub(crate) use export::redact_prompt_material as archive_projection;
 mod findings;
 mod fixture_utils;
 mod framework;
 mod help;
+pub(crate) mod inventory;
 mod local_config;
 mod metrics;
 mod minisign;
 mod output;
+pub(crate) mod planning;
 mod profile;
 mod project;
 mod promote;
 mod report;
+pub(crate) mod results;
 mod reviewer_mappings;
 mod robots;
 mod safe_extract;
 mod scope;
 mod severity;
 mod subject;
-mod test;
 mod update;
 mod validate;
 mod verify;
 pub(crate) mod view;
-mod workflow;
+pub(crate) mod workflow;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -64,6 +70,7 @@ fn styles() -> Styles {
 #[derive(Debug, Parser)]
 #[command(
     name = "agc",
+    disable_help_subcommand = true,
     version = env!("CARGO_PKG_VERSION"),
     about = "Test AI agents, compare runs, and export verifiable evidence.",
     styles = styles(),
@@ -78,7 +85,7 @@ pub struct Cli {
         help = "Suppress non-essential output"
     )]
     quiet: bool,
-    #[arg(short = 'v', long, action = ArgAction::Count, global = true, help = "Increase output verbosity")]
+    #[arg(short = 'v', long, action = ArgAction::Count, global = true, help = "Show details, including Ollama prompts and replies during carousel runs")]
     verbose: u8,
     /// Emit structured JSON to stdout (auto-enabled when stdout is not a TTY).
     #[arg(long, global = true, help = "Emit structured JSON output")]
@@ -103,6 +110,11 @@ pub struct GlobalOptions {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Show help for a command or list advanced commands
+    Help {
+        #[arg(add=clap_complete::ArgValueCandidates::new(help::topics))]
+        path: Vec<String>,
+    },
     /// Inspect commands and saved results for coding agents
     Robots(robots::Args),
     /// Choose your model and server
@@ -113,20 +125,41 @@ enum Command {
     Discover(framework::discover::DiscoverArgs),
     /// Review proposed tests and accept them into the suite
     Review(framework::review::ReviewArgs),
-    /// Repeat reviewed tests, compare results and verify evidence
-    Carousel(workflow::Args),
+    /// Run your tests and see where behavior changes.
+    #[command(visible_alias = "run")]
+    Carousel(Box<workflow::Args>),
     /// List skills and agents without changing files
     Scan(framework::ScanArgs),
     /// Inspect, authorize or revoke local application execution
     Trust(framework::trust::TrustArgs),
     /// Check suite files without running any tests
     Validate(validate::ValidateArgs),
-    /// Run a suite offline with recorded responses
-    Test(test::TestArgs),
-    /// Score a suite using mocks, a live model, or your own agent
-    Eval(eval::EvalArgs),
     /// Check a batch job or collect its results
     Batch(batch_cmd::BatchArgs),
+    /// Browse saved runs, newest first
+    History {
+        /// Use this configuration for SQLite history
+        #[arg(long, conflicts_with = "project")]
+        config: Option<std::path::PathBuf>,
+        /// Read a directory project's local history instead of SQLite
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Inspect a run or an exact test ID in the latest run
+    Show {
+        reference: String,
+        /// Scope the test to this exact run ID
+        #[arg(long)]
+        run: Option<String>,
+        /// Use this configuration for SQLite history
+        #[arg(long, conflicts_with = "project")]
+        config: Option<std::path::PathBuf>,
+        /// Read a directory project's local history instead of SQLite
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+    },
     /// List past runs or show one in detail
     Report(report::ReportArgs),
     /// Browse run history and trends in a local web UI
@@ -159,7 +192,7 @@ enum Command {
 /// Parse [`std::env::args`], run the selected subcommand, and return a **process exit code**
 /// (`0` = success; non-zero for validation, config, or runtime failures).
 pub fn run() -> i32 {
-    CompleteEnv::with_factory(Cli::command).complete();
+    CompleteEnv::with_factory(help::navigation).complete();
     if let Some(code) = crate::runtime::project::run_project() {
         return code;
     }
@@ -189,12 +222,19 @@ pub fn run() -> i32 {
         Err(error) => return parse_error(error, stdout_is_tty),
     };
 
+    if let Command::Help { path } = cli.command {
+        return help::topic(path, cli.json, stdout_is_tty);
+    }
     // Repository inspection needs neither a configured project nor a model.
     if let Command::Robots(args) = cli.command {
         return robots::run(args);
     }
 
     let json_mode = cli.json || !stdout_is_tty;
+    if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(false);
+    }
     if let Command::Verify(args) = &cli.command {
         if args.runtime {
             return crate::runtime::project::inspect_record(
@@ -205,9 +245,12 @@ pub fn run() -> i32 {
             );
         }
     }
-    if cli.no_color || json_mode || std::env::var_os("NO_COLOR").is_some() {
-        console::set_colors_enabled(false);
-        console::set_colors_enabled_stderr(false);
+    if let Command::Carousel(a) = &mut cli.command {
+        match a.route(json_mode, cli.no_color) {
+            Ok(Some(code)) => return code,
+            Ok(None) => (),
+            Err(message) => return workflow::invalid(json_mode, &message),
+        }
     }
     crate::core::tls::set_allow_classical(cli.allow_classical_tls);
 
@@ -219,8 +262,7 @@ pub fn run() -> i32 {
     }
     let config_path: Option<&std::path::Path> = match &cli.command {
         Command::Validate(a) => a.config.as_deref(),
-        Command::Test(a) => a.config.as_deref(),
-        Command::Eval(a) => a.config.as_deref(),
+        Command::Carousel(a) => a.engine.config.as_deref(),
         Command::Batch(a) => {
             if let batch_cmd::BatchCommand::Fetch { config, .. } = &a.command {
                 config.as_deref()
@@ -228,6 +270,7 @@ pub fn run() -> i32 {
                 None
             }
         }
+        Command::History { config, .. } | Command::Show { config, .. } => config.as_deref(),
         Command::Report(a) => a.config.as_deref(),
         Command::Bundle(a) => a.config.as_deref(),
         Command::Promote(a) => a.config.as_deref(),
@@ -280,13 +323,24 @@ pub fn run() -> i32 {
         .history_db
         .as_deref()
         .map(config::expand_tilde);
+    if let Some(root) = std::env::var_os("AGENTCAROUSEL_PRIVATE_ROOT") {
+        let expected = std::path::Path::new(&root).join("history.db");
+        if history_db.as_ref().is_some_and(|path| path != &expected)
+            || std::env::var_os("AGENTCAROUSEL_HISTORY_DB").as_deref() != Some(expected.as_os_str())
+        {
+            return workflow::invalid(
+                json_mode,
+                "History destination conflicts with private storage. Check project settings.",
+            );
+        }
+    }
     crate::reporters::HISTORY_DB.sync_scope(history_db, || match cli.command {
-        Command::Config(_) | Command::Robots(_) => unreachable!(),
+        Command::Help { .. } | Command::Config(_) | Command::Robots(_) => unreachable!(),
         Command::Scan(a) => framework::finish(
             framework::inventory(a, json_mode, globals.verbose > 0),
             json_mode,
         ),
-        Command::Carousel(a) => workflow::run(a, &globals, config.report.regression_threshold),
+        Command::Carousel(a) => workflow::run(*a, &globals, &config),
         Command::Init(a) => framework::finish(
             framework::init(a, json_mode, globals.verbose > 0),
             json_mode,
@@ -295,12 +349,29 @@ pub fn run() -> i32 {
         Command::Review(a) => framework::review::run(a, json_mode),
         Command::Trust(a) => framework::finish(framework::trust::run(a, json_mode), json_mode),
         Command::Validate(args) => validate::run_validate(args, &config, &globals),
-        Command::Test(args) => test::run_test(args, &config, &globals),
-        Command::Eval(args) => eval::run_eval_command(args, &config, &globals),
         Command::Batch(args) => batch_cmd::run_batch_command(args, &config, &globals),
+        Command::History {
+            project,
+            limit,
+            config,
+        } => browse::open(project.as_deref(), config.as_deref(), limit, None, &globals),
+        Command::Show {
+            config,
+            project,
+            reference,
+            run,
+        } => browse::open(
+            project.as_deref(),
+            config.as_deref(),
+            1,
+            Some((&reference, run.as_deref())),
+            &globals,
+        ),
         Command::Report(args) => report::run_report(args, &config, &globals),
         #[cfg(feature = "dashboard")]
-        Command::Dashboard(args) => dashboard::run_dashboard(args, &globals),
+        Command::Dashboard(args) => {
+            dashboard::run_dashboard(args, &globals, config.report.regression_threshold)
+        }
         Command::Bundle(args) => bundle::run_bundle(args, &globals),
         Command::Promote(args) => promote::run_promote(args, &globals),
         Command::Export(args) => export::run_export(args, &globals),
@@ -328,6 +399,56 @@ fn parse_error(error: clap::Error, stdout_is_tty: bool) -> i32 {
         .take_while(|a| a != "--")
         .collect();
     let json = args.iter().any(|a| a == "--json");
+    if args.iter().any(|a| a == "--no-color") || std::env::var_os("NO_COLOR").is_some() {
+        console::set_colors_enabled_stderr(false);
+    }
+    if !matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
+        if let Some(i) = args
+            .iter()
+            .position(|a| a == "--runs" || a.to_string_lossy().starts_with("--runs="))
+        {
+            let n = args[i]
+                .to_str()
+                .and_then(|v| v.split_once('=').map(|x| x.1))
+                .or_else(|| args.get(i + 1)?.to_str())
+                .and_then(|n| n.parse::<u32>().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(1);
+            let hint = format!("Use agc run --repeat {n}");
+            if json || !stdout_is_tty {
+                output::JsonOutput::err(
+                    "carousel",
+                    output::JsonError::new("invalid_args", "Unknown option “--runs”")
+                        .with_suggestions([hint]),
+                )
+                .print()
+            } else {
+                let ui = view::Layout::stderr();
+                eprintln!(
+                    "{}\n  {}",
+                    ui.status(
+                        view::Mark::Fail,
+                        if ui.ascii {
+                            "Unknown option \"--runs\""
+                        } else {
+                            "Unknown option “--runs”"
+                        }
+                    ),
+                    ui.command(&hint)
+                )
+            }
+            return 2;
+        }
+        if args.iter().any(|a| a == "--offline") {
+            return workflow::invalid(
+                json || !stdout_is_tty,
+                "Check offline options. Use agc run --offline --example.",
+            );
+        }
+    }
     let mut words = args
         .iter()
         .filter_map(|a| a.to_str())
@@ -395,13 +516,14 @@ fn parse_error(error: clap::Error, stdout_is_tty: bool) -> i32 {
 
 fn print_compact_help(json: bool) {
     let about = "Test AI agents and verify evidence.";
-    let steps = ["agc init", "agc discover", "agc review", "agc carousel"];
+    let steps = ["agc init", "agc validate", "agc review", "agc carousel"];
+    let next = framework::next_step(std::path::Path::new("."));
     if json {
         println!(
             "{}",
             serde_json::json!({
                 "about": about,
-                "workflow": steps,
+                "workflow": steps, "next":next,
                 "inspect": "agc robots commands [PATH...] --brief",
                 "help": "agc --help",
                 "json": "--json or pipe stdout",
@@ -409,8 +531,7 @@ fn print_compact_help(json: bool) {
         );
     } else {
         println!(
-            "agc · {about}\n\n{}\n\nRun agc --help for commands or agc robots for JSON options.",
-            steps.join("\n")
+            "agc · {about}\n\nNext  {next}\nTry  agc run --offline --example\n\nRun agc --help for commands or agc robots for JSON options."
         );
     }
 }
@@ -420,9 +541,11 @@ fn apply_color_settings(config: &config::ResolvedConfig, no_color: bool) {
         console::set_colors_enabled(false);
         return;
     }
-    match config.output.color.as_str() {
-        "always" => console::set_colors_enabled(true),
-        "never" => console::set_colors_enabled(false),
-        _ => {}
-    }
+    let enabled = match config.output.color.as_str() {
+        "always" => true,
+        "never" => false,
+        _ => return,
+    };
+    console::set_colors_enabled(enabled && std::io::stdout().is_terminal());
+    console::set_colors_enabled_stderr(enabled && std::io::stderr().is_terminal());
 }

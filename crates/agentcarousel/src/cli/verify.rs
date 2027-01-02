@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::assurance;
 use super::exit_codes::ExitCode;
-use super::export::{sha256_file_hex, ATTACHMENTS_DIR};
+use super::export::{diagnostic, sha256_file_hex, ATTACHMENTS_DIR};
 use super::minisign::{self, MinisignError};
 use super::output::{JsonError, JsonOutput};
 use super::GlobalOptions;
@@ -64,6 +64,27 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
             if globals.json {
                 JsonOutput::ok("verify", report).print();
             } else {
+                if let Some(id) = report["run_id"].as_str() {
+                    let ui = super::view::Layout::stdout();
+                    println!(
+                        "{}",
+                        ui.heading(&format!("Evidence {} {}", ui.separator(), diagnostic(id)))
+                    );
+                    println!(
+                        "{}",
+                        ui.status(super::view::Mark::Pass, "Original record verified")
+                    );
+                    if report["reliability"].is_object() {
+                        println!("{}", super::results::render(&report["reliability"], ui));
+                        match report["reliability"]["failed"].as_u64() {
+                            Some(1) => println!("Integrity verified. One execution failed."),
+                            Some(n) if n > 1 => {
+                                println!("Integrity verified. {n} executions failed.")
+                            }
+                            _ => (),
+                        }
+                    }
+                }
                 let files = report["files_verified"].as_u64().unwrap_or(0);
                 match report["conformance"].as_str() {
                     Some("conformant") if report.get("carousel").is_some() => {
@@ -111,7 +132,7 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
                         attached.len()
                     );
                     for path in attached.iter().filter_map(Value::as_str) {
-                        println!("  - {path}");
+                        println!("  - {}", diagnostic(path));
                     }
                 }
             }
@@ -121,13 +142,13 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
             if globals.json {
                 JsonOutput::err(
                     "verify",
-                    JsonError::new("verification_failed", problems.join("; ")),
+                    JsonError::new("verification_failed", diagnostic(&problems.join("; "))),
                 )
                 .print();
             } else {
                 eprintln!("verification FAILED:");
                 for p in &problems {
-                    eprintln!("  - {p}");
+                    eprintln!("  - {}", diagnostic(p));
                 }
             }
             ExitCode::Failed.as_i32()
@@ -136,7 +157,7 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
             if globals.json {
                 JsonOutput::err(
                     "verify",
-                    JsonError::new("nonconformant", problems.join("; ")),
+                    JsonError::new("nonconformant", diagnostic(&problems.join("; "))),
                 )
                 .print();
             } else {
@@ -144,16 +165,17 @@ pub fn run_verify(args: VerifyArgs, globals: &GlobalOptions) -> i32 {
                     "nonconformant: integrity ok, but the assurance documents violate the spec:"
                 );
                 for p in &problems {
-                    eprintln!("  - {p}");
+                    eprintln!("  - {}", diagnostic(p));
                 }
             }
             ExitCode::Failed.as_i32()
         }
         Err(VerifyError::Runtime(msg)) => {
             if globals.json {
-                JsonOutput::err("verify", JsonError::new("runtime_error", msg)).print();
+                JsonOutput::err("verify", JsonError::new("runtime_error", diagnostic(&msg)))
+                    .print();
             } else {
-                eprintln!("error: {msg}");
+                eprintln!("error: {}", diagnostic(&msg));
             }
             ExitCode::RuntimeError.as_i32()
         }
@@ -215,7 +237,9 @@ pub(super) fn read_signed_source(
     .map(|(_, result)| result)
     .map_err(|err| match err {
         VerifyError::Runtime(msg) => msg,
-        VerifyError::Failed(problems) | VerifyError::Nonconformant(problems) => problems.join("; "),
+        VerifyError::Failed(problems) | VerifyError::Nonconformant(problems) => {
+            diagnostic(&problems.join("; "))
+        }
     })
 }
 
@@ -226,9 +250,15 @@ fn verify<T>(
 ) -> Result<(Value, T), VerifyError> {
     // Keep the temp dir alive for the duration of verification.
     let mut _extracted: Option<tempfile::TempDir> = None;
+    if args.evidence.is_symlink() {
+        return Err(VerifyError::Failed(vec!["linked evidence input".into()]));
+    }
     let search_root = if args.evidence.is_dir() {
         args.evidence.clone()
     } else if args.evidence.is_file() {
+        let hash = sha256_file_hex(&args.evidence).map_err(VerifyError::Runtime)?;
+        crate::reporters::policy::check_artifact(hash.trim_start_matches("sha256:"))
+            .map_err(|e| VerifyError::Runtime(e.to_string()))?;
         let tmp = tempfile::tempdir().map_err(|e| VerifyError::Runtime(e.to_string()))?;
         extract_tar_gz(&args.evidence, tmp.path())?;
         let p = tmp.path().to_path_buf();
@@ -333,34 +363,30 @@ fn verify<T>(
     } else {
         None
     };
-    let (conformance, spec_version) = if carousel.is_some() {
-        ("conformant", Some(super::carousel::VERSION.into()))
-    } else {
-        check_conformance(&root, &listed)?
-    };
     // The only signature agc can check is minisign (Ed25519), which no longer yields
     // `verified` (spec 0.2.1 SIG-001). ML-DSA signatures will restore it.
     let status = "integrity_only";
     let signature_note = (signature == "valid_untrusted").then(minisign::ed25519_warning);
-    let result = read_verified(&root, &listed)?;
     let mut report = json!({
         "evidence": args.evidence.display().to_string(),
         "status": status,
         "signature": signature,
         "signature_note": signature_note,
         "files_verified": listed.len(),
-        "conformance": conformance,
-        "spec_version": spec_version,
     });
-    if listed.contains("run.json") {
-        if let Ok(Some(status)) = fs::read(root.join("run.json")).map(|bytes| {
-            serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|v| v.pointer("/summary/overall_status").cloned())
-        }) {
-            report["evaluation"] = status;
+    let (conformance, spec_version) = if carousel.is_some() {
+        if listed.contains("run.json") || listed.contains(assurance::EVIDENCE_FILE) {
+            return Err(VerifyError::Nonconformant(vec![
+                "Ambiguous run and carousel evidence".into(),
+            ]));
         }
-    }
+        ("conformant", Some(super::carousel::VERSION.into()))
+    } else {
+        check_conformance(&root, &listed, &mut report)?
+    };
+    let result = read_verified(&root, &listed)?;
+    report["conformance"] = json!(conformance);
+    report["spec_version"] = json!(spec_version);
     // Files added with `agc export --attach`. Listed only when present, so reports for
     // bundles without attachments keep their shape.
     let prefix = format!("{ATTACHMENTS_DIR}/");
@@ -376,6 +402,20 @@ fn verify<T>(
         report["carousel"] = data;
     }
     Ok((report, result))
+}
+
+/// Project only a checked fixture Report. A missing plan leaves both fields
+/// absent. Reject inconsistent counts instead of inferring missing attempts.
+/// See results.md and saved_failure for a failing run and a rejected edit.
+fn project_result(run: &Value, report: &mut Value) -> Result<(), VerifyError> {
+    if run.pointer("/summary/reliability").is_some() {
+        let parsed: crate::core::Run = serde_json::from_value(run.clone())
+            .map_err(|_| VerifyError::Nonconformant(vec!["Invalid result summary".into()]))?;
+        super::results::check_saved(&parsed).map_err(|e| VerifyError::Nonconformant(vec![e]))?;
+        report["run_id"] = json!(parsed.id.0);
+        report["reliability"] = json!(parsed.summary.reliability);
+    }
+    Ok(())
 }
 
 /// Compare the optional counts and percentage with the individual
@@ -436,10 +476,31 @@ fn verify_outcome_counts(
 fn check_conformance(
     root: &Path,
     listed: &BTreeSet<String>,
+    report: &mut Value,
 ) -> Result<(&'static str, Option<String>), VerifyError> {
     let has_evidence = listed.contains(assurance::EVIDENCE_FILE);
     let has_statement = listed.contains(assurance::STATEMENT_FILE);
+    let read = |name: &str| -> Result<Value, VerifyError> {
+        let raw = fs::read(root.join(name)).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        serde_json::from_slice(&raw).map_err(|e| {
+            VerifyError::Nonconformant(vec![format!("SCH-001: {name} is not valid JSON: {e}")])
+        })
+    };
+    let run = listed
+        .contains("run.json")
+        .then(|| read("run.json"))
+        .transpose()?;
+    if let Some(run) = &run {
+        if let Some(id) = run["id"].as_str() {
+            crate::reporters::policy::check_run(id)
+                .map_err(|e| VerifyError::Runtime(e.to_string()))?;
+        }
+        report["evaluation"] = run["summary"]["overall_status"].clone();
+    }
     if !has_evidence && !has_statement {
+        if let Some(run) = run {
+            project_result(&run, report)?;
+        }
         return Ok(("not_present", None));
     }
     if !(has_evidence && has_statement) {
@@ -449,20 +510,23 @@ fn check_conformance(
             assurance::STATEMENT_FILE
         )]));
     }
-    let read = |name: &str| -> Result<Value, VerifyError> {
-        let raw = fs::read(root.join(name)).map_err(|e| VerifyError::Runtime(e.to_string()))?;
-        serde_json::from_slice(&raw).map_err(|e| {
-            VerifyError::Nonconformant(vec![format!("SCH-001: {name} is not valid JSON: {e}")])
-        })
-    };
     let evidence = read(assurance::EVIDENCE_FILE)?;
+    if let Some(id) = evidence["execution"]["run_id"].as_str() {
+        crate::reporters::policy::check_run(id).map_err(|e| VerifyError::Runtime(e.to_string()))?;
+    }
     let statement = read(assurance::STATEMENT_FILE)?;
-    if listed.contains("run.json") {
+    if let Some(run) = run {
+        if run["id"] != evidence["execution"]["run_id"] {
+            return Err(VerifyError::Nonconformant(vec![
+                "run.json identity differs from evidence.json".into(),
+            ]));
+        }
+        project_result(&run, report)?;
         let metrics = listed
             .contains("metrics.json")
             .then(|| read("metrics.json"))
             .transpose()?;
-        verify_outcome_counts(&evidence, read("run.json")?, metrics.as_ref())?;
+        verify_outcome_counts(&evidence, run, metrics.as_ref())?;
     } else if evidence.get(assurance::OUTCOME_EXTENSION).is_some() {
         return Err(VerifyError::Nonconformant(vec![
             "Outcome counts require run.json".into(),
@@ -506,7 +570,7 @@ fn locate_bundle_root(dir: &Path) -> Result<PathBuf, VerifyError> {
     for entry in fs::read_dir(dir).map_err(|e| VerifyError::Runtime(e.to_string()))? {
         let entry = entry.map_err(|e| VerifyError::Runtime(e.to_string()))?;
         let path = entry.path();
-        if path.is_dir() && path.join(MANIFEST).is_file() {
+        if !path.is_symlink() && path.is_dir() && path.join(MANIFEST).is_file() {
             candidates.push(path);
         }
     }

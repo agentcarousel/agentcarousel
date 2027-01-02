@@ -43,10 +43,17 @@ pub(crate) fn inspect_record(file: &Path, expected: Option<&str>, robot: bool, j
                 body["exit"] = json!(code);
                 println!("{body}")
             } else {
+                let ui = crate::cli::view::Layout::stdout();
                 println!(
-                    "Verified {}. Evaluation exit {}. {}",
-                    r.run.id, r.summary.exit, r.digest
-                )
+                    "{}",
+                    ui.status(crate::cli::view::Mark::Pass, "Original record verified")
+                );
+                println!("{}", ui.field("Run", &r.run.id, None));
+                println!(
+                    "{}",
+                    crate::cli::results::display(&r.summary.reliability, ui)
+                );
+                println!("Evaluation exit {}. {}", r.summary.exit, r.digest)
             }
             code
         }

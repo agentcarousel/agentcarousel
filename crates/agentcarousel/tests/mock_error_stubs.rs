@@ -43,7 +43,14 @@ fn run(dir: &std::path::Path) -> Value {
         .current_dir(dir)
         .env("AGENTCAROUSEL_HISTORY_DB", dir.join("history.db"))
         .env_remove("agentcarousel_MOCK_STRICT")
-        .args(["eval", "cases.yaml", "--mock-dir", "mocks", "--json"])
+        .args([
+            "run",
+            "--offline",
+            "cases.yaml",
+            "--mock-dir",
+            "mocks",
+            "--json",
+        ])
         .output()
         .unwrap();
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {

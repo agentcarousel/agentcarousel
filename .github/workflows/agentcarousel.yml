@@ -135,9 +135,9 @@ jobs:
       - name: Offline smoke tests
         run: |
           for dir in examples/skills/ambient-scribe examples/skills/prompt-injection-detector; do
-            ./target/debug/agc test "$dir" --filter-tags smoke --offline true | tee "test-results-${dir##*/}.json"
+            ./target/debug/agc run "$dir" --tag smoke --offline | tee "test-results-${dir##*/}.json"
           done
-          ./target/debug/agc eval examples/skills/parcel-review --runs 5 | tee test-results-parcel-review.json
+          ./target/debug/agc run examples/skills/parcel-review --offline | tee test-results-parcel-review.json
       - name: OSCAL Assessment Results conform to NIST schema
         env:
           OSCAL_AR_SCHEMA: https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-results_schema.json

@@ -16,10 +16,9 @@ const PREDICATE_PREFIX: &str = "https://agentcarousel.com/spec/predicates/agent-
 pub(crate) const PREDICATE_TYPE: &str =
     "https://agentcarousel.com/spec/predicates/agent-evaluation/v0.2";
 const SCHEMA_ROOT: &str = "https://agentcarousel.com/spec/schemas/";
-/// Spec minor versions agc verifies. 0.1 bundles exported by earlier releases stay verifiable.
+/// Supported evidence schema versions.
 pub(crate) const SUPPORTED_VERSIONS: [&str; 2] = ["0.1", "0.2"];
-/// Provisional identifiers emitted only by agc 0.9.0, before the spec was named. The spec
-/// retired them (VERSIONING.md): documents that use them are an unsupported draft.
+/// Identifiers for an unsupported draft.
 const LEGACY_SPEC_NAME: &str = "assurance-spec/evidence";
 const LEGACY_BASE: &str = "https://assurance-spec.invalid/";
 /// Configuration extension recording how an adapter run launched the agent.
@@ -153,12 +152,10 @@ pub(crate) struct Disclosure {
 
 // ── Building ────────────────────────────────────────────────────────────────
 
-/// Build `evidence.json` for one run. Fails for runs recorded before run subjects existed,
-/// because their configuration identity cannot be reconstructed.
+/// Build `evidence.json` using the recorded subject and configuration.
 pub(crate) fn build_evidence(run: &Run, disclosure: Disclosure) -> Result<Value, String> {
     let subject = run.subject.as_ref().ok_or_else(|| {
-        "run predates assurance evidence (no recorded subject); re-run eval to produce evidence.json"
-            .to_string()
+        "Cannot export evidence.json. This run has no recorded subject. Choose a run with a subject from `agc history`.".to_string()
     })?;
     let mode = subject
         .generation_mode
@@ -423,9 +420,7 @@ fn status_str(status: &CaseStatus) -> &'static str {
     }
 }
 
-/// The case status written to evidence. A case recorded as passed that still has an item no
-/// check or judge decided is held at `needs_human_review` (SEM-009). Runs recorded before 0.14.0
-/// could store such a case as passed.
+/// Hold cases with undecided items at `needs_human_review` (SEM-009).
 fn evidence_status(case: &CaseResult) -> &'static str {
     let undecided = case
         .eval_scores
@@ -1107,9 +1102,8 @@ pub(crate) fn conformance_violations(
         return vec![Violation::new(
             "SCH-001",
             format!(
-                "bundle uses the provisional identifiers of agc 0.9.0 ({LEGACY_BASE}), an \
-                 unsupported draft; re-export the run with agc 0.9.1 or later \
-                 (`agc export <run-id>`)"
+                "Unsupported draft identifiers ({LEGACY_BASE}). Export the original run with \
+                 `agc export RUN_ID --out evidence.tar.gz`."
             ),
         )];
     }
@@ -1205,7 +1199,6 @@ mod tests {
 
     #[test]
     fn a_stored_passed_case_with_an_undecided_item_is_exported_as_held() {
-        // Runs recorded before 0.14.0 could store such a case as passed (SEM-009).
         let case: CaseResult = serde_json::from_value(json!({
             "case_id": "s/old",
             "status": "passed",

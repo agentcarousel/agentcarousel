@@ -31,8 +31,12 @@ impl BoundedCache {
         }
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<&EvalScores> {
-        self.map.get(key)
+    pub(super) fn get(&self, key: &str) -> Option<EvalScores> {
+        let mut cached = self.map.get(key)?.clone();
+        // Reuse the score without charging the original request twice.
+        cached.judge_tokens_in = None;
+        cached.judge_tokens_out = None;
+        Some(cached)
     }
 
     pub(super) fn insert(&mut self, key: String, value: EvalScores) {
@@ -247,8 +251,8 @@ pub(super) async fn run_parallel(
 
 /// Submit cases to the Anthropic batch API without blocking on results.
 ///
-/// Saves a rich [`BatchStateRecord`] (including fixture paths and judge config) so
-/// `agc batch fetch` can reconstruct the full eval pipeline later. Returns the batch ID.
+/// Saves fixture paths and judge settings in [`super::BatchStateRecord`] so
+/// `agc batch fetch` can rebuild the evaluation later. Returns the batch ID.
 pub async fn submit_batch_only(
     cases: &[crate::core::Case],
     config: &super::RunnerConfig,
@@ -298,7 +302,13 @@ pub async fn submit_batch_only(
         max_tokens,
         judge_model,
     };
-    let _ = BatchStateStore::save(&rich_state, &std::path::PathBuf::from(".agc/batch_state"));
+    BatchStateStore::save(&rich_state, &std::path::PathBuf::from(".agc/batch_state")).map_err(
+        |_| {
+            super::batch::BatchError::Fatal(format!(
+                "Submitted {batch_id} but could not save recovery state"
+            ))
+        },
+    )?;
 
     Ok(batch_id)
 }
@@ -433,7 +443,7 @@ pub(super) async fn run_batch(
                     case.id,
                     case.input.messages,
                     case.tags,
-                    "--fail-fast is not supported with --execution-mode batch".to_string(),
+                    "--fail-fast is not supported with --batch".to_string(),
                 )
             })
             .collect();
@@ -513,6 +523,7 @@ pub(super) async fn run_eval_cases(
     run_id: &RunId,
     judge_cache: Arc<Mutex<BoundedCache>>,
     prompt: Option<Arc<str>>,
+    fixture_plan: Option<&crate::cli::planning::Plan>,
 ) -> Vec<CaseResult> {
     // Batch mode: collect all outputs up front, then run the evaluator pipeline on each.
     if config.runner.generation_mode == super::GenerationMode::Batch {
@@ -551,7 +562,7 @@ pub(super) async fn run_eval_cases(
                 });
 
             if result.status == CaseStatus::Passed {
-                match evaluate_case_result(&case, &result, config, run_id, &judge_cache).await {
+                match evaluate_case_result(&case, &mut result, config, run_id, &judge_cache).await {
                     Ok(scores) => apply_eval_scores(&case, config, &mut result, scores),
                     Err(err) => {
                         if err.is_fatal_for_run()
@@ -592,7 +603,10 @@ pub(super) async fn run_eval_cases(
     let generator_unavailable = Arc::new(AtomicBool::new(false));
     let mut handles: Vec<(crate::core::CaseId, _)> = Vec::new();
 
-    for case in cases {
+    // Single-pass parallel fixtures bypass Plan::execute. Preserve the original
+    // position before spawning, independent of completion order.
+    let grid = fixture_plan.map(|p| crate::reporters::inference::Grid::new(&run_id.0, p));
+    for (index, case) in cases.into_iter().enumerate() {
         let permit = semaphore
             .clone()
             .acquire_owned()
@@ -635,11 +649,13 @@ pub(super) async fn run_eval_cases(
         let prompt = prompt.clone();
         let generator_unavailable = generator_unavailable.clone();
         let pb = progress_bar.clone();
+        let slot = grid.as_ref().and_then(|g| g.single_pass(index, &case_id.0));
+        let db = crate::reporters::HISTORY_DB.try_with(Clone::clone).ok();
         handles.push((
             case_id,
             tokio::spawn(async move {
                 let _permit = permit;
-                let result = run_case_eval(
+                let work = run_case_eval(
                     EvaluationInput { case, prompt },
                     &mock_engine,
                     &config,
@@ -647,8 +663,15 @@ pub(super) async fn run_eval_cases(
                     judge_cache,
                     judge_unavailable,
                     generator_unavailable,
-                )
-                .await;
+                );
+                let result = match (db, slot) {
+                    (Some(path), Some(s)) => {
+                        crate::reporters::HISTORY_DB
+                            .scope(path, crate::reporters::inference::SLOT.scope(s, work))
+                            .await
+                    }
+                    _ => work.await,
+                };
                 if let Some(pb) = pb {
                     pb.inc(1);
                 }
@@ -680,27 +703,33 @@ struct EvaluationInput {
     prompt: Option<Arc<str>>,
 }
 
-async fn run_case_eval(
-    EvaluationInput { case, prompt }: EvaluationInput,
-    mock_engine: &MockEngine,
-    config: &EvalConfig,
-    run_id: &RunId,
+struct Worker<'a> {
+    mock_engine: &'a MockEngine,
+    config: &'a EvalConfig,
+    run_id: &'a RunId,
     judge_cache: Arc<Mutex<BoundedCache>>,
     judge_unavailable: Arc<AtomicBool>,
     generator_unavailable: Arc<AtomicBool>,
-) -> CaseResult {
-    let runs = std::cmp::max(1, config.runs);
-    let mut per_run_results = Vec::new();
-    let mut variants = crate::core::ResponseVariants::default();
-    let base_seed = case.seed.unwrap_or(config.seed);
+    prompt: Option<Arc<str>>,
+}
+impl Worker<'_> {
+    async fn once(
+        &self,
+        case: &Case,
+        run_index: u32,
+        variants: &mut crate::core::ResponseVariants,
+    ) -> CaseResult {
+        let Self {
+            mock_engine,
+            config,
+            run_id,
+            judge_cache,
+            judge_unavailable,
+            generator_unavailable,
+            prompt,
+        } = self;
+        let base_seed = case.seed.unwrap_or(config.seed);
 
-    if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
-        eprintln!(
-            "AGC_EVENT {}",
-            serde_json::json!({"case":case.id.0,"completed":0})
-        );
-    }
-    for run_index in 0..runs {
         let mut run_case = case.clone();
         // Only the generator needs the fallback. Keep it out of fixture input,
         // evaluator payloads and the persisted case results.
@@ -720,12 +749,15 @@ async fn run_case_eval(
             );
         }
         run_case.seed = Some(base_seed.wrapping_add(run_index as u64));
+        let local_rules = resolve_evaluator_id(case, config) == "rules";
         let mut result = super::executor::run_case_unscored(
             run_case,
             mock_engine,
             &config.runner,
             Some(generator_unavailable.clone()),
-            &mut variants,
+            (config.runs > 1 && config.runner.command == "carousel").then_some(run_index + 1),
+            local_rules,
+            variants,
         )
         .await;
 
@@ -733,8 +765,13 @@ async fn run_case_eval(
             result.input.clone_from(&case.input.messages);
         }
         if result.status == CaseStatus::Passed {
-            match evaluate_case_result(&case, &result, config, run_id, &judge_cache).await {
-                Ok(scores) => apply_eval_scores(&case, config, &mut result, scores),
+            match evaluate_case_result(case, &mut result, config, run_id, judge_cache).await {
+                Ok(mut scores) => {
+                    if local_rules {
+                        super::executor::scrub_rationales(&mut result, &mut scores);
+                    }
+                    apply_eval_scores(case, config, &mut result, scores)
+                }
                 Err(err) => {
                     if err.is_fatal_for_run() && !judge_unavailable.swap(true, Ordering::AcqRel) {
                         eprintln!(
@@ -748,13 +785,98 @@ async fn run_case_eval(
             }
         }
 
-        super::aggregation::apply_provider_error_metrics(&mut result);
-        if crate::evaluators::diagnostics::PROGRESS.load(Ordering::Relaxed) {
-            eprintln!(
-                "AGC_EVENT {}",
-                serde_json::json!({"completed":run_index+1,"case":case.id.0,"status":result.status})
-            );
+        if local_rules {
+            super::tracer::scrub_case_results(std::slice::from_mut(&mut result));
         }
+        super::aggregation::apply_provider_error_metrics(&mut result);
+
+        result
+    }
+}
+
+pub(super) async fn run_track(
+    cases: Vec<Case>,
+    mock_engine: &MockEngine,
+    config: &EvalConfig,
+    run_id: &RunId,
+    judge_cache: Arc<Mutex<BoundedCache>>,
+    prompt: Option<Arc<str>>,
+    dispatch: &mut crate::cli::planning::Dispatch<'_>,
+) -> Vec<CaseResult> {
+    use crate::cli::planning::Step;
+    let worker = Worker {
+        mock_engine,
+        config,
+        run_id,
+        judge_cache,
+        judge_unavailable: Default::default(),
+        generator_unavailable: Default::default(),
+        prompt,
+    };
+    let mut rows: Vec<_> = cases
+        .iter()
+        .map(|_| (Vec::new(), crate::core::ResponseVariants::default()))
+        .collect();
+    let plan = dispatch.plan;
+    let history = plan
+        .execute(run_id.0.clone(), 1, dispatch.current, async |trial| {
+            let i = trial.position - 1;
+            let case = &cases[i];
+            let result = worker
+                .once(case, trial.repetition - 1, &mut rows[i].1)
+                .await;
+            let failed = result.status != CaseStatus::Passed;
+            (dispatch.progress)(&case.id.0, trial.repetition as usize, result.status.clone());
+            rows[i].0.push(result);
+            Step::Settle((), failed)
+        })
+        .await;
+    dispatch.stopped = history.stopped;
+    dispatch.started = history.started;
+    cases
+        .into_iter()
+        .zip(rows)
+        .filter(|(_, (rows, _))| !rows.is_empty())
+        .map(|(case, (rows, variants))| {
+            let threshold = case
+                .evaluator_config
+                .as_ref()
+                .and_then(|c| c.effectiveness_threshold)
+                .unwrap_or(config.effectiveness_threshold);
+            super::aggregation::aggregate_case_results(
+                &case,
+                &rows,
+                plan.repeat,
+                threshold,
+                variants,
+            )
+        })
+        .collect()
+}
+
+async fn run_case_eval(
+    EvaluationInput { case, prompt }: EvaluationInput,
+    mock_engine: &MockEngine,
+    config: &EvalConfig,
+    run_id: &RunId,
+    judge_cache: Arc<Mutex<BoundedCache>>,
+    judge_unavailable: Arc<AtomicBool>,
+    generator_unavailable: Arc<AtomicBool>,
+) -> CaseResult {
+    let runs = std::cmp::max(1, config.runs);
+    let mut per_run_results = Vec::new();
+    let mut variants = crate::core::ResponseVariants::default();
+    let worker = Worker {
+        mock_engine,
+        config,
+        run_id,
+        judge_cache,
+        judge_unavailable,
+        generator_unavailable,
+        prompt,
+    };
+    for run_index in 0..runs {
+        let result = worker.once(&case, run_index, &mut variants).await;
         per_run_results.push(result);
     }
 
@@ -768,7 +890,7 @@ async fn run_case_eval(
 
 async fn evaluate_case_result(
     case: &Case,
-    result: &CaseResult,
+    result: &mut CaseResult,
     config: &EvalConfig,
     run_id: &RunId,
     judge_cache: &Arc<Mutex<BoundedCache>>,
@@ -789,7 +911,7 @@ async fn evaluate_case_result(
 }
 
 /// Key for a cached judgement: the run, the case, and a digest of the output judged. Each
-/// `--runs` repetition with a different output gets its own judgement (and its own
+/// `--repeat` repetition with a different output gets its own judgement (and its own
 /// `auto_check` veto); only an identical output of the same case is judged once.
 fn judge_cache_key(run_id: &RunId, case: &Case, output: Option<&str>) -> String {
     let digest = Sha256::digest(output.unwrap_or_default().as_bytes());
@@ -804,7 +926,7 @@ fn judge_cache_key(run_id: &RunId, case: &Case, output: Option<&str>) -> String 
 /// Score a case with the LLM judge, reusing the judgement of an identical output.
 async fn judge_scores(
     case: &Case,
-    result: &CaseResult,
+    result: &mut CaseResult,
     config: &EvalConfig,
     run_id: &RunId,
     judge_cache: &Arc<Mutex<BoundedCache>>,
@@ -815,12 +937,10 @@ async fn judge_scores(
         ));
     }
     let cache_key = judge_cache_key(run_id, case, result.trace.final_output.as_deref());
-    if let Some(mut cached) = judge_cache.lock().await.get(&cache_key).cloned() {
-        // No judge call was made for this result, so it spent no judge tokens.
-        cached.judge_tokens_in = None;
-        cached.judge_tokens_out = None;
+    if let Some(cached) = judge_cache.lock().await.get(&cache_key) {
         return Ok(cached);
     }
+    result.metrics.judge_attempted = true;
     let evaluator = JudgeEvaluator::from_case(
         case,
         config.judge_model.as_deref(),
@@ -830,10 +950,11 @@ async fn judge_scores(
     )?;
     let case_owned = case.clone();
     let result_owned = result.clone();
-    let scores =
-        tokio::task::spawn_blocking(move || evaluator.evaluate(&case_owned, &result_owned))
-            .await
-            .map_err(|_| EvaluatorError::JudgeFailed("judge task panicked".to_string()))??;
+    let scores = tokio::task::spawn_blocking(crate::reporters::inference::blocking(move || {
+        evaluator.evaluate(&case_owned, &result_owned)
+    }))
+    .await
+    .map_err(|_| EvaluatorError::JudgeFailed("judge task panicked".to_string()))??;
     judge_cache.lock().await.insert(cache_key, scores.clone());
     Ok(scores)
 }
@@ -987,6 +1108,32 @@ mod settle_status_tests {
             judge_tokens_in: None,
             judge_tokens_out: None,
         }
+    }
+
+    #[test]
+    fn cached_judge_does_not_add_usage_or_missing_requests() {
+        let mut cache = BoundedCache::new(1);
+        let mut original = scores(vec![], 1.0);
+        original.judge_tokens_in = Some(8);
+        original.judge_tokens_out = Some(0);
+        cache.insert("same".into(), original.clone());
+        let cached = cache.get("same").unwrap();
+        assert_eq!(
+            (cached.judge_tokens_in, cached.judge_tokens_out),
+            (None, None)
+        );
+        let mut first = result();
+        first.metrics.judge_attempted = true;
+        first.metrics.judge_tokens_in = original.judge_tokens_in;
+        first.metrics.judge_tokens_out = original.judge_tokens_out;
+        first.eval_scores = Some(original);
+        let mut second = result();
+        second.eval_scores = Some(cached);
+        let usage = crate::core::UsageV1::collect_usage(&[first.clone(), second.clone()]);
+        assert_eq!((usage.judge.expected, usage.judge.combined()), (1, Some(8)));
+        second.metrics.judge_attempted = true;
+        let usage = crate::core::UsageV1::collect_usage(&[first, second]);
+        assert_eq!((usage.judge.expected, usage.judge.combined()), (2, None));
     }
 
     #[test]

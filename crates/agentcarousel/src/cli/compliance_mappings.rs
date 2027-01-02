@@ -133,7 +133,7 @@ fn case_flags(matching: &[(&str, &crate::core::CaseResult)]) -> (Vec<CaseFlag>, 
             } else {
                 critical_items
             };
-            // Rubric scores merged across --runs come out of a hash map; sort so that
+            // Rubric scores merged across --repeat come out of a hash map; sort so that
             // reports and OSCAL text are stable from one export to the next.
             items.sort();
             critical.push(CaseFlag {
@@ -182,7 +182,7 @@ pub type FrameworkRegistry = HashMap<String, Vec<FrameworkControl>>;
 /// 2. `./frameworks/*.json` in the working directory
 /// 3. `~/.agentcarousel/frameworks/*.json`
 ///
-/// Bundled crosswalks (see [`BUNDLED_FRAMEWORKS`]) load after the embedded
+/// Bundled crosswalks load after the embedded
 /// catalogs. Later sources can add controls; a control whose `tag` already
 /// exists replaces the earlier entry instead of being counted twice.
 pub fn load_framework_registry() -> FrameworkRegistry {
@@ -584,6 +584,8 @@ mod tests {
             config_hash: "none".to_string(),
             cases,
             summary: RunSummary {
+                usage_v1: None,
+                reliability: None,
                 outcomes: None,
                 total: 0,
                 passed: 0,

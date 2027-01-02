@@ -59,10 +59,9 @@ fn mock_eval_records_trace_and_score_sources() {
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "eval",
+            "run",
             "fixtures/provenance-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--json",
         ])
         .assert();
@@ -163,10 +162,9 @@ fn filtered_out_cases_are_recorded_as_not_tested() {
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "eval",
+            "run",
             "fixtures/coverage-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--filter",
             "coverage-demo/kept",
             "--json",
@@ -250,10 +248,9 @@ fn runs_record_subject_digests_and_declared_agent() {
         .current_dir(dir.path())
         .env("AGENTCAROUSEL_HISTORY_DB", &history)
         .args([
-            "eval",
+            "run",
             "fixtures/coverage-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--filter",
             "coverage-demo/kept",
             "--json",

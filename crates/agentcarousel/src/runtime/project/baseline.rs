@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Baseline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_run: Option<String>,
     pub mode: Mode,
     pub key: String,
     pub behavior: Vec<String>,
@@ -23,6 +25,7 @@ impl Baseline {
             behavior.push(a.verdict.behavior.clone());
         }
         Self {
+            source_run: None,
             mode,
             key: fingerprint(&("approved-behavior-v1", binding, mode, order)),
             behavior,
@@ -53,6 +56,7 @@ impl Baseline {
         if &fingerprint(&v) != id {
             return Err("baseline differs from its approved digest".into());
         }
+        crate::reporters::policy::check_baseline(v.source_run.as_deref(), id)?;
         self.compare(&v)?;
         Ok(Some(v))
     }
@@ -87,6 +91,7 @@ mod tests {
             root: d.path().into(),
         };
         let base = Baseline {
+            source_run: Some("original".into()),
             mode: Mode::Real,
             key: fingerprint(&"one"),
             behavior: vec!["a".into(), "a".into()],

@@ -54,10 +54,9 @@ fn record_eval(root: &Path, history: &Path) -> String {
         .current_dir(root)
         .env("AGENTCAROUSEL_HISTORY_DB", history)
         .args([
-            "eval",
+            "run",
             "fixtures/evidence-demo/cases.yaml",
-            "--execution-mode",
-            "mock",
+            "--offline",
             "--filter",
             "evidence-demo/tool-case",
             "--json",
@@ -372,7 +371,10 @@ fn verify_rejects_provisional_identifiers_from_0_9_0_with_reexport_hint() {
     assert_eq!(v["error"]["code"], "nonconformant", "{v}");
     let msg = v["error"]["message"].as_str().unwrap();
     assert!(msg.contains("SCH-001"), "{msg}");
-    assert!(msg.contains("agc 0.9.1 or later"), "{msg}");
+    assert!(
+        msg.contains("agc export RUN_ID --out evidence.tar.gz"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -581,4 +583,21 @@ fn carousel_directory_plan_and_outer_signature() {
     assert_eq!(data["status"], "integrity_only");
     assert_eq!(data["carousel"]["summary"]["groups"][0]["unexecuted"], 1);
     assert_eq!(data["carousel"]["runs"][0]["signature"], "absent");
+}
+
+#[test]
+fn original_identity() {
+    let (_dir, bundle) = eval_and_export(&[]);
+    let path = bundle.join("run.json");
+    let mut run = read_json(&path);
+    run["id"] = Value::from("other-run");
+    fs::write(&path, run.to_string()).unwrap();
+    regenerate_manifest(&bundle);
+    let (ok, report) = verify_json(&bundle);
+    assert!(!ok);
+    assert_eq!(report["error"]["code"], "nonconformant");
+    assert!(report["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("identity differs"));
 }

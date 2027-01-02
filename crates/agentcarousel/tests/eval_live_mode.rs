@@ -19,10 +19,12 @@ fn eval_live_requires_generator_key() {
         .env_remove("OPENAI_API_KEY")
         .env_remove("AGENTCAROUSEL_JUDGE_KEY")
         .args([
-            "eval",
+            "run",
             "examples/skills/parcel-review",
-            "--execution-mode",
-            "live",
+            "--repeat",
+            "1",
+            "--config",
+            "agentcarousel.toml",
             "--model",
             "gpt-4o-mini",
         ])

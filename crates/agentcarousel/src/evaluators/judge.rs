@@ -435,8 +435,8 @@ fn call_gemini_blocking(
                 .and_then(|u| u.candidates_token_count);
             return Ok(JudgeCallOutput {
                 text,
-                tokens_in,
-                tokens_out,
+                tokens_in: tokens_in.filter(|_| attempt == 0),
+                tokens_out: tokens_out.filter(|_| attempt == 0),
             });
         }
 
@@ -529,8 +529,8 @@ fn call_openai_blocking(
             let tokens_out = parsed.usage.as_ref().and_then(|u| u.completion_tokens);
             return Ok(JudgeCallOutput {
                 text,
-                tokens_in,
-                tokens_out,
+                tokens_in: tokens_in.filter(|_| attempt == 0),
+                tokens_out: tokens_out.filter(|_| attempt == 0),
             });
         }
         let body = response.text().unwrap_or_default();
@@ -624,8 +624,8 @@ fn call_anthropic_blocking(
             let tokens_out = parsed.usage.as_ref().and_then(|u| u.output_tokens);
             return Ok(JudgeCallOutput {
                 text,
-                tokens_in,
-                tokens_out,
+                tokens_in: tokens_in.filter(|_| attempt == 0),
+                tokens_out: tokens_out.filter(|_| attempt == 0),
             });
         }
         let body = response.text().unwrap_or_default();
@@ -720,8 +720,8 @@ fn call_openrouter_blocking(
             let tokens_out = parsed.usage.as_ref().and_then(|u| u.completion_tokens);
             return Ok(JudgeCallOutput {
                 text,
-                tokens_in,
-                tokens_out,
+                tokens_in: tokens_in.filter(|_| attempt == 0),
+                tokens_out: tokens_out.filter(|_| attempt == 0),
             });
         }
         let body = response.text().unwrap_or_default();
@@ -764,6 +764,7 @@ fn call_custom_judge_blocking(
     let body = custom::request_body(
         endpoint,
         Some(model_name),
+        model.starts_with("ollama/"),
         max_tokens,
         serde_json::json!([
             {"role": "system", "content": system_prompt},
@@ -771,6 +772,7 @@ fn call_custom_judge_blocking(
         ]),
         || format!("{system_prompt}\n\n{user_prompt}"),
     );
+    let viewer = crate::providers::live_view::Viewer::start("judge", model, &body);
     let text = custom::judge(endpoint, &body, Duration::from_secs(timeout_secs)).map_err(
         |err| match err {
             CustomError::Connection(message) | CustomError::TlsPolicy(message) => {
@@ -780,6 +782,10 @@ fn call_custom_judge_blocking(
             CustomError::InvalidOutput(message) => EvaluatorError::InvalidOutput(message),
         },
     )?;
+    crate::providers::live_view::response("judge", model, &text);
+    if let Some(viewer) = viewer {
+        viewer.complete(&text);
+    }
 
     Ok(JudgeCallOutput {
         text,
@@ -826,12 +832,7 @@ fn parse_judge_response(raw_text: &str) -> Result<JudgeResponse, EvaluatorError>
 }
 
 fn add_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x + y),
-        (Some(x), None) => Some(x),
-        (None, Some(y)) => Some(y),
-        (None, None) => None,
-    }
+    a?.checked_add(b?)
 }
 
 fn redact_api_key(message: &str) -> String {
@@ -1131,4 +1132,12 @@ mod tests {
         assert!(score.needs_human_review());
         assert_eq!(score.auto_check_passed, None);
     }
+}
+
+#[test]
+fn judge_retry_requires_both_measurements() {
+    assert_eq!(add_opt(Some(3), Some(4)), Some(7));
+    assert_eq!(add_opt(Some(0), None), None);
+    assert_eq!(add_opt(None, Some(4)), None);
+    assert_eq!(add_opt(Some(u64::MAX), Some(1)), None);
 }

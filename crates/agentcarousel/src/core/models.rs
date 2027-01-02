@@ -114,6 +114,9 @@ pub struct JudgeSettings {
 /// Recorded at run time so evidence can be bound to content digests.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct RunSubject {
+    /// Frozen plan settings for comparison. Absent means unknown, never equal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<Conditions>,
     /// Declared agent identity, when every fixture in the run declares the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentDescriptor>,
@@ -329,9 +332,7 @@ pub struct RubricItem {
     pub auto_check: Option<OutputAssertion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critical: Option<bool>,
-    /// Removed in 0.14.0. Kept only so that a leftover `fuzzy:` key is rejected at load time
-    /// instead of being ignored, which would silently turn a partial check into a full pass.
-    /// Remove the item's `auto_check` instead: an item with no check needs human review.
+    /// Reject this key at load time so a partial check cannot count as a full pass.
     #[serde(default, skip_serializing)]
     pub fuzzy: Option<serde_json::Value>,
 }
@@ -403,7 +404,7 @@ pub enum PromptAuditFailureMode {
 /// One systematic failure pattern found across the run.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct AuditFinding {
-    /// Human-readable description of the systematic failure pattern (e.g. "7/7 cases missing [T####] citations").
+    /// Human-readable description of the systematic failure pattern (e.g. "All seven cases lack `[T####]` citations").
     pub pattern: String,
     /// Number of cases exhibiting this pattern.
     pub affected_case_count: u32,
@@ -540,6 +541,10 @@ pub enum StepKind {
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Metrics {
+    #[serde(skip)]
+    pub judge_attempted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_v1: Option<super::UsageV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome_plan: Option<super::OutcomePlan>,
     /// Additive history and run.json extension. Absent for older and unexecuted cases.
@@ -626,12 +631,12 @@ pub struct RubricScore {
     #[serde(default, skip_serializing_if = "is_false")]
     pub critical: bool,
     /// The LLM judge's own score for this item, recorded whenever the judge scored it, including
-    /// when a failing `auto_check` overrode it. Averaged across `--runs`.
+    /// when a failing `auto_check` overrode it. Averaged across `--repeat`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_score: Option<f32>,
     /// Outcome of the item's `auto_check`, when it has one and the judge also ran. With
     /// `judge_score` this pairs the deterministic and judged outcome of one item, so the two
-    /// can be compared. Across `--runs`, `true` only if the check passed in every run.
+    /// can be compared. Across `--repeat`, `true` only if the check passed in every run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_check_passed: Option<bool>,
 }
@@ -660,15 +665,20 @@ pub enum ScoreSource {
     Process,
     /// An LLM judge.
     LlmJudge,
-    /// No check or judge decided this item (e.g. no auto_check and no judge score); a qualified
-    /// human must. Its 0.0 is a placeholder and is left out of the effectiveness score. Runs
-    /// recorded before 0.14.0 stored this as `not_evaluated`.
+    /// A human must decide items with no check or judge score.
+    /// The 0.0 placeholder is excluded from effectiveness.
     #[serde(alias = "not_evaluated")]
     NeedsHumanReview,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(remote = "Self")]
 pub struct RunSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_v1: Option<super::UsageV1>,
+    /// Derived from a known plan and original settlements. Absent for aggregate-only history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reliability: Option<super::reliability::Report>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcomes: Option<super::OutcomeSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -863,4 +873,16 @@ impl Rotations {
     pub(crate) fn variable(&self) -> bool {
         self.count(CaseStatus::Passed) > 0 && self.count(CaseStatus::Failed) > 0
     }
+}
+
+/// Comparison inputs for a reviewed fixture plan. Each string is a SHA-256
+/// digest of the corresponding settings. No defaults on read. A missing test
+/// key prevents matching. Restore the original evidence or repeat the run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Conditions {
+    pub grant: String,
+    pub evaluator: String,
+    pub generation: String,
+    /// Selected test ID to input, rubric and seed digests, respectively.
+    pub tests: std::collections::BTreeMap<String, [String; 3]>,
 }

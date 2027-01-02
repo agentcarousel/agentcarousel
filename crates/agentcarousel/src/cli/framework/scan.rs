@@ -322,7 +322,7 @@ pub(super) fn inspect(root: &Path, verbose: bool) -> Result<Scan, String> {
         }
         let clue = match &*file {
             "cases.yaml" | "cases.yml" => Some(
-                "Possible fixture suite. Run agc test with this path from the project directory.",
+                "Possible fixture suite. Run agc run --offline with this path from the project directory.",
             ),
             "prompt.md" => Some("Prompt"),
             "scope.yaml" => Some("Scope profile"),

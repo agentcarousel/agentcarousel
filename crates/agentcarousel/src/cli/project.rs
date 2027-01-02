@@ -46,7 +46,7 @@ impl Prompt {
 }
 
 fn find(paths: &[PathBuf], cwd: &Path) -> Result<Option<PathBuf>, String> {
-    if paths.is_empty() {
+    if paths.is_empty() || paths == [Path::new(".")] {
         for dir in cwd.ancestors() {
             if dir
                 .join(".agc/project.toml")
@@ -78,16 +78,22 @@ fn find(paths: &[PathBuf], cwd: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
-    if matches!(
-        command,
-        Command::Config(_)
-            | Command::Discover(_)
-            | Command::Review(_)
-            | Command::Carousel(_)
-            | Command::Report(_)
-            | Command::Compare(_)
-            | Command::Trust(_)
-    ) {
+    if matches!(command, Command::Carousel(a) if a.selection.suite.as_deref().is_some_and(|s|s!="fixtures"))
+    {
+        return Ok(());
+    }
+    if !matches!(command,Command::Carousel(a) if a.direct)
+        && matches!(
+            command,
+            Command::Config(_)
+                | Command::Discover(_)
+                | Command::Review(_)
+                | Command::Carousel(_)
+                | Command::Report(_)
+                | Command::Compare(_)
+                | Command::Trust(_)
+        )
+    {
         let cwd = env::current_dir().map_err(|e| e.to_string())?;
         if let Some(root) = find(&[], &cwd)? {
             env::set_current_dir(root).map_err(|e| e.to_string())?;
@@ -101,36 +107,19 @@ pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
             );
         }
     }
-    let (paths, config, mocks, schema, target) = match command {
-        Command::Eval(a) => (
-            &mut a.paths,
-            &mut a.config,
-            Some(&mut a.mock_dir),
+    let (paths, config, mocks, schema) = match command {
+        Command::Carousel(a) if a.direct => (
+            &mut a.engine.paths,
+            &mut a.engine.config,
+            Some(&mut a.engine.mock_dir),
             None,
-            a.target.is_some(),
         ),
-        Command::Test(a) => (
-            &mut a.paths,
-            &mut a.config,
-            Some(&mut a.mock_dir),
-            None,
-            false,
-        ),
-        Command::Promote(a) => (&mut a.paths, &mut a.config, None, None, false),
-        Command::Validate(a) => (
-            &mut a.paths,
-            &mut a.config,
-            None,
-            Some(&mut a.schema),
-            false,
-        ),
+        Command::Promote(a) => (&mut a.paths, &mut a.config, None, None),
+        Command::Validate(a) => (&mut a.paths, &mut a.config, None, Some(&mut a.schema)),
         _ => return Ok(()),
     };
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let Some(root) = find(paths, &cwd)? else {
-        if target && !paths.is_empty() {
-            return Err("--target accepts only a configured project directory".into());
-        }
         if paths.is_empty() && schema.is_none() {
             paths.push("fixtures".into());
         }
@@ -154,25 +143,29 @@ pub(super) fn prepare(command: &mut Command) -> Result<(), String> {
         );
     }
     *paths = vec![".agc/fixtures".into()];
-    env::set_current_dir(root).map_err(|e| e.to_string())?;
+    env::set_current_dir(&root).map_err(|e| e.to_string())?;
+    if matches!(command, Command::Validate(_))
+        && Path::new("tests").try_exists().map_err(|e| e.to_string())?
+    {
+        framework::checked_under(&root, Path::new("tests"))?;
+        if let Command::Validate(args) = command {
+            args.paths.push("tests".into());
+        }
+    }
     let inspecting = matches!(command, Command::Validate(_) | Command::Promote(_));
     match load()? {
         Project::Skill(prompt) => {
-            if target {
-                return Err("A skill has no local agent target".into());
-            }
-            match command {
-                Command::Eval(a) => a.prompt = Some(prompt),
-                Command::Test(a) => a.prompt = Some(prompt),
-                _ => (),
+            if let Command::Carousel(a) = command {
+                a.engine.prompt = Some(prompt)
             }
         }
         Project::Stdio
-            if !inspecting && !matches!(command, Command::Eval(a) if a.agent_cmd.is_some()) =>
+            if !inspecting
+                && !matches!(command, Command::Carousel(a) if a.engine.agent_cmd.is_some()) =>
         {
-            return Err("Supply --execution-mode live --agent-cmd for this stdio project".into());
+            return Err("Supply --agent-cmd for this stdio project".into());
         }
-        Project::Framework if !target && !inspecting => {
+        Project::Framework if !inspecting => {
             return Err("Review the agent with agc trust --target local --show and evaluate with --target local".into());
         }
         _ => (),

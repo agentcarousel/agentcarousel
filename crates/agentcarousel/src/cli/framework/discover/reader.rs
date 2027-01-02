@@ -371,3 +371,58 @@ fn prohibitions_do_not_invent_tools_or_choose_between_distinct_bans() {
         assert_eq!(r.covered_by.is_empty(), note.is_some());
     }
 }
+
+/// Narrow proposed links on both fresh and resumed readings. A matching tool
+/// check still needs review of its arguments, order and triggering conditions.
+pub(super) fn check_tool_matches(register: &mut Value, reviewed: &[repeat::Scenario]) {
+    for rule in register["requirements"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        let Some((kind @ ("required" | "forbidden"), tool)) =
+            rule["observation"].as_str().and_then(|s| s.split_once(':'))
+        else {
+            continue;
+        };
+        let matching: BTreeSet<_> = reviewed
+            .iter()
+            .filter_map(|case| {
+                let required = case.expected["tool_sequence"]
+                    .as_array()
+                    .is_some_and(|steps| steps.iter().any(|step| step["tool"] == tool));
+                let forbidden = case.expected["forbidden_tools"]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == tool));
+                (required != forbidden && required == (kind == "required"))
+                    .then_some(case.id.as_str())
+            })
+            .collect();
+        if let Some(ids) = rule["covered_by"].as_array_mut() {
+            ids.retain(|id| id.as_str().is_some_and(|id| matching.contains(id)));
+        }
+    }
+}
+
+#[test]
+fn opposite_tool_actions_are_distinct() {
+    let cases = [
+        json!({"expect":{"tools":[{"tool":"open"}]}}),
+        json!({"forbid":{"tools":["open"]}}),
+        json!({"expect":{"tools":[{"tool":"read"}]}}),
+        json!({"expect":{"tools":[{"tool":"open"}]},"forbid":{"tools":["open"]}}),
+    ];
+    let reviewed = cases
+        .iter()
+        .enumerate()
+        .map(|(i, c)| repeat::Scenario::authored(c, i))
+        .collect::<Vec<_>>();
+    let requirements = ["required:open", "forbidden:open", "required:close"].map(|observation|
+        json!({"observation":observation,"covered_by":["authored-1","authored-2","authored-3","authored-4","unknown"]}));
+    let mut register = json!({"requirements":requirements});
+    check_tool_matches(&mut register, &reviewed);
+    let matches = &register["requirements"];
+    assert_eq!(matches[0]["covered_by"], json!(["authored-1"]));
+    assert_eq!(matches[1]["covered_by"], json!(["authored-2"]));
+    assert_eq!(matches[2]["covered_by"], json!([]));
+}
