@@ -4,7 +4,7 @@
 
 ## Run it locally
 
-[Build AGC](../README.md#quick-start) and install `jq`. From the repository root, run the [same script](../scripts/scribe-demo.sh) with Bash.
+[Build AGC](../README.md#installation) and install `jq`. From the repository root, run the [same script](../scripts/scribe-demo.sh) with Bash.
 
 ```sh
 bash scripts/scribe-demo.sh
