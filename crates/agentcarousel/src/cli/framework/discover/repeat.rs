@@ -76,6 +76,8 @@ impl Scenario {
         if let Some(response) = test["expect"]["response"]["equals"].as_str() {
             expected["output"] = json!([{"kind":"equals","value":response}]);
         }
+        expected["tool_sequence"] = test["expect"]["tools"].clone();
+        expected["forbidden_tools"] = test["forbid"]["tools"].clone();
         Self::new(
             format!("authored-{}", index + 1),
             test["id"].as_str().map(str::to_owned),

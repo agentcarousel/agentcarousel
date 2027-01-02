@@ -60,3 +60,5 @@ For a skill or the local agent, discovery reviews the same fixture tree that a f
 | Directory additions | Inspect `agc review --preview`. Supply its digest to `--approve-expectations` or `--reject-additions`. |
 
 [Reader tests](../crates/agentcarousel/tests/first_visit.rs) check coverage. Acknowledgments cannot prove comprehension.
+
+A suggested match for `forbidden:open_trace` must forbid that tool. A test that requires the call cannot cover the prohibition. Check the conditions, arguments and order for each remaining suggestion. Resuming an older register applies this check while preserving the saved reading.

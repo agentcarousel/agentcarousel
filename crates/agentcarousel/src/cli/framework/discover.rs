@@ -755,6 +755,7 @@ fn discover(
         receipt(reg, false)?;
         super::requirements::check_support(reg, &evidence.excerpts);
         reader::clear_unobservable_matches(reg);
+        reader::check_tool_matches(reg, &existing[..reviewed_count]);
         // Older saved readings predate source coverage.
         reg["uncited_rules"] = json!(rules.uncited(reg));
         if !json_mode && !quiet && !args.preview {
@@ -1035,6 +1036,7 @@ fn discover(
             break result;
         }
         let mut reg = reader::validate(&result, &evidence, &coverage, &rules)?;
+        reader::check_tool_matches(&mut reg, &existing[..reviewed_count]);
         reg["assignment"] = json!(reader::hash(
             json!([inventory.assignment(), pins]).to_string()
         ));
