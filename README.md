@@ -61,6 +61,10 @@ Fresh runs default to five repetitions per test and mode. `agc run` is an alias 
 
 ## Reports and CI
 
-[See Scribe in GitHub Actions](https://github.com/agentcarousel/agentcarousel/actions/workflows/carousel.yml) or [run the same check locally](docs/ci.md). The demo verifies a passing run, an intentional failure and a repair. Each run includes an HTML report and an evidence archive.
+See what happens in GitHub Actions when one prepared reply guesses a medication. The regression job deliberately fails. Every run verifies its evidence archive.
+
+[Passing run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272878368) · [Detected regression](https://github.com/agentcarousel/agentcarousel/actions/runs/53272880679) · [Repaired run](https://github.com/agentcarousel/agentcarousel/actions/runs/53272882895)
+
+[Run the demo locally](docs/ci.md#run-it-locally) or [copy the workflow](docs/ci.md#check-your-own-skill) for your project.
 
 [Run options](docs/run-planning.md) · [CLI reference](docs/cli.md) · [Read results](docs/results.md) · [Developer reference](docs/developer-model.md) · [AgentCarousel.com](https://agentcarousel.com)
