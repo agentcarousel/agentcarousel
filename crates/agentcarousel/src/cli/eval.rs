@@ -282,6 +282,28 @@ fn fixture_endpoint(
     Ok(())
 }
 
+/// Limit direct execution to rules without environment overrides or executable evaluators.
+fn rules_only(
+    args: &EvalArgs,
+    config: &ResolvedConfig,
+    fixtures: &[crate::core::FixtureFile],
+) -> bool {
+    !(args.evaluator != "rules"
+        || config.eval.default_evaluator != "rules"
+        || fixtures.iter().any(|f| {
+            f.defaults
+                .as_ref()
+                .and_then(|d| d.evaluator.as_deref())
+                .is_some_and(|v| v != "rules")
+        })
+        || fixtures.iter().flat_map(|f| &f.cases).any(|c| {
+            c.input.env_overrides.is_some()
+                || c.evaluator_config.as_ref().is_some_and(|e| {
+                    e.evaluator != "rules" || e.process_cmd.is_some() || e.golden_path.is_some()
+                })
+        }))
+}
+
 /// Bind explicit adapter, judge and batch requests to the effective inputs.
 /// A local mock score has no external destination and needs no grant.
 fn review_fixtures(
@@ -416,6 +438,7 @@ fn review_fixtures(
             .flat_map(|f| &f.cases)
             .map(|c| (c.id.0.as_str(), "", c.tags.as_slice())),
     )?;
+    plan.verbose = req.verbose;
     plan.total += fixtures
         .iter()
         .map(|f| f.excluded_cases.len())
@@ -431,7 +454,21 @@ fn review_fixtures(
         }
         return Ok(std::ops::ControlFlow::Break(0));
     }
-    if !offline && req.approval.as_ref() != Some(&binding) {
+    if !offline
+        && super::workflow::needs_review(
+            req.approval.as_deref(),
+            &binding,
+            req.ci
+                || adapter
+                || args.judge
+                || args.execution_mode != GenerationMode::Live
+                || !rules_only(args, config, fixtures),
+            args.model.as_deref().or(Some(&config.generator.model)),
+            args.generator_endpoint
+                .as_deref()
+                .or(config.generator.endpoint.as_deref()),
+        )
+    {
         if json_mode {
             println!(
                 "{}",
@@ -574,21 +611,7 @@ pub(super) fn evaluate(
                 globals.json,
             );
         }
-        if args.evaluator != "rules"
-            || config.eval.default_evaluator != "rules"
-            || fixtures.iter().any(|f| {
-                f.defaults
-                    .as_ref()
-                    .and_then(|d| d.evaluator.as_deref())
-                    .is_some_and(|v| v != "rules")
-            })
-            || cases.iter().any(|c| {
-                c.input.env_overrides.is_some()
-                    || c.evaluator_config.as_ref().is_some_and(|e| {
-                        e.evaluator != "rules" || e.process_cmd.is_some() || e.golden_path.is_some()
-                    })
-            })
-        {
+        if !rules_only(&args, config, &fixtures) {
             return super::framework::finish(Err("Named targets require rules without environment overrides or executable evaluators".into()),globals.json);
         }
     }

@@ -85,7 +85,7 @@ pub struct Cli {
         help = "Suppress non-essential output"
     )]
     quiet: bool,
-    #[arg(short = 'v', long, action = ArgAction::Count, global = true, help = "Increase output verbosity")]
+    #[arg(short = 'v', long, action = ArgAction::Count, global = true, help = "Show details, including Ollama prompts and replies during carousel runs")]
     verbose: u8,
     /// Emit structured JSON to stdout (auto-enabled when stdout is not a TTY).
     #[arg(long, global = true, help = "Emit structured JSON output")]

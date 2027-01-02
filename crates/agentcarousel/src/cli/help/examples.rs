@@ -21,6 +21,11 @@ pub(super) fn examples(path: &str) -> [(&'static str, &'static str); 3] {
             ("Check source ranges", "map"),
             ("Inspect available commands", "commands"),
         ],
+        "agc robots domain" => [
+            ("Read the versioned rules", ""),
+            ("Inspect the trial schema", "schema"),
+            ("Check the example sequences", "examples"),
+        ],
         "agc robots probe-ack" => [
             ("Delay confirmation", "delay.json -- ./agent"),
             ("Return a rejection", "reject.json -- ./agent"),

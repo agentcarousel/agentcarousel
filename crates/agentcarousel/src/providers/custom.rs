@@ -11,7 +11,8 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const CHAT_POLICY: &str = "Ollama chat uses role messages and think=false";
 
 /// The Ollama chat protocol requests a final answer within the token budget.
-/// Custom servers keep their own thinking defaults.
+/// Leave model residency to the server on both Ollama routes. An explicit
+/// keep_alive (even zero) would override the operator's policy.
 pub(crate) fn request_body(
     endpoint: &str,
     model: Option<&str>,
@@ -34,7 +35,6 @@ pub(crate) fn request_body(
         body["think"] = json!(false);
     }
     if is_generate || is_chat {
-        body["keep_alive"] = json!("10m");
         body["stream"] = json!(false);
         if let Some(tokens) = max_tokens {
             body["options"] = json!({ "num_predict": tokens });

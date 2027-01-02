@@ -294,6 +294,7 @@ async fn generate_custom_model(
         | CustomError::Unavailable(message)
         | CustomError::InvalidOutput(message) => GeneratorError::Transient(message),
     })?;
+    crate::providers::live_view::response("generator", model, &output);
     if let Some(viewer) = viewer {
         viewer.complete(&output);
     }

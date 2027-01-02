@@ -722,3 +722,106 @@ fn private_history_rejects_project_override() {
     );
     assert!(!String::from_utf8_lossy(&out.stdout).contains("RESTRICTED"));
 }
+
+#[cfg(unix)]
+#[test]
+fn local_ollama_direct_run_and_viewer_without_helper() {
+    use std::{
+        io::Read,
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join(".agc/fixtures")).unwrap();
+    fs::write(
+        root.join(".agc/project.toml"),
+        "version = 1\ninstructions = \"SKILL.md\"",
+    )
+    .unwrap();
+    fs::write(root.join("SKILL.md"), "Say hello.").unwrap();
+    fs::write(root.join(".agc/fixtures/cases.yaml"), suite()).unwrap();
+    let mut server = mockito::Server::new();
+    let post = server
+        .mock("POST", "/api/chat")
+        .with_body(r#"{"message":{"content":"Hello!"},"done":true}"#)
+        .expect(6)
+        .create();
+    let dir = root.join(".agc-live");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let display = UnixListener::bind(dir.join("view.sock")).unwrap();
+    display.set_nonblocking(true).unwrap();
+    let run = |alias: &str, model: &str, options: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_agc"))
+            .current_dir(root)
+            .env_clear()
+            .env("HOME", root)
+            .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+            .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+            .args([
+                alias,
+                "--model",
+                model,
+                "--endpoint",
+                &server.url(),
+                "--repeat",
+                "1",
+                "--json",
+            ])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (dry, _) = run("run", "ollama/first", &["--dry-run"]);
+    assert_eq!(dry["started"], 0);
+    assert!(display.accept().is_err());
+    assert!(!root.join("history.db").exists());
+    let (first, log) = run("carousel", "ollama/first", &["--verbose"]);
+    assert!(
+        log.contains("Prompt (user)")
+            && log.contains("Greet.")
+            && log.contains("Response")
+            && log.contains("Hello!"),
+        "{log}"
+    );
+    assert_eq!(first["baseline_created"], true);
+    let (second, log) = run("run", "ollama/second", &[]);
+    assert!(!log.contains("Hello!"));
+    assert_eq!(second["comparison_skipped"], first["run_id"]);
+    assert!(second["comparison"].is_null());
+    assert_eq!(second["baseline_created"], false);
+    assert!(root.join(second["archive"].as_str().unwrap()).is_file());
+    let direct = Command::new(env!("CARGO_BIN_EXE_agc"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("AGENTCAROUSEL_WORKLOAD", "synthetic")
+        .env("AGENTCAROUSEL_HISTORY_DB", root.join("history.db"))
+        .args([
+            "run",
+            ".agc/fixtures/cases.yaml",
+            "--generator-endpoint",
+            &server.url(),
+            "--model",
+            "ollama/first",
+            "--repeat",
+            "1",
+            "-v",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "{direct:?}");
+    assert!(String::from_utf8_lossy(&direct.stderr).contains("Hello!"));
+    for _ in 0..6 {
+        let (mut client, _) = display.accept().unwrap();
+        let mut events = String::new();
+        client.read_to_string(&mut events).unwrap();
+        assert!(events.contains("Greet.") && events.contains("Hello!"));
+    }
+    post.assert();
+}

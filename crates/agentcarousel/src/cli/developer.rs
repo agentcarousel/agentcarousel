@@ -27,6 +27,8 @@ pub enum Error {
     Moved { old: u32, new: u32 },
     #[error("Review the changed assignment, source or run settings before running")]
     Changed,
+    #[error("Use one trial outcome and the recorded observations for each required action")]
+    Evidence,
     #[error("Cannot evaluate “{test}”\n\n{reason}\n\n  Required capability   {channel}\n  Affected assertion    {field}\n\n{action}")]
     Capability {
         test: String,
@@ -554,7 +556,8 @@ impl Run {
         &self.approval.assignment
     }
     /// One trial at a one-based track position and rotation in the approved mode.
-    /// An out-of-plan coordinate is invalid. This view does no scoring or settlement.
+    /// Reject aggregate verdicts and passes without supporting observations.
+    /// This view does no scoring, verification or settlement.
     pub fn result(
         &self,
         position: NonZeroU32,
@@ -570,6 +573,20 @@ impl Run {
             .ok_or(Error::Invalid)?;
         if repetition > self.approval.repetitions {
             return Err(Error::Invalid);
+        }
+        if status == CaseStatus::Flaky
+            || status == CaseStatus::Passed
+                && match origin {
+                    EvidenceClass::Unobserved | EvidenceClass::NotTested => true,
+                    EvidenceClass::AgentReported | EvidenceClass::Simulated => test
+                        .definition()
+                        .assertions
+                        .iter()
+                        .any(|a| matches!(a, Assertion::Tool(_) | Assertion::ForbidTool(_))),
+                    EvidenceClass::Observed | EvidenceClass::IndependentlyVerified => false,
+                }
+        {
+            return Err(Error::Evidence);
         }
         Ok(TestResult {
             run: &self.id,

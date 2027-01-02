@@ -123,7 +123,7 @@ impl Grid {
                 .iter()
                 .enumerate()
                 .any(|(i, m)| m.is_empty() || modes[..i].contains(m))
-            || len.is_none_or(|n| n > 4096)
+            || len.is_none_or(|n| n > super::domain::MAX_TRIALS)
         {
             return Err("Invalid result plan".into());
         }
@@ -153,7 +153,7 @@ impl Grid {
             .ok_or("Unknown result mode")?;
         if !(1..=self.names.len()).contains(&position)
             || !(1..=self.repeat).contains(&repetition)
-            || attempts > 4096
+            || attempts > super::domain::MAX_TRIALS
             || (attempts == 0 && reason.scored())
         {
             return Err("Invalid result coordinates or attempt count".into());

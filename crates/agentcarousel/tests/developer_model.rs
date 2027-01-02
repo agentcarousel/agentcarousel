@@ -217,6 +217,16 @@ fn project_example(kind: &str) {
             .unwrap()
     };
     let run = approve().bind(targets, suites, links).unwrap();
+    for (status, origin) in [
+        (CaseStatus::Flaky, EvidenceClass::Observed),
+        (CaseStatus::Passed, EvidenceClass::Unobserved),
+        (CaseStatus::Passed, EvidenceClass::NotTested),
+    ] {
+        assert_eq!(
+            run.result(n(1), n(1), status, origin).unwrap_err(),
+            Error::Evidence
+        );
+    }
     let result = run
         .result(n(1), n(2), CaseStatus::Failed, EvidenceClass::AgentReported)
         .unwrap();
@@ -297,7 +307,25 @@ fn project_example(kind: &str) {
     adapter
         .observations
         .insert(Channel::Tools, Availability::Supported);
-    assert!(select(&[adapter], &[calls]).is_ok());
+    let adapters = &[adapter];
+    let with_tools = &[calls];
+    let tools_run = select(adapters, with_tools)
+        .unwrap()
+        .review(Mode::Simulated, n(1), UserDecision::Approve)
+        .unwrap()
+        .bind(adapters, with_tools, links)
+        .unwrap();
+    for origin in [EvidenceClass::AgentReported, EvidenceClass::Simulated] {
+        assert_eq!(
+            tools_run
+                .result(n(1), n(1), CaseStatus::Passed, origin)
+                .unwrap_err(),
+            Error::Evidence
+        );
+    }
+    assert!(tools_run
+        .result(n(1), n(1), CaseStatus::Passed, EvidenceClass::Observed)
+        .is_ok());
     let mut silent = target.clone();
     silent.observations.clear();
     assert!(matches!(

@@ -5,7 +5,8 @@ Use `agc carousel` or its alias `agc run`. Check installed options with `agc hel
 | Removed | Use instead |
 | --- | --- |
 | `agc test PATH` or mock `agc eval PATH` | `agc run PATH --offline` |
-| Live `agc eval` | `agc run PATH --preview`, then replace `--preview` with `--approve-plan DIGEST` after review |
+| Local Ollama skill | `agc run --verbose` shows prompts and replies. `--dry-run` plans without executing. |
+| Live `agc eval` requiring approval | `agc run PATH --preview`, then replace `--preview` with `--approve-plan DIGEST` after review |
 | `--runs N` or `-n N` | `--repeat N` total passes per selected test and mode |
 | `--replay` | `agc carousel --offline --suite fixtures` in a skill project |
 
@@ -60,9 +61,9 @@ One trailing slash is optional. Use HTTP(S) with localhost, loopback or a privat
 
 ## Watch a synthetic fixture run
 
-On Unix, run `cargo run --locked -p agentcarousel --example live_view` in a second terminal. For a public synthetic fixture, set `AGENTCAROUSEL_WORKLOAD=synthetic` and `AGENTCAROUSEL_LIVE_VIEW=1` before preview and execution. A reserved job with both `AGC_TEST_HOST` and `AGC_TEST_MODEL` proposes display permission whether the viewer is open or closed. Set `AGENTCAROUSEL_LIVE_VIEW=0` to disable it.
+On Unix, run `cargo run --locked -p agentcarousel --example live_view` in a second terminal. Run the viewer on the same machine and user account as AGC. For a public synthetic fixture, set `export AGENTCAROUSEL_WORKLOAD=synthetic` in the shell running AGC. This works with forwarded Ollama ports without any host-specific environment variables. Set `AGENTCAROUSEL_LIVE_VIEW=0` to disable it.
 
-Review the display permission in `agc carousel --preview` before approving the plan. A digest for a different display setting is rejected. The pane shows prompts, completed answers and judge explanations. Ollama returns the same complete JSON response with or without the viewer. Opening or closing the viewer leaves the plan digest unchanged. Never use it for secrets, private cases or held-out evaluations. Native discovery, tools and offline replay do not publish here.
+Check display permissions with `agc carousel --dry-run`. A digest for a different display setting is rejected. The pane shows prompts, completed answers and judge explanations. Ollama returns the same complete JSON response with or without the viewer. Opening or closing the viewer leaves the plan digest unchanged. Never use it for secrets, private cases or held-out evaluations. Native discovery, tools and offline replay do not publish here.
 
 Playback gradually reveals a completed answer. Use ↑/↓ to scroll, f to catch up immediately, p to pause or resume playback, c to clear and q to quit. Faster calls can overtake queued display copies. Pausing or closing the pane leaves evaluation running. The viewer clears a disconnected call after 60 seconds and writes no transcript. Terminal capture and ordinary run history are separate.
 

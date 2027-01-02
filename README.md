@@ -18,6 +18,8 @@ agc --version
 
 ## Quick start
 
+**[Test a skill with your own Ollama endpoint](docs/quick-start.md)**. Run six ready-made tests, inspect a reply and verify the saved run. You only need a running Ollama server and an installed chat model after building AGC.
+
 Try a saved greeting offline. No model or account required.
 
 ```sh
@@ -35,7 +37,7 @@ agc review                # Check expectations and permissions
 agc carousel              # Run each test five times per mode by default
 ```
 
-If approval is missing, run `agc carousel --preview`. Check the destination and inputs before approving the [run plan](docs/run-planning.md). Already have tests? [Validate and review them](docs/authoring.md) directly. See [setup](docs/first-visit.md) for scripted skills and standalone agents.
+For local Ollama, use `agc run --verbose` to see prompts and responses. Use `agc run --dry-run` to inspect the plan without inference. Check the destination and inputs before approving the [run plan](docs/run-planning.md). Already have tests? [Validate and review them](docs/authoring.md) directly. See [setup](docs/first-visit.md) for scripted skills and standalone agents.
 
 ## CLI command reference
 
@@ -47,7 +49,7 @@ Use `agc --help` for commands and `agc help carousel` for run options.
 | `agc discover` | Propose new tests | `--include-tests --preview` shows existing tests for review |
 | `agc validate PATH` | Check definitions | `--strict` fails on warnings |
 | `agc review` | Review tests | `--suite tests/greetings.yaml` opens an authored suite |
-| `agc carousel` (alias `agc run`) | Repeat tests | `--preview` checks the plan. `--filter greeting --repeat 1` debugs one pass |
+| `agc carousel` (alias `agc run`) | Repeat tests | `--dry-run` checks the plan. `--filter greeting --repeat 1` debugs one pass |
 | `agc history` | List saved runs | `--limit 5` shows the latest five |
 | `agc show TEST_ID` | Inspect a failure | `--run RUN_ID --verbose` shows captured replies |
 | `agc compare` | Check for regressions | `agc compare AFTER --baseline BEFORE` compares two run IDs |
@@ -65,4 +67,4 @@ agc verify original.tar.gz
 
 Use `--json` for scripts. `--ci` stops if approval is missing. Verification checks integrity. Read the [results](docs/results.md) to see which tests passed.
 
-[Example skills](examples/skills) · [Example agents](examples/agents) · [Run options](docs/run-planning.md) · [Migration and exit codes](docs/command-migration.md) · [Developer reference](docs/developer-model.md)
+[Example skills](examples/skills) · [Example agents](examples/agents) · [Run options](docs/run-planning.md) · [Migration and exit codes](docs/command-migration.md) · [Developer reference](docs/developer-model.md) · [Domain model](docs/domain.md)

@@ -1,6 +1,7 @@
 //! Shared domain types for fixtures, runs, traces, and metrics, plus [`CoreError`] and
 //! [`judge_provider`] helpers for LLM-backed judges.
 
+pub mod domain;
 pub(crate) mod hex_util;
 pub mod judge_provider;
 pub mod model_pricing;

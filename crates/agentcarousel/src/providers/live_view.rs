@@ -13,10 +13,31 @@ pub(crate) fn requested() -> bool {
         && env::var("AGENTCAROUSEL_WORKLOAD").as_deref() == Ok("synthetic")
         && match env::var_os("AGENTCAROUSEL_LIVE_VIEW") {
             Some(v) => v == "1",
-            None => {
-                env::var_os("AGC_TEST_HOST").is_some() && env::var_os("AGC_TEST_MODEL").is_some()
-            }
+            None => true,
         }
+}
+
+/// Write to stderr only. Never persist display text or feed it back to the model.
+fn verbose(stage: &str, label: &str, text: &str) {
+    use std::io::Write;
+    let _ = crate::reporters::inference::SLOT.try_with(|(grid, trial)| {
+        if grid.verbose {
+            let clean = crate::runner::SecretScrubber.scrub_string(text).0;
+            let _ = writeln!(
+                std::io::stderr(),
+                "[{stage} · test {} · repetition {}] {label}\n{}",
+                trial.position,
+                trial.repetition,
+                crate::cli::view::safe(&clean)
+            );
+        }
+    });
+}
+
+pub(crate) fn response(stage: &str, model: &str, answer: &str) {
+    if model.starts_with("ollama/") {
+        verbose(stage, "Response", answer);
+    }
 }
 
 /// One private connection per invocation. Drop the display on any I/O error.
@@ -26,10 +47,25 @@ pub(crate) struct Viewer {
     socket: UnixStream,
 }
 impl Viewer {
-    #[cfg(unix)]
     pub(crate) fn start(stage: &str, model: &str, body: &Value) -> Option<Self> {
-        use socket2::{Domain, SockAddr, Socket, Type};
         let model = model.strip_prefix("ollama/")?;
+        if let Some(messages) = body["messages"].as_array() {
+            for m in messages {
+                let role = crate::cli::view::safe(m["role"].as_str().unwrap_or("message"));
+                verbose(
+                    stage,
+                    &format!("Prompt ({role})"),
+                    m["content"].as_str().unwrap_or(""),
+                );
+            }
+        } else if let Some(prompt) = body["prompt"].as_str() {
+            verbose(stage, "Prompt", prompt);
+        }
+        Self::connect(stage, model, body)
+    }
+    #[cfg(unix)]
+    fn connect(stage: &str, model: &str, body: &Value) -> Option<Self> {
+        use socket2::{Domain, SockAddr, Socket, Type};
         let trial = crate::reporters::inference::SLOT
             .try_with(|(g, t)| g.live_view.then_some((t.position, t.repetition, t.attempt)))
             .ok()??;
@@ -51,7 +87,7 @@ impl Viewer {
         Some(viewer)
     }
     #[cfg(not(unix))]
-    pub(crate) fn start(_: &str, _: &str, _: &Value) -> Option<Self> {
+    fn connect(_: &str, _: &str, _: &Value) -> Option<Self> {
         None
     }
 

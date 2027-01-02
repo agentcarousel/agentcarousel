@@ -1,9 +1,11 @@
 //! Local fresh execution. A plan fixes the ordered selection and permissions.
 //! Only the owning adapter can validate grants or perform a privileged action.
 use super::view::Layout;
+use crate::core::domain::{Event, Lifecycle, State, TrialKey, MAX_TRIALS};
 use crate::runtime::observations::Mode;
 use serde::Serialize;
 use std::collections::HashSet;
+use std::num::NonZero;
 
 pub(crate) const DEFAULT_REPEAT: u32 = 5;
 
@@ -71,6 +73,8 @@ pub(crate) struct Plan {
     pub fail_fast: bool,
     pub preview: bool,
     pub ci: bool,
+    #[serde(skip)]
+    pub verbose: bool,
 }
 
 /// A trial has one position and repetition (both one-based) in one mode.
@@ -168,7 +172,7 @@ impl Options {
             .len()
             .checked_mul(source.modes.len())
             .and_then(|n| n.checked_mul(repeat as usize))
-            .filter(|n| (1..=4096).contains(n))
+            .filter(|n| (1..=MAX_TRIALS).contains(n))
             .ok_or("Plan 1 to 4096 test executions. Reduce the selection or change --repeat.")?;
         Ok(Plan {
             source,
@@ -180,6 +184,7 @@ impl Options {
             fail_fast: self.fail_fast,
             preview: self.preview,
             ci: self.ci,
+            verbose: false,
         })
     }
 }
@@ -274,7 +279,7 @@ impl Plan {
             || self
                 .planned
                 .checked_mul(limit as usize)
-                .is_none_or(|n| n > 4096)
+                .is_none_or(|n| n > MAX_TRIALS)
         {
             h.stopped = Some(if self.preview {
                 "preview"
@@ -283,16 +288,39 @@ impl Plan {
             });
             return h;
         }
+        let limit = NonZero::new(limit).expect("checked positive attempt budget");
         let measurements = crate::reporters::inference::Grid::new(&h.run_id, self);
         let signal = crate::runtime::project::cancelled();
         tokio::pin!(signal);
         for repetition in 1..=self.repeat {
             for &mode in &self.source.modes {
                 for position in 1..=self.tests.len() {
-                    for attempt in 1..=limit {
-                        if !current() {
-                            h.stopped = Some("review_required");
-                            return h;
+                    let key = TrialKey {
+                        run: &h.run_id,
+                        position: NonZero::new(position).expect("one-based track"),
+                        repetition: NonZero::new(repetition).expect("one-based rotation"),
+                        mode,
+                    };
+                    let Ok(mut lifecycle) = Lifecycle::new(key, limit) else {
+                        h.stopped = Some("invalid_limits");
+                        return h;
+                    };
+                    for attempt in 1..=limit.get() {
+                        let decision = if current() {
+                            Event::Dispatch
+                        } else {
+                            Event::Refuse
+                        };
+                        match lifecycle.advance(decision, attempt) {
+                            Ok(State::Running) => {}
+                            Ok(State::ReviewRequired) => {
+                                h.stopped = Some("review_required");
+                                return h;
+                            }
+                            _ => {
+                                h.stopped = Some("interrupted");
+                                return h;
+                            }
                         }
                         let trial = Trial {
                             position,
@@ -307,11 +335,15 @@ impl Plan {
                             _ = &mut signal => Step::Cancel,
                             settled = crate::reporters::inference::SLOT.scope((measurements.clone(),trial),drive(trial)) => settled,
                         };
-                        match step {
-                            Step::Retry if attempt < limit => continue,
-                            Step::Retry => h.stopped = Some("interrupted"),
-                            Step::Cancel => h.stopped = Some("cancelled"),
-                            Step::Settle(value, failed) => {
+                        let event = match step {
+                            Step::Retry => Event::Retry,
+                            Step::Cancel => Event::Cancel,
+                            Step::Settle(..) => Event::Settle,
+                        };
+                        match (lifecycle.advance(event, attempt), step) {
+                            (Ok(State::Retryable), _) => continue,
+                            (Ok(State::Cancelled), _) => h.stopped = Some("cancelled"),
+                            (Ok(State::Settled), Step::Settle(value, failed)) => {
                                 h.settled.push((trial, value));
                                 if failed && self.fail_fast {
                                     h.stopped = Some("fail_fast")
@@ -319,6 +351,7 @@ impl Plan {
                                     break;
                                 }
                             }
+                            _ => h.stopped = Some("interrupted"),
                         }
                         return h;
                     }
@@ -365,6 +398,9 @@ mod tests {
     #[tokio::test]
     async fn ordered_trials() {
         let p = track(Options::default()).unwrap();
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../schemas/domain/v1/contract.json")).unwrap();
+        assert_eq!(p.repeat, contract["execution"]["freshRepeatDefault"]);
         let h = p
             .execute(
                 "one".into(),

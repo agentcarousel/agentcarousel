@@ -1,0 +1,76 @@
+{
+  "version": "1.0.0",
+  "definition": {
+    "skill": "Portable instructions and optional resources. Bind a host for execution.",
+    "agent": "An independently runnable subject connected through an adapter. No skill is required.",
+    "target": "One subject revision with its applicable host, adapter or composition.",
+    "requirement": "A versioned obligation with a source or an explicit author decision.",
+    "test": "A versioned scenario, inputs, setup and observable assertions.",
+    "suite": "An ordered, versioned collection of distinct test revisions independent of a target.",
+    "carousel": "Reusable selection, repetition settings and comparison policy.",
+    "evaluation": "Apply the pinned criteria to the observations for one trial and retain the reasons for the result.",
+    "track": "The ordered test revisions selected for a run.",
+    "plan": "An exact target, track, modes, repetition count, evaluators, inputs and authority requirements.",
+    "run": "One execution of one approved plan, also called a spin.",
+    "rotation": "One repetition of the selected track.",
+    "trial": "One planned position in one rotation and mode of a run.",
+    "attempt": "One invocation for a trial. A retry keeps the trial key.",
+    "result": "The evaluation outcome, supporting observations, reasons and limitations."
+  },
+  "authoring": {
+    "suiteVersion": 1,
+    "requiredTestFields": ["name", "input", "expect"],
+    "setupByTarget": {
+      "any": ["unbound"],
+      "skill": ["unbound", "direct-load"],
+      "agent": ["unbound", "agent-session"]
+    },
+    "generatedRequires": ["requirement"],
+    "defaultSeverity": "moderate",
+    "severities": ["low", "moderate", "high", "critical"],
+    "example": {
+      "version": 1,
+      "tests": [{
+        "name": "Route a delayed parcel",
+        "input": "My parcel is 48 hours late.",
+        "origin": "generated",
+        "requirement": "Ask for a trace at 48 hours.",
+        "expect": {"response": "TRACE"}
+      }]
+    }
+  },
+  "execution": {
+    "key": ["run", "position", "repetition", "mode"],
+    "firstOrdinal": 1,
+    "modes": ["instructions", "simulated", "real"],
+    "sources": ["fresh", "recorded", "fixture"],
+    "freshRepeatDefault": 5,
+    "localDispatchLimit": 4096,
+    "initial": "planned",
+    "transitions": {
+      "planned": {"dispatch": "running", "refuse": "review-required"},
+      "running": {"retry": "retryable", "settle": "settled", "cancel": "cancelled"},
+      "retryable": {"dispatch": "running", "refuse": "review-required"},
+      "cancelled": {},
+      "interrupted": {},
+      "review-required": {},
+      "settled": {}
+    },
+    "retryAtLimit": "interrupted",
+    "nextAttemptEvents": ["dispatch", "refuse"],
+    "requiresCurrentAuthority": ["dispatch"],
+    "rates": {
+      "executionsPassed": ["passed", "planned"],
+      "testsPassingEveryRepetition": ["perfect", "selected"]
+    }
+  },
+  "evidence": {
+    "authority": "agc verify",
+    "runtimeAuthority": "agc verify --runtime",
+    "credit": ["matched"],
+    "noCredit": ["mismatch", "missing", "unobserved", "review-required", "execution-failed", "pending", "skipped", "interrupted", "cancelled"],
+    "integrityImpliesPass": false,
+    "reviewReplacesOriginal": false,
+    "simulationProvesRealEffect": false
+  }
+}

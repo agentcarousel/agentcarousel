@@ -13,6 +13,8 @@ All contributors and coding agents must follow these rules during local developm
 
 ## Check your change
 
+When changing [domain behavior](../docs/domain.md), update the specification, [machine-readable rules and examples](../crates/agentcarousel/schemas/domain/v1/), Rust types and positive and negative controls together. Describe the compatibility impact and rollback. Run `cargo test --locked --test domain` and the affected consumer checks.
+
 Run these commands at the repository root with Rust and Python 3 installed.
 
 ```sh

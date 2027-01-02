@@ -10,11 +10,14 @@ Check the inputs, destination, tools and count. Use your actual model for a new 
 
 | Project | Approval |
 | --- | --- |
-| Skill or fixtures | Replace `--preview` with `--approve-plan DIGEST` after reviewing that exact plan. |
+| Local Ollama skill or rules-only generation | Run directly on loopback, including forwarded ports. Use `--dry-run` (alias of `--preview`) to inspect first. |
+| CI, external destinations or judges | Replace `--preview` with `--approve-plan DIGEST` after reviewing that exact plan. |
 | Framework agent | Also inspect `agc trust --target local --show` and approve the integration separately. |
 | Directory runtime | Run `agc review --preview` with matching settings. Review expectations, requests and isolated execution separately. Existing HTTP services cannot receive real execution permission. |
 
 Repeat review after changes. `--ci` stops on missing approval. Never pipe a preview into approval.
+
+If an automatic baseline has no comparable cases, AGC keeps the new result and the old baseline. JSON reports the skipped baseline ID in `comparison_skipped`. An explicit `--baseline` or `--require-baseline` still requires a valid comparison.
 
 ## Run options
 

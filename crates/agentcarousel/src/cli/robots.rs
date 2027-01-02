@@ -4,7 +4,7 @@ use clap::Subcommand;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -23,6 +23,12 @@ pub(super) struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Print the versioned domain contract or its offline conformance inputs
+    Domain {
+        /// Choose the rules, JSON Schema or synthetic trial examples
+        #[arg(value_enum, default_value = "contract")]
+        part: DomainPart,
+    },
     /// Find mapped Rust symbols by name or path in the current checkout
     Lookup {
         /// Symbol, path substring or path.rs:symbol
@@ -71,6 +77,13 @@ enum Action {
     },
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum DomainPart {
+    Contract,
+    Schema,
+    Examples,
+}
+
 struct Failure {
     status: i32,
     code: &'static str,
@@ -108,6 +121,14 @@ pub(super) fn run(args: Args) -> i32 {
             "output": "JSON",
             "exit": {"0":"ok", "1":"not found", "2":"invalid args", "3":"inconclusive", "4":"read error"}
         })),
+        Some(Action::Domain { part }) => {
+            let document = match part {
+                DomainPart::Contract => include_str!("../../schemas/domain/v1/contract.json"),
+                DomainPart::Schema => include_str!("../../schemas/domain/v1/trial.schema.json"),
+                DomainPart::Examples => include_str!("../../schemas/domain/v1/examples.json"),
+            };
+            Ok(serde_json::from_str(document).expect("embedded domain document"))
+        }
         Some(Action::ProbeAck { plan, command }) => {
             let failure = |message: &str| Failure {
                 status: 4,
@@ -303,6 +324,7 @@ fn inspect(root: &Path, query: Option<&str>, show: bool, write: bool) -> Result<
         return Err("Invalid Rust line link in assurance map".into());
     }
     let mut sources = HashMap::new();
+    let mut matches = HashSet::new();
     let mut results = Vec::new();
     let mut updated = String::new();
     let mut stale = Vec::new();
@@ -317,6 +339,11 @@ fn inspect(root: &Path, query: Option<&str>, show: bool, write: bool) -> Result<
                 !key.contains(q)
             }
         }) {
+            continue;
+        }
+        // Several claims can cite the same definition. Look it up once,
+        // but always check and refresh every link in the map.
+        if query.is_some() && !matches.insert(key.clone()) {
             continue;
         }
         checked_under(root, path.as_ref())?;

@@ -297,9 +297,10 @@ fn live_fixture(root: &Path) -> Command {
 
 fn ollama_reply(route: &str, body: &str) -> Vec<u8> {
     let value: Value = serde_json::from_str(body).unwrap();
+    assert!(value.get("keep_alive").is_none(), "server owns residency");
     let judge = value["model"] == "reviewer:tiny";
     let mut expected = serde_json::json!({
-        "stream":false, "keep_alive":"10m",
+        "stream":false,
         "model": if judge {"reviewer:tiny"} else {"writer:tiny"},
         "options":{"num_predict": if judge {1536} else {1024}}
     });

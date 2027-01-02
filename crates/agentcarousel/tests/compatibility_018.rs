@@ -254,7 +254,7 @@ fn configured_generate_keeps_the_project_prompt_and_response_contract() {
     let request = json!({
         "model": "route:small",
         "prompt": "Return the status code.\n\n[user] Route an open case.\n\n",
-        "stream": false, "think": false, "keep_alive": "10m",
+        "stream": false, "think": false,
         "options": {"num_predict": 24}
     });
     for (reply, exit, status) in [

@@ -32,6 +32,7 @@ pub(crate) struct Grid {
     owner: String,
     admitted: bool,
     pub(crate) live_view: bool,
+    pub(crate) verbose: bool,
     id: String,
     plan: String,
     tests: Vec<String>,
@@ -48,6 +49,7 @@ impl Grid {
             .ok();
         Arc::new(Self {
             admitted: owner.is_some(),
+            verbose: plan.verbose,
             live_view: plan
                 .source
                 .permissions
@@ -684,6 +686,7 @@ mod tests {
             owner: "test".into(),
             admitted: false,
             live_view: false,
+            verbose: false,
             id: "spin".into(),
             plan: "a".repeat(64),
             tests: vec![digest(b"case")],

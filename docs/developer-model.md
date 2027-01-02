@@ -2,7 +2,7 @@
 
 A **Project** holds configuration and history. Its **Target** is a skill, agent or system. A **Suite** orders **Tests**. A **Run** executes the selection. Each **Result** describes one test execution and its evidence.
 
-See the [local SQLite data model](data-model.md) for tables, keys and relationships.
+The [domain model](domain.md) defines the rules for definitions, execution and evidence. Read the pinned contract with `agc robots domain`. See the [local SQLite data model](data-model.md) for tables, keys and relationships.
 
 ## Carouseling in Proving Grounds
 
@@ -31,7 +31,7 @@ Carouseling repeats the same tests under comparable conditions. Proving Grounds 
 | Definition | Name, messages ending in a user turn, inert fixtures, Setup (unbound, load skill or agent session) and at least one Assertion. Rust `Reply`, `Tool` and `ForbidTool` map to `expect.response`, `expect.tools` and `forbid.tools`. |
 | Assignment and Source | `Project::select` checks labels and members. Links pin target and test revisions, relative path, raw digest and one-based line. Review stale links again. |
 | Approval and Run | `Approval::bind` consumes approval for one mode and positive repeat count. Drift requires fresh review. |
-| TestResult and ResultTest | `Run::result` checks one-based position and repetition, mode, status and evidence class. A historical case ID alone cannot identify a revision. Unknown trial and origin stay absent. |
+| TestResult and ResultTest | `Run::result` checks one-based position and repetition, mode, status and evidence class. Reject an aggregate status for one trial, missing evidence for a pass, and a tool pass supported only by a claim or simulation. A historical case ID alone cannot identify a revision. Unknown trial and origin stay absent. |
 | Error | Correct invalid definitions or ambiguous references. Choose a supported binding, restore trust or review moved sources and changed plans. For a missing capability, check the named channel and assertion before retrying. |
 
 Try the [Rust example](../crates/agentcarousel/tests/developer_model.rs) with cached dependencies. It accepts a greeting and rejects a tool requirement on a response-only adapter.

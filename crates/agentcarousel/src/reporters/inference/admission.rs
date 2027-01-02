@@ -265,6 +265,7 @@ mod tests {
             owner: "owner".into(),
             admitted: false,
             live_view: false,
+            verbose: false,
             id: "spin".into(),
             plan: "a".repeat(64),
             tests: vec!["b".repeat(64), "c".repeat(64)],

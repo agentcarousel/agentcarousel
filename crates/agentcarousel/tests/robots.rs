@@ -46,6 +46,7 @@ fn robot_commands_skip_project_setup() {
     fs::write(tmp.path().join("agentcarousel.toml"), "invalid [").unwrap();
     for path in [
         "",
+        "domain",
         "lookup",
         "map",
         "commands",
@@ -65,6 +66,7 @@ fn robot_commands_skip_project_setup() {
     assert_eq!(
         commands["commands"],
         serde_json::json!([
+            "domain",
             "lookup",
             "map",
             "commands",
@@ -145,6 +147,12 @@ fn check_is_read_only_and_refresh_requires_complete_unambiguous_sources() {
         original.replace("1–2", "2–5").replace("L1-L2", "L2-L5")
     );
     assert_eq!(call(tmp.path(), &write, true)["updated"], 0);
+    fs::write(&map, original.repeat(2)).unwrap();
+    assert_eq!(call(tmp.path(), &write, true)["updated"], 2);
+    assert_eq!(fs::read_to_string(&map).unwrap(), fresh.repeat(2));
+    let found = call(&root, &["lookup", "check.rs:check", "--show"], true);
+    assert_eq!(found["matches"].as_array().unwrap().len(), 1);
+    fs::write(&map, &fresh).unwrap();
     for invalid in [definition.repeat(2), definition.replace("check", "renamed")] {
         fs::write(&file, invalid).unwrap();
         call(tmp.path(), &write, false);

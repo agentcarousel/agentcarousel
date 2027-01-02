@@ -782,6 +782,7 @@ fn call_custom_judge_blocking(
             CustomError::InvalidOutput(message) => EvaluatorError::InvalidOutput(message),
         },
     )?;
+    crate::providers::live_view::response("judge", model, &text);
     if let Some(viewer) = viewer {
         viewer.complete(&text);
     }

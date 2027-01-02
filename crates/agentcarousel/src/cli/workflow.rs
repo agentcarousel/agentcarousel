@@ -24,6 +24,9 @@ use std::{
 pub struct Args {
     #[command(flatten)]
     pub selection: Options,
+    /// Show the plan without running tests or contacting a model.
+    #[arg(long, conflicts_with = "approve_plan")]
+    dry_run: bool,
     /// Approve the exact fresh run digest shown by --preview.
     #[arg(long, conflicts_with_all=["preview","offline"])]
     approve_plan: Option<String>,
@@ -77,10 +80,27 @@ pub struct Args {
     #[arg(long)]
     require_baseline: bool,
 }
-/// Fixture output destinations are optional new files. Approval must match
-/// the preview digest for any external operation, even in noninteractive use.
+/// Local Ollama generation can run directly. Explicit digests always bind,
+/// even for loopback. CI and other destinations still require review.
+pub(super) fn needs_review(
+    approval: Option<&str>,
+    digest: &str,
+    ci: bool,
+    model: Option<&str>,
+    endpoint: Option<&str>,
+) -> bool {
+    if let Some(value) = approval {
+        return value != digest;
+    }
+    ci || std::env::var_os("CI").is_some()
+        || !model.is_some_and(|m| m.starts_with("ollama/"))
+        || !endpoint.is_some_and(|url| !profile::remote(url))
+}
+
 pub(super) struct FixtureRequest {
     pub preview: bool,
+    pub ci: bool,
+    pub verbose: bool,
     pub approval: Option<String>,
     pub html: Option<PathBuf>,
     pub evidence: Option<PathBuf>,
@@ -171,6 +191,7 @@ impl Args {
     pub(super) fn route(&mut self, json_mode: bool, no_color: bool) -> Result<Option<i32>, String> {
         use crate::runtime::project::{execute, DirectoryArgs};
         let s = &mut self.selection;
+        s.preview |= self.dry_run;
         if s.repeat == Some(0) {
             return Err("Choose at least one repetition.".into());
         }
@@ -705,6 +726,7 @@ fn execute(
     a: Args,
     json_mode: bool,
     quiet: bool,
+    verbose: bool,
     config: &ResolvedConfig,
 ) -> Result<Value, String> {
     let threshold = config.report.regression_threshold;
@@ -844,7 +866,7 @@ fn execute(
         allowed: vec![tools],
         repeat,
     };
-    let plan = opts.resolve(
+    let mut plan = opts.resolve(
         source,
         cases.iter().map(|c| {
             (
@@ -854,6 +876,7 @@ fn execute(
             )
         }),
     )?;
+    plan.verbose = verbose;
     if config.eval.default_evaluator != "rules"
         || cases
             .iter()
@@ -916,15 +939,20 @@ fn execute(
         );
     }
     if !a.offline
-        && (a.approve_plan.as_ref() != Some(&consent)
-            || agent
-                && framework::trust::ensure_approved(
-                    !json_mode
-                        && !opts.ci
-                        && std::env::var_os("CI").is_none()
-                        && std::io::stdin().is_terminal(),
-                )
-                .is_err())
+        && (needs_review(
+            a.approve_plan.as_deref(),
+            &consent,
+            opts.ci,
+            model.as_deref(),
+            endpoint.as_deref(),
+        ) || agent
+            && framework::trust::ensure_approved(
+                !json_mode
+                    && !opts.ci
+                    && std::env::var_os("CI").is_none()
+                    && std::io::stdin().is_terminal(),
+            )
+            .is_err())
     {
         return Ok(
             json!({"status":"review_required","started":0,"planned":plan.planned,"next":"Review agc carousel --preview and pass --approve-plan with the reviewed digest. Check agc trust --target local for an agent."}),
@@ -1116,6 +1144,7 @@ fn execute(
             .collect::<Vec<_>>());
     }
     let mut comparison = Value::Null;
+    let mut comparison_skipped = None;
     let mut regression = false;
     if let Some((before, old)) = base {
         let prompt_changed = before
@@ -1131,20 +1160,26 @@ fn execute(
             .zip(run.summary.generator_model.as_ref())
             .map(|(a, b)| a != b);
         let delta = compare::build_compare_result(&before, &run, threshold, 0.05)?;
-        delta.require_comparable_cases()?;
-        regression = delta.regression;
-        let out = dir.join("comparison.tar.gz");
-        super::carousel::export(
-            &[old, archive.clone()],
-            None,
-            None,
-            None,
-            Some(&out),
-            &Default::default(),
-        )?;
-        let report = verify::check_archive(&out)?;
-        let baseline = counts(&before);
-        comparison = json!({"regressions":delta.cases.iter().filter(|c|c.regression).count(),"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
+        if let Err(reason) = delta.require_comparable_cases() {
+            if explicit || a.require_baseline {
+                return Err(reason);
+            }
+            comparison_skipped = Some(before.id.0.clone());
+        } else {
+            regression = delta.regression;
+            let out = dir.join("comparison.tar.gz");
+            super::carousel::export(
+                &[old, archive.clone()],
+                None,
+                None,
+                None,
+                Some(&out),
+                &Default::default(),
+            )?;
+            let report = verify::check_archive(&out)?;
+            let baseline = counts(&before);
+            comparison = json!({"regressions":delta.cases.iter().filter(|c|c.regression).count(),"archive":out,"prompt_changed":prompt_changed,"model_changed":model_changed,"verification":report,"delta":delta,"diagnostics":super::view::totals(&baseline),"baseline_cases":baseline});
+        }
     }
     let passed = exit == 0
         && code == 0
@@ -1168,8 +1203,11 @@ fn execute(
         serde_json::to_vec(&rec).map_err(|e| e.to_string())?,
     )
     .map_err(io)?;
-    let established =
-        plan.total == plan.tests.len() && passed && comparison.is_null() && changes.is_null();
+    let established = plan.total == plan.tests.len()
+        && passed
+        && comparison_skipped.is_none()
+        && comparison.is_null()
+        && changes.is_null();
     if established {
         use std::io::Write;
         fs::File::create_new(marker)
@@ -1194,7 +1232,7 @@ fn execute(
         "ok":passed&&!regression,"run_id":rec.id,"mode":mode,"rotations":runs,
         "model":run.summary.generator_model,"diagnostics":super::view::totals(&cases),
         "cases":cases,"summary":run.summary,"regression":regression,
-        "baseline_created":established,"suite_changes":changes,"archive":archive,
+        "comparison_skipped":comparison_skipped,"baseline_created":established,"suite_changes":changes,"archive":archive,
         "verification":integrity,"comparison":comparison
     }))
 }
@@ -1203,13 +1241,15 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
     if a.direct {
         let request = FixtureRequest {
             preview: a.selection.preview,
+            ci: a.selection.ci,
+            verbose: globals.verbose > 0,
             approval: a.approve_plan,
             html: a.html,
             evidence: a.evidence,
         };
         return super::eval::evaluate(a.engine, config, globals, None, Some(request));
     }
-    match execute(a, json_mode, globals.quiet, config) {
+    match execute(a, json_mode, globals.quiet, globals.verbose > 0, config) {
         Err(e) if !json_mode && e.starts_with("No tests match") => {
             let ui = Layout::stderr();
             let (title, hint) = e
@@ -1440,7 +1480,9 @@ pub fn run(a: Args, globals: &super::GlobalOptions, config: &ResolvedConfig) -> 
                     println!("Baseline saved.")
                 }
                 if v["comparison"].is_null() {
-                    if v["baseline_created"] != true && v["suite_changes"].is_null() {
+                    if let Some(id) = v["comparison_skipped"].as_str() {
+                        println!("{}", ui.status(Mark::Warn, &format!("Skipped comparison with {}. No comparable cases under these settings. The baseline is unchanged.", super::view::safe(id))));
+                    } else if v["baseline_created"] != true && v["suite_changes"].is_null() {
                         println!("{}", ui.status(Mark::Warn, "No baseline saved."));
                         if awaiting_review {
                             println!("{}",wrap("A run awaiting human review cannot become an automatic baseline.",width));
