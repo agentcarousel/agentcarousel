@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v0.10.1 or 0.10.1); must equal the crate version"
+        description: "Release tag such as v0.20.0. Must match the crate version."
         required: true
         type: string
       dry_run:

@@ -1,41 +1,32 @@
 # AgentCarousel domain model 1.0.0
 
-AgentCarousel tests whether a target does what it should under stated conditions. Define the behavior, run the same checks repeatedly and keep enough evidence for someone else to examine the result. A perfect record describes the observations within that scope. It cannot guarantee the next outcome.
+Define what a target should do, repeat the same tests and keep evidence for each result. A perfect record describes the runs you observed. It cannot guarantee the next outcome.
 
-| Layer | Question | Owning contract |
-| --- | --- | --- |
-| Definition | What behavior do we require, and from which target? | [Suite format](authoring.md), [definitions](../crates/agentcarousel/schemas/domain/v1/contract.json) and [checked Rust types](developer-model.md) |
-| Execution | What may run, in what order, and what counts once? | [Planning](run-planning.md), [trial lifecycle](../crates/agentcarousel/src/core/domain.rs) and [conformance schema](../crates/agentcarousel/schemas/domain/v1/trial.schema.json) |
-| Evidence | What was observed, how was it evaluated and how can someone check it? | [Original records](results.md), [archive schemas](../crates/agentcarousel/schemas/assurance/) and [Rust verification](../crates/agentcarousel/src/cli/verify.rs) |
+Use `agc robots domain` for the [contract](../crates/agentcarousel/schemas/domain/v1/contract.json), `agc robots domain schema` for the [trial schema](../crates/agentcarousel/schemas/domain/v1/trial.schema.json) and `agc robots domain examples` for accepted and rejected sequences. All three work offline.
 
-Read the installed rules offline with `agc robots domain`. Use `agc robots domain schema` for the trial input shape and `agc robots domain examples` for synthetic sequences and required results. These commands need no project, model or account.
+## Define the behavior
 
-## 1. Definition
+A project groups configuration, assignments, history and baselines. Keep stable IDs separate from names, revisions and content hashes.
 
-A project groups configuration, assignments, history and chosen baselines. Keep stable identity separate from the version, display name and content digest. A change to execution inputs requires a new review. A rename alone cannot establish continuity.
+| Concept | Rule |
+| --- | --- |
+| Skill | A host loads instructions and optional resources. Loading establishes setup only. |
+| Agent | A program or service runs through an adapter that declares what it can observe. No skill file is required. |
+| Target | Bind one exact subject revision to its host, adapter or composition. Reject ambiguous bindings. |
+| Requirement | Link an obligation to an author decision or source revision, digest and location. Recheck moved sources. |
+| Test | Give a scenario inputs, setup, conditions and at least one observable assertion. Changing an assertion creates a new revision. |
+| Suite | Pin the test revisions and order independently of the target. |
+| Carousel | Define selection, repetitions and comparison policy. Resolve the ordered tests into a track for each run. |
 
-| Concept | Meaning | Invariant |
-| --- | --- | --- |
-| Skill | Instructions and optional resources supplied to a host | The host is part of the execution binding. Direct loading establishes setup only. |
-| Agent | An independently runnable program or service reached through an adapter | A standalone agent needs no skill. The adapter declares what it can observe. |
-| Target | The exact subject revision and its host, adapter or composition | Resolve one binding. Refuse ambiguous or unsupported combinations. |
-| Requirement | A versioned obligation with a source or explicit author decision | Keep the mapping to a source revision, digest and location separate from the reusable test. Recheck moved sources. |
-| Test | A scenario with inputs, setup, applicable conditions and observable assertions | At least one behavioral check is required. Changing an assertion changes the test version. |
-| Suite | A versioned, ordered collection of test revisions | Pin members and order independently of the target. A new target can reuse the same suite. |
-| Carousel | A reusable definition of scope, selection, repetitions and comparison policy | Resolve a fixed track of test versions before each run. An evidence collection has a separate identity. |
-| Evaluation | Applying the pinned criteria to observations from a trial | Record each decision, reason, origin and limitation. A correct reply cannot excuse a prohibited action. |
+For “look up the shipment before opening a trace,” inspect the calls and their order. A simulated order sets up the test. The agent’s claim alone cannot prove a lookup.
 
-For example, a requirement might say “Look up the shipment before opening a trace.” A simulated order is setup. The observable calls and their order determine whether the agent met the requirement. “I looked it up” can establish what the agent said. It cannot establish a call.
+[Write a suite](authoring.md) or [review existing tests](first-visit.md) before assisted design. Preserve original tests and flag duplicates or conflicts. A standalone agent accepts `agent-session` and rejects `direct-load`. Send the input to the target and keep expected answers with the evaluator.
 
-Use [authored YAML or JSON](authoring.md) interchangeably. A greeting with `expect.response: Hello!` is valid. A direct load with no assertion fails. Before assisted design, review all applicable tests, preserve their original versions and record duplicates or conflicts. Zero new tests is a valid decision. Review proposals separately from permission to execute them.
+## Run the plan
 
-The contract's `authoring` section pins the supported setup combinations, required fields, severities and a synthetic suite. For example, a standalone agent accepts `agent-session` and rejects `direct-load`. Run `agc robots domain | jq '.authoring.example'` to inspect the suite. Only its input message may reach the target. Its requirement and expected answer stay with the evaluator.
+[Preview](run-planning.md) the target, track, inputs, evaluators, destinations, modes, limits and permissions. A preview starts no work. Changing the digest invalidates approval. Recheck permission on every attempt.
 
-## 2. Execution
-
-Resolve the exact target, track, evaluators, inputs, runtime, destinations, modes, limits and required permissions into a plan. A digest identifies the plan. The owner of each operation checks current authority at dispatch and retry. Preview starts no work. A changed digest invalidates explicit approval. [Local Ollama and CI](run-planning.md) have different approval requirements.
-
-One approved run is a **spin** with its own ID. A **rotation** covers the track once. A **trial** has one key per run, one-based position, one-based repetition and mode. An **attempt** is a worker invocation for that key. A retry changes the attempt only. The caller must check the key against the actual plan.
+One approved run is a **spin**. A **rotation** covers the track once. A **trial** has a run ID, one-based position and repetition, and a mode. A retry changes the attempt only.
 
 | Current state | Event | Next state |
 | --- | --- | --- |
@@ -45,11 +36,9 @@ One approved run is a **spin** with its own ID. A **rotation** covers the track 
 | Running | Accept the current result once | Settled, including a failed evaluation |
 | Running | Cancel work | Cancelled |
 
-The [machine-readable table](../crates/agentcarousel/schemas/domain/v1/contract.json) defines all allowed transitions. Every other transition fails without changing the trial. A late result from attempt 1 cannot settle attempt 2. Settled, cancelled, interrupted and review-required states are terminal for this lifecycle. Recheck authority in a new run to resume refused work.
+[Lifecycle](../crates/agentcarousel/src/core/domain.rs) requires a nonblank run ID, positive coordinates and a positive attempt limit. Pass the next attempt number for dispatch or refusal and the current number otherwise. Invalid transitions leave state unchanged. Workers also check the plan, lease, expiry and cancellation.
 
-`TrialKey` uses positive coordinates. `Lifecycle::new` requires a nonblank run ID and a positive limit including the first attempt. `advance(event, attempt)` returns the new state or a transition error. A dispatch or refusal names the next ordinal. Every other event names the current one. This local scheduler contract grants no access. Distributed workers must also validate lease identity, expiry, cancellation and current grants.
-
-For example, one retry followed by a settlement produces two attempts and one result. A second settlement must be rejected.
+This sequence yields one result from two attempts. A second settlement or a late result from attempt 1 fails.
 
 ```json
 {
@@ -65,26 +54,19 @@ For example, one retry followed by a settlement produces two attempts and one re
 }
 ```
 
-The schema validates the shape of a single synthetic sequence. Replay the events to validate behavior. Example `rejectedAt` values count from 1. These inputs cannot start a run, submit a verdict or replace an evidence file.
+The schema checks shape. Replay the events to check behavior. `rejectedAt` counts from one.
 
-## 3. Evidence
+## Check the evidence
 
-A result links the original observation to the criterion, outcome, reason and limitations. Keep measured, simulated, self-reported and unavailable information distinct. A simulated return cannot prove a real-world effect. Missing evidence earns no pass. Absence of a prohibited action requires complete observation of the relevant boundary.
+- Link each result to its observation, criterion, reason and limits. A prohibited call fails even with a correct reply. Proving absence requires complete observation. A simulated tool result cannot prove a real effect.
+- Preserve failures and original records within the [authorized scope](inference-history.md). Keep later reviews separate. [Verify archives](results.md#export-and-verify-a-run) and check the behavioral verdict separately.
+- Count each planned trial once, including missing, pending, cancelled, interrupted and skipped work. Separate filtered tests, fixture checks, recorded answers and fresh results. Compare full runs under matching conditions.
 
-1. Keep the exact plan and original records. Record later reviews separately. Preserve failures and failed attempts within the authorized retention scope. Measurement permissions are [separate from execution](inference-history.md).
-2. Check an exported archive with `agc verify FILE`. For a directory runtime record use `agc verify --runtime run.json --sha256 DIGEST` with the independently retained digest. Treat a mismatch as unusable. Integrity alone proves neither authorship nor a behavioral pass.
-3. Inspect the [actual outcome](results.md) and its coverage. Only matched trials earn credit. Planned trials include missing, pending, skipped after planning, cancelled and interrupted work. Keep excluded tests separate. Replay each distinct recording at most once and keep fresh, recorded and fixture populations separate.
-4. Compare compatible trials against a fixed original baseline. Disclose changed factors, unmatched coverage and regressions. A focused debugging pass cannot establish improvement across the full suite.
-
-In a synthetic example with two tests repeated three times in one mode, one failure and five passes give **executions passed 5/6 [83.3%]** and **tests passing every repetition 1/2 [50%]**. Retrying one infrastructure failure makes seven attempts. Both denominators stay fixed. A test is inconsistent only if it both passes and fails in comparable repetitions of the same mode.
+For two tests repeated three times, one failure gives **5/6 [83.3%] executions passed** and **1/2 [50%] tests passing every repetition**. A retry adds no sample. Inconsistency requires both pass and fail in comparable repetitions of one mode.
 
 ## Change the contract
 
-The domain version, portable suite version, archive versions and CLI release version advance independently. The Rust evaluator decides behavior and the matching verifier checks original evidence. A service owns its access policy, scheduling, storage and retention. A UI or SDK translates pinned records and preserves unknowns. It cannot invent approvals, revise verdicts or substitute its own denominator.
-
-For a semantic change, update this specification, the versioned machine contract, Rust types, positive and negative examples and [assurance map](assurance-code-map.md) together. Record affected consumers, compatibility, adoption and rollback. Give incompatible meanings a new version. Reject unsupported versions. Keep original records unchanged. A consumer can claim compatibility only after running the same examples and its native boundary tests against the pinned version.
-
-Run the following from the repository root. The first command checks the contract, including rejected transitions. The second checks authoring, real command dispatch with synthetic adapters, reporting and altered evidence.
+Version the domain, suite, archive and CLI independently. Update the contract, [Rust types](developer-model.md), schemas, examples, [assurance map](assurance-code-map.md) and consumer checks together. Document compatibility and rollback. Give incompatible meanings a new version, reject unsupported versions and preserve original evidence.
 
 ```sh
 cargo test --locked --test domain

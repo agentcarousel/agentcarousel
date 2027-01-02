@@ -4,17 +4,13 @@
 # Usage:
 #   curl -fsSL https://install.agentcarousel.com | sh
 #
-# Installs one binary, `agc`, and an `agentcarousel` symlink to it for older scripts.
-#
-# Options:
-#   --feature <name>   Accepted for 0.9.x scripts and ignored: there is one binary now.
+# Installs `agc` and an `agentcarousel` symlink.
 #
 # Environment:
-#   AGENTCAROUSEL_VERSION       Install this version (e.g. 0.10.0 or v0.10.0) instead of the latest.
+#   AGENTCAROUSEL_VERSION       Pin a release, for example v0.20.0. Defaults to the latest.
 #   AGENTCAROUSEL_LIBC          Linux only: "musl" (default; static, runs on Alpine and old glibc)
 #                               or "gnu".
 #   AGENTCAROUSEL_INSTALL_DIR   Override installation directory (default: ~/.local/bin).
-#   AGENTCAROUSEL_FEATURES      Ignored (see --feature).
 #
 # The download is verified against the release's SHA256SUMS. The install stops if the
 # checksum file cannot be fetched, has no entry for the archive, or does not match.
@@ -59,7 +55,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "${NOTE_FEATURE}" = "1" ]; then
-  echo "Note: --feature / AGENTCAROUSEL_FEATURES is ignored; the release binary does not include the dashboard." >&2
+  echo "Ignoring --feature and AGENTCAROUSEL_FEATURES. The installer uses one binary." >&2
 fi
 
 # ── Resolve the release tag ───────────────────────────────────────────────────
@@ -131,9 +127,7 @@ trap 'rm -rf "${TMP}"' EXIT INT TERM
 curl -fsSL --retry 3 --retry-delay 1 -o "${TMP}/SHA256SUMS" "${BASE_URL}/SHA256SUMS" \
   || fail "could not fetch ${BASE_URL}/SHA256SUMS; refusing to install an unverified binary"
 
-# 0.10.1 to 0.12.x list a "-full" copy of the one archive. 0.10.0 and older ship the dashboard
-# build only as "-full". 0.13.0 and later have no "-full" archive. Prefer "-full" when the
-# release lists it, so a pinned older version keeps its dashboard.
+# Prefer the full archive when the release lists one.
 ASSET="agentcarousel-${VERSION}-${triple}.tar.gz"
 if grep -qF " agentcarousel-${VERSION}-${triple}-full.tar.gz" "${TMP}/SHA256SUMS"; then
   ASSET="agentcarousel-${VERSION}-${triple}-full.tar.gz"
@@ -174,7 +168,6 @@ if ! mkdir -p "${INSTALL_DIR}"; then
 fi
 
 tar -xzf "${TMP}/${ASSET}" -C "${TMP}"
-# 0.13.0 and later ship `agc`; older releases ship `agentcarousel`.
 if [ -f "${TMP}/agc" ]; then
   BIN_NAME=agc
   OTHER_NAME=agentcarousel

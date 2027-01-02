@@ -67,19 +67,24 @@ def reading(project):
 
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
+            assert self.path == "/api/chat"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            system, user = body["messages"]
+            assert system["role"] == "system" and user["role"] == "user"
             calls.append(body)
             result = dict(purpose="Route parcels", information=[], restrictions=[], output=[],
                           requirements=[], questions=[], conflicts=[], assumptions=[], limitations=[])
-            if body["system"].startswith("Designer/v1"):
+            if system["content"].startswith("Designer/v1"):
                 result = {"cases": []}
-            if body["system"].startswith("Inventory/v1"):
-                result = {"coverage": [{"revision": row["revision"], "behavior": "Track a parcel"} for row in json.loads(body["prompt"])]}
+            if system["content"].startswith("Inventory/v1"):
+                rows = json.loads(user["content"])
+                result = {"coverage": [{"revision": row["revision"], "behavior": "Track a parcel"} for row in rows]}
             if responses:
                 result = responses.pop(0)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(json.dumps({"response": json.dumps(result)}).encode())
+            reply = {"role": "assistant", "content": json.dumps(result)}
+            self.wfile.write(json.dumps({"message": reply}).encode())
 
     with HTTPServer(("127.0.0.1", 0), Model) as server:
         Thread(target=server.serve_forever, daemon=True).start()
@@ -92,7 +97,7 @@ def reading(project):
         code, preview = terminal(project, resume + ["--preview"])
         code, result = terminal(project, resume + ["--quiet", "--approve-sha256", json.loads(preview)["sha256"]])
         assert code == 0 and json.loads(result)["stage"] == "designer", result
-        assert len(calls) == 2 and "Designer/v1" in calls[-1]["system"]
+        assert len(calls) == 2 and "Designer/v1" in calls[-1]["messages"][0]["content"]
         # A DNS spelling outside the loopback allowlist exercises remote approval on a stub.
         args[-1] = f"http://localhost.:{server.server_port}"
         code, preview = terminal(project, args + ["--preview", "--json"])

@@ -6,7 +6,7 @@ From the repository root, preview six tests with five repetitions each. The plac
 agc carousel examples/skills/parcel-review --model ollama/example:small --preview
 ```
 
-Check the inputs, destination, tools and count. Use your actual model for a new preview before approval. Zero repetitions exit 2.
+Check the inputs, destination, tools and count. Use your actual model for a new preview before approval. A count of zero exits 2.
 
 | Project | Approval |
 | --- | --- |
@@ -17,13 +17,13 @@ Check the inputs, destination, tools and count. Use your actual model for a new 
 
 Repeat review after changes. `--ci` stops on missing approval. Never pipe a preview into approval.
 
-If an automatic baseline has no comparable cases, AGC keeps the new result and the old baseline. JSON reports the skipped baseline ID in `comparison_skipped`. An explicit `--baseline` or `--require-baseline` still requires a valid comparison.
+If an automatic comparison has no comparable cases, AGC saves the run and keeps the baseline. JSON reports the skipped baseline ID in `comparison_skipped`. An explicit `--baseline` or `--require-baseline` still requires a valid comparison.
 
 ## Run options
 
 | Option | Meaning |
 | --- | --- |
-| `--repeat N` | Total passes per test and mode. [Fresh default 5](command-migration.md#configuration-precedence). |
+| `--repeat N` | Total passes per test and mode. [Fresh runs default to five](cli.md#configuration). |
 | `--filter TEXT` | Case-sensitive ID or description match. Fixture paths also support ID globs. |
 | `--tag NAME` | Exact tag within the selection. Directory tests use kind. |
 | `--suite` | Choose `fixtures`, a project-relative fixture file or directory `suite.json`. |

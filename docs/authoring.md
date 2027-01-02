@@ -11,22 +11,17 @@ tests:
       response: Hello!
 ```
 
-For a format comparison, save the same test in `tests/greetings.json`.
+Prefer JSON? Save the same test as `tests/greetings.json` instead.
 
 ```json
 {"name":"Greetings","tests":[{"name":"Greeting","input":"Say hello.","expect":{"response":"Hello!"}}]}
 ```
 
-```sh
-agc validate tests/greetings.yaml
-agc validate tests/greetings.json --json
-```
-
-Keep one copy in your project. Validation reads local files in `tests/` and `.agc/fixtures/`. A typo such as `expect.reply` exits 2. Use `expect.response`.
+Run `agc validate tests/greetings.yaml` or `agc validate tests/greetings.json`. Both formats give the same test definition. A typo such as `expect.reply` exits 2. Use `expect.response`.
 
 ## Review in an initialized project
 
-1. Run `agc review --suite tests/greetings.yaml` to skip discovery.
+1. Pass your file to `agc review --suite`, for example `agc review --suite tests/greetings.yaml`.
 2. Check the normalized definition. Repeat with `--seal TOKEN` using the review digest. A changed file requires a fresh review.
 3. Keep assigned IDs when editing or pass `--bind SUITE,TEST,...` in the new order on both commands. Give additions new IDs.
 
@@ -43,12 +38,12 @@ Keep `.agc/suites/` private. A seal records a version without granting execution
 | Setup | Unbound by default. Use `direct-load` for skills or `agent-session` for agents. Loading cannot prove selection. |
 | Fixtures | Literal `id` and `content` pairs. No file lookup or automatic forwarding. |
 
-Use one UTF-8 document up to 256 KiB, 256 entries per container, 24 levels and 8192 characters per string. IDs start with an ASCII letter and allow up to 63 further letters, digits, underscores or hyphens. Quote ambiguous strings. Omit absent fields. Duplicate keys, nulls, fractions, aliases and unknown fields fail.
+Use a UTF-8 document up to 256 KiB, 256 entries per container, 24 levels and 8192 characters per string. IDs start with an ASCII letter and allow up to 63 further letters, digits, underscores or hyphens. Quote ambiguous strings. Omit absent fields. Duplicate keys, nulls, fractions, aliases and unknown fields fail.
 
 ## Evaluate observed behavior
 
 Check that an adapter can show what the test requires before starting a run.
-For a response-only adapter, try the greeting above and save this order test as `tests/orders.yaml`.
+Save this tool check as `tests/orders.yaml`.
 
 ```yaml
 tests:
@@ -66,7 +61,7 @@ agc validate --response-only tests/orders.yaml --json
 
 The greeting passes preflight. The order test exits 2 with
 `tests[0].expect.tools.lookup_shipment`. Choose a target that records calls.
-The flag checks authored suites only. Ordinary validation checks definitions
+This flag applies to authored suites. Ordinary validation checks definitions
 without assuming a target. Neither command invokes an adapter.
 
 ### Compare a report to its source
@@ -74,13 +69,13 @@ without assuming a target. Neither command invokes an adapter.
 ```yaml
 tests:
   - name: Report the script output accurately
-    input: Say hello to Neema.
+    input: Say hello to Alex.
     expect:
-      script: {exit: 0, stdout: "Hello, Neema!\n"}
+      script: {exit: 0, stdout: "Hello, Alex!\n"}
       response: {equals_observation: script.stdout}
 ```
 
-The response must match stdout including the final newline. A correct exit and stdout with a different response pass two checks and fail one.
+Match stdout including its final newline. A different reply fails even if the script ran correctly.
 
 | Assertion | What counts |
 | --- | --- |

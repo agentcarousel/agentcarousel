@@ -1386,7 +1386,7 @@ cases:
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(text.contains("uses `fuzzy`, which was removed"), "{text}");
+    assert!(text.contains("uses unsupported `fuzzy`"), "{text}");
 }
 
 /// Record a one-case run from a fixture so the export carries evidence.json and the attestation.

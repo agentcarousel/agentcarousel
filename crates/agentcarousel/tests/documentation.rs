@@ -146,7 +146,7 @@ fn active_examples() {
         .unwrap()
         .map(|e| e.unwrap().path());
     for path in docs
-        .chain([root.join("README.md")])
+        .chain([root.join("README.md"), root.join("CHANGELOG.md")])
         .filter(|p| p.extension().is_some_and(|e| e == "md"))
     {
         let text = fs::read_to_string(&path).unwrap();
@@ -203,8 +203,11 @@ fn candidate_version() {
     assert!(output.status.success() && output.stderr.is_empty());
     assert_eq!(output.stdout, format!("agc {version}\n").as_bytes());
     assert!(include_str!("../../../README.md").contains(&format!("Build {version} ")));
-    assert!(include_str!("../../../docs/command-migration.md")
-        .starts_with(&format!("# Update scripts for {version}\n")));
+    let release = include_str!("../../../CHANGELOG.md")
+        .lines()
+        .find(|line| line.starts_with("## "))
+        .expect("changelog has a release heading");
+    assert!(release.starts_with(&format!("## {version} ")));
 }
 
 #[test]

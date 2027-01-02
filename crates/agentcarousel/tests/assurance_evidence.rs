@@ -371,7 +371,10 @@ fn verify_rejects_provisional_identifiers_from_0_9_0_with_reexport_hint() {
     assert_eq!(v["error"]["code"], "nonconformant", "{v}");
     let msg = v["error"]["message"].as_str().unwrap();
     assert!(msg.contains("SCH-001"), "{msg}");
-    assert!(msg.contains("agc 0.9.1 or later"), "{msg}");
+    assert!(
+        msg.contains("agc export RUN_ID --out evidence.tar.gz"),
+        "{msg}"
+    );
 }
 
 #[test]

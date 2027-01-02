@@ -512,9 +512,8 @@ pub(crate) fn prepare_run(mut run: Run, include: bool) -> Run {
     run
 }
 
-/// Runs recorded before 0.14.0 could store a case as passed while one of its rubric items was
-/// decided by no check or judge. Hold such a case at `NeedsHumanReview` and correct the summary,
-/// so reports, metrics, OSCAL and evidence built from the run agree.
+/// Hold cases with undecided rubric items for human review.
+/// Keep summaries, reports and exported evidence consistent.
 fn hold_undecided_cases(run: &mut Run) {
     use crate::core::{CaseStatus, OverallStatus};
     let mut held = 0;

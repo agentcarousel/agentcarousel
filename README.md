@@ -1,70 +1,57 @@
 # AgentCarousel
 
-**Can I trust my AI agent to do what it's supposed to do, every time?**
+AgentCarousel (`agc`) repeats tests on your AI agent or skill so you can spot inconsistent replies, missed steps and forbidden tool calls.
 
-AgentCarousel (`agc`) is a CLI for testing AI agents and skills. It repeats the same tasks so you can spot inconsistent replies and missed tool calls.
+## Quick start
 
-[AgentCarousel.com](https://agentcarousel.com) · [Interactive demo](https://agentcarousel.com/scribe-demo) · [Quick start](#quick-start) · [CLI command reference](#cli-command-reference)
-
-## Installation
-
-Build 0.20.0 from this checkout with Rust. Run these commands from the repository root.
+Build 0.20.0 with Rust 1.95 or later. From the repository root in Bash or Zsh, try the bundled example without a model or account.
 
 ```sh
 cargo build --locked -p agentcarousel --bin agc
 export PATH="$PWD/target/debug:$PATH"
 agc --version
-```
-
-## Quick start
-
-**[Test a skill with your own Ollama endpoint](docs/quick-start.md)**. Run six ready-made tests, inspect a reply and verify the saved run. You only need a running Ollama server and an installed chat model after building AGC.
-
-Try a saved greeting offline. No model or account required.
-
-```sh
 agc carousel --offline --example
 ```
 
-Expect 1/1 [100%] recorded responses passed and zero model calls. [Try a failing example](docs/results.md#find-the-failure-and-check-the-fix) to inspect and compare runs.
+Expect one recorded response to pass, **1/1 [100%]**, with zero model calls. [Try a failing example](docs/results.md#find-the-failure-and-check-the-fix) or [test a skill with Ollama](docs/quick-start.md).
 
-To test your own skill, start in the directory containing `SKILL.md`. Use `agc config` to select a local model. Run one command at a time.
+## Test your project
+
+In a directory with `SKILL.md`, run one command at a time to choose a model, generate tests and review them. You can also [write tests by hand](docs/authoring.md) or [set up a standalone agent](docs/first-visit.md#standalone-agent).
 
 ```sh
-agc init                  # Set up the project
-agc discover              # Propose tests
-agc review                # Check expectations and permissions
-agc carousel              # Run each test five times per mode by default
+agc init
+agc config
+agc discover
+agc review
+agc carousel --dry-run
+agc carousel
 ```
 
-For local Ollama, use `agc run --verbose` to see prompts and responses. Use `agc run --dry-run` to inspect the plan without inference. Check the destination and inputs before approving the [run plan](docs/run-planning.md). Already have tests? [Validate and review them](docs/authoring.md) directly. See [setup](docs/first-visit.md) for scripted skills and standalone agents.
+Check the tests, destination and permissions before you approve a run. `agc run` is an alias for `agc carousel`. Fresh runs default to five repetitions per test and mode.
 
-## CLI command reference
+## Inspect a failure
 
-Use `agc --help` for commands and `agc help carousel` for run options.
+| Goal | Command |
+| --- | --- |
+| Find the run ID | `agc history --limit 5` |
+| Inspect one test | `agc show TEST_ID --run RUN_ID --verbose` |
+| Try a fix once | `agc run --filter TEST_ID --repeat 1` |
+| Repeat the full suite | `agc run` |
+| Compare full runs | `agc compare AFTER --baseline BEFORE` |
 
-| Command | What it does | Useful flags |
-| --- | --- | --- |
-| `agc init` | Set up a skill or agent | `--dry-run` previews files |
-| `agc discover` | Propose new tests | `--include-tests --preview` shows existing tests for review |
-| `agc validate PATH` | Check definitions | `--strict` fails on warnings |
-| `agc review` | Review tests | `--suite tests/greetings.yaml` opens an authored suite |
-| `agc carousel` (alias `agc run`) | Repeat tests | `--dry-run` checks the plan. `--filter greeting --repeat 1` debugs one pass |
-| `agc history` | List saved runs | `--limit 5` shows the latest five |
-| `agc show TEST_ID` | Inspect a failure | `--run RUN_ID --verbose` shows captured replies |
-| `agc compare` | Check for regressions | `agc compare AFTER --baseline BEFORE` compares two run IDs |
-| `agc export` | Save the latest run | `--last 1 --out evidence.tar.gz` |
-| `agc verify FILE` | Check an archive | `--runtime run.json` checks a directory record |
+Check both **executions passed** and **tests passing every repetition**. A correct reply can still fail if the agent made a forbidden call.
 
-### Reports and CI
+## Reports and CI
 
-From the repository root, score fixtures, save a report and verify the archive.
+Run this in a separate CI step from the repository root. It scores six saved answers, writes an HTML report and verifies the archive.
 
 ```sh
+export AGENTCAROUSEL_WORKLOAD=synthetic
 agc carousel examples/skills/parcel-review --offline --ci --html results.html --evidence original.tar.gz
 agc verify original.tar.gz
 ```
 
-Use `--json` for scripts. `--ci` stops if approval is missing. Verification checks integrity. Read the [results](docs/results.md) to see which tests passed.
+`--ci` stops on missing approval. Use `--json` for scripts. Verification checks integrity. Read the [results](docs/results.md) for the verdict.
 
-[Example skills](examples/skills) · [Example agents](examples/agents) · [Run options](docs/run-planning.md) · [Migration and exit codes](docs/command-migration.md) · [Developer reference](docs/developer-model.md) · [Domain model](docs/domain.md)
+[Project setup](docs/first-visit.md) · [Run options](docs/run-planning.md) · [Configuration and exit codes](docs/cli.md) · [Developer reference](docs/developer-model.md) · [AgentCarousel.com](https://agentcarousel.com)

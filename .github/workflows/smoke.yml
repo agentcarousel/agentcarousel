@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v0.10.0); empty for the latest release"
+        description: "Release tag such as v0.20.0. Leave blank for the latest release."
         required: false
         type: string
 

@@ -4,9 +4,8 @@
 //! [`Case`]: crate::Case
 //! [`Run`]: crate::Run
 //!
-//! Entry points:
-//! - [`run_fixtures`] — `test`-style runs (assertions + optional rules on each case).
-//! - [`run_eval`] — `eval`-style runs with configurable evaluator and multi-run aggregation.
+//! - [`run_fixtures`] applies assertions and optional rules to each case.
+//! - [`run_eval`] runs configured evaluators and aggregates repetitions.
 //!
 //! Requires a Tokio runtime (multi-thread recommended for parallel cases).
 

@@ -332,9 +332,7 @@ pub struct RubricItem {
     pub auto_check: Option<OutputAssertion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critical: Option<bool>,
-    /// Removed in 0.14.0. Kept only so that a leftover `fuzzy:` key is rejected at load time
-    /// instead of being ignored, which would silently turn a partial check into a full pass.
-    /// Remove the item's `auto_check` instead: an item with no check needs human review.
+    /// Reject this key at load time so a partial check cannot count as a full pass.
     #[serde(default, skip_serializing)]
     pub fuzzy: Option<serde_json::Value>,
 }
@@ -667,9 +665,8 @@ pub enum ScoreSource {
     Process,
     /// An LLM judge.
     LlmJudge,
-    /// No check or judge decided this item (e.g. no auto_check and no judge score); a qualified
-    /// human must. Its 0.0 is a placeholder and is left out of the effectiveness score. Runs
-    /// recorded before 0.14.0 stored this as `not_evaluated`.
+    /// A human must decide items with no check or judge score.
+    /// The 0.0 placeholder is excluded from effectiveness.
     #[serde(alias = "not_evaluated")]
     NeedsHumanReview,
 }

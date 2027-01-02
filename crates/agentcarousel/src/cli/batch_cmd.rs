@@ -167,7 +167,12 @@ fn run_fetch(batch_id: &str, config: &ResolvedConfig, globals: &GlobalOptions) -
         );
     }
     if state.fixture_paths.is_empty() {
-        return super::output::failure(globals.json, "batch fetch", ExitCode::RuntimeError, "batch state has no fixture paths (was this batch submitted with an older version?)\n  hint: re-run 'agc run --batch' to generate a new batch".into());
+        return super::output::failure(
+            globals.json,
+            "batch fetch",
+            ExitCode::RuntimeError,
+            "Batch state has no fixture paths. Check the batch ID and saved state before submitting again.".into(),
+        );
     }
 
     // Re-read fixtures from the stored paths.

@@ -6,12 +6,13 @@
 
 ## Find the failure and check the fix
 
-From the repository root, copy the [greeting fixtures](../examples/greeting) into a temporary directory with its own history.
+From the repository root, copy the [greeting fixtures](../examples/greeting) into a temporary directory with its own history. Use a separate shell for this example.
 
 ```sh
 work=$(mktemp -d)
 cp -R examples/greeting "$work/"
 cd "$work/greeting"
+export AGENTCAROUSEL_WORKLOAD=synthetic
 printf '[report]\nhistory_db = "history.db"\n' > agentcarousel.toml
 agc validate suite.yaml
 agc carousel suite.yaml --offline --mock-dir before --repeat 5 --capture-responses --evidence before.tar.gz
@@ -43,29 +44,19 @@ agc verify after.tar.gz
 
 ## Compare a repair
 
-Check both raw rates first. In comparison JSON, `scope.conditions.model_name` compares declared generator names. The same tag can point to different revisions. For fresh or recorded observations, `scope.conditions.model` stays `unknown` because saved runs lack complete [serving evidence](inference-history.md#check-a-model-revision). The CLI keeps the raw regression gate and counts, leaves `matched` empty and sets `full` to false. Fixture comparisons use `not_applicable` and can still match tests. Recompute older comparisons before relying on them. Original verdicts stay unchanged.
-
-Replace AFTER and BEFORE with the two full run IDs. Skip the debug run.
+Replace AFTER and BEFORE with the full run IDs. Skip the focused debug run.
 
 ```sh
 agc compare AFTER --baseline BEFORE --json
 ```
 
-Check `data.scope.full` and individual regressions. Here the suite matches, but the target version is unknown. Replaying synthetic answers only demonstrates scoring.
+Check `data.scope.full` before interpreting the rates. The greeting fixtures are comparable, so it’s `true` here. A shared model name alone cannot establish [the serving revision](inference-history.md#check-a-model-revision). When `conditions.model` is `unknown`, `full` is false and `matched` is empty. The raw regression check still runs.
 
-For recurring comparisons, set `agc compare tag BEFORE --name stable` after reviewing the baseline. Run `agc compare` after a full rerun. It skips filtered and incomplete plans. Project pins require verified archives in the same mode. A missing SQLite row requires [independent recovery permission](inference-history.md#recover-history-after-authorized-loss). New directory baselines retain the source run ID.
-
-The [synthetic agent test](../crates/agentcarousel/tests/agent_adapter.rs) changes actual request order. On repetition 3 the agent opened a trace too early. Checking shipment status first improved executions from 59/60 [98.3%] to 60/60 [100%] and perfect tests from 11/12 [91.7%] to 12/12 [100%]. Tool results were simulated.
+Name a reviewed baseline with `agc compare tag BEFORE --name stable`. Use `agc compare AFTER --baseline-tag stable` to select it exactly. Automatic comparison skips filtered and incomplete plans. Project baselines require verified archives in the same mode. Missing history requires [recovery permission](inference-history.md#recover-history-after-authorized-loss).
 
 ## Find a saved result
 
-| Command | Selection |
-| --- | --- |
-| `agc history` | Latest 20 runs. Use `--limit 1` for the newest. |
-| `agc show RUN_ID` | Whole run. Use the full ID if a prefix is ambiguous. |
-| `agc show --run RUN_ID TEST_ID` | Exact test in that run. Without `--run`, search only the newest run. |
-
-Use the same `--config FILE` for SQLite history or `--project DIR` for directory records. Missing or ambiguous selections exit 5. Unreadable records exit 4. Standalone [bundle replay](offline.md) writes no history.
+Use `agc history` for the latest 20 runs. Inspect a run with `agc show RUN_ID` or one test with `agc show TEST_ID --run RUN_ID`. Without `--run`, AGC searches the latest run only. Use the same `--config FILE` for SQLite or `--project DIR` for directory records. Standalone [bundle replay](offline.md) saves no history.
 
 ## Export and verify a run
 
@@ -74,15 +65,19 @@ agc export --last 1 --out evidence.tar.gz --json
 agc verify evidence.tar.gz
 ```
 
-Use a full run ID instead of `--last 1` to select one run. Choose a new path. Keep the original archive separately. It includes `run.json` and `report.md`. Pass `--html FILE` during execution for HTML.
+Use a full ID in place of `--last 1` for a specific run and choose an unused path. Keep the original archive with `run.json` and `report.md`. A changed file exits 1. An unsigned manifest cannot establish authorship.
 
-- `--capture-responses` saves extra replies locally. Exporting them requires `--include-responses`. Review sensitive content before sharing.
-- Archive verification checks identity, files and counts. A changed file exits 1. An unsigned manifest cannot establish authorship.
-- For directory runtime JSON use `agc verify --runtime run.json` with an optional trusted `--sha256 sha256:HEX`. Invalid records exit 4.
+- `--html FILE` writes a report during execution.
+- `--capture-responses` saves extra replies locally. Review sensitive content before exporting with `--include-responses`.
+- For a directory record, use `agc verify --runtime run.json` with an optional trusted `--sha256 sha256:HEX`. Invalid records exit 4.
+
+## Use in CI
+
+`--ci` disables prompts. Review refusal exits 6 with zero starts. Read the [exit code](cli.md#exit-codes) and results together. A severity gate can allow a lower-rated failure without changing the counts.
+
+`agc compare` exits 1 for a drop above the threshold (default 0.05) or a critical test losing pass rate. Incompatible modes, changed judges and disjoint selections exit 2. Missing eligible pairs exit 5.
 
 ## Read the Rust and JSON fields
-
-Use `--json`. A successful command can report failed tests. Check the [exit code](command-migration.md#exit-codes) and both counts.
 
 | Type | Fields and rules |
 | --- | --- |
@@ -96,9 +91,3 @@ Use `--json`. A successful command can report failed tests. Check the [exit code
 | [ExportReceipt](../crates/agentcarousel/src/cli/export.rs) | `data.run_id` and `data.paths` identify the selected archive. Existing output exits 4. Verification reports `status`, `signature`, `files_verified`, `conformance` and available evaluation data. |
 
 An observed request proves what was requested. A simulated return or agent claim cannot establish a real side effect. Proving absence requires complete coverage.
-
-## Use in CI
-
-`--ci` disables prompts. Directory approval refusal exits 6 with `started: 0`. Inspect `reason` and repeat review. A severity gate can allow lower-rated failures without changing the counts.
-
-Comparison exits 1 for a drop above the threshold (default 0.05) or a critical test losing pass rate. Incompatible modes, changed judges or disjoint selections exit 2. Missing eligible pairs exit 5. A passing gate alone cannot establish full coverage or cause.

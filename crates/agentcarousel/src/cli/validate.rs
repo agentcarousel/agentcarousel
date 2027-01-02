@@ -373,7 +373,7 @@ fn validate_path(
                 "certification_track" | "risk_tier" | "data_handling"
             ) {
                 warnings.push(format!(
-                    "`{key}` is deprecated and will be removed in a later release; it predates the AgentCarousel Specification and nothing acts on it"
+                    "`{key}` has no effect on evaluation. Omit it from this fixture."
                 ));
             } else if !known_keys.contains(key.as_str()) {
                 warnings.push(format!("unknown top-level key: {key}"));
@@ -961,7 +961,7 @@ mod pattern_tests {
         let (mut errors, mut warnings) = (Vec::new(), Vec::new());
         super::validate_rubric(&case, &mut errors, &mut warnings);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("partial uses `fuzzy`, which was removed"));
+        assert!(errors[0].contains("partial uses unsupported `fuzzy`"));
     }
 
     #[test]

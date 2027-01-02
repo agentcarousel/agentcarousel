@@ -8,6 +8,20 @@ Completed 59/60 [98.3%]  Passed 58/60 [96.7%]
 
 Use `--json` for raw numbers, `--no-color` or `NO_COLOR` for plain text. Results go to stdout and interactive progress to stderr. CI, quiet mode, JSON and redirection suppress replay progress.
 
+## Watch a synthetic fixture run
+
+On Unix, open a second terminal under the same account. From the repository root, run the viewer.
+
+```sh
+cargo run --locked -p agentcarousel --example live_view
+```
+
+In the AGC terminal, set `export AGENTCAROUSEL_WORKLOAD=synthetic` and inspect `agc run --dry-run`. Use public synthetic fixtures only. To disable display, set `AGENTCAROUSEL_LIVE_VIEW=0` and review the updated plan.
+
+The viewer shows prompts, completed answers and judge explanations. Use ↑/↓ to scroll, **f** to catch up, **p** to pause playback, **c** to clear and **q** to quit. Playback leaves evaluation running. A disconnected or slow viewer can miss events. Check the run for the verdict.
+
+The private Unix socket `~/.agc-live/view.sock` accepts one call per connection. Two newline-delimited JSON records carry the stage, model, trial coordinates and ordered role/text pairs, then a reply such as `{"answer":"Hello"}`. The viewer writes no transcript. Terminal capture and history are separate. Discovery, tools and offline replay send no events.
+
 ## Rust developer reference
 
 [Layout](../crates/agentcarousel/src/cli/view/layout.rs) escapes controls before styling. Pass plain text once. Escape HTML separately.
